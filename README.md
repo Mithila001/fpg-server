@@ -1,6 +1,11 @@
 # FPG App — Floor Plan Generator
 
-**Alpha** · [MIT License](LICENSE) · Single-story residential layouts
+**A web application for constraint-based residential floor-plan generation.**
+
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
+![React 19](https://img.shields.io/badge/React-19-blue)
+[![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
 FPG App is a web application that generates residential floor-plan concepts from a land boundary, road placement and room requirements. It combines spatial search and constraint solving to explore possible layouts and return the best eligible plan found within a configurable search budget.
 
