@@ -24,6 +24,20 @@ describe("generation recovery", () => {
     expect(vi.mocked(subscribeToFloorPlanEvents).mock.calls[0][2]?.after).toBe(4);
     unmount(); expect(close).toHaveBeenCalled();
   });
+  it("reopens a stream after a protocol error using the validated cursor", async () => {
+    persistGeneration({ ...generationReducer(initialGenerationState, { type: "job_created", descriptor: job }), lastSequence: 4 });
+    vi.mocked(getFloorPlanJob).mockResolvedValue(status("running"));
+    const close = vi.fn();
+    vi.mocked(subscribeToFloorPlanEvents).mockReturnValue({ closed: false, close });
+    const { unmount } = renderHook(() => useGeneration(vi.fn()));
+    await waitFor(() => expect(subscribeToFloorPlanEvents).toHaveBeenCalledTimes(1));
+    const handlers = vi.mocked(subscribeToFloorPlanEvents).mock.calls[0][1];
+    act(() => handlers.onError?.(new Error("Malformed event")));
+    await waitFor(() => expect(subscribeToFloorPlanEvents).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    expect(vi.mocked(subscribeToFloorPlanEvents).mock.calls[1][2]?.after).toBe(4);
+    expect(close).toHaveBeenCalled();
+    unmount();
+  });
   it("reconciles a terminal job after a disconnect", async () => {
     persistGeneration(generationReducer(initialGenerationState, { type: "job_created", descriptor: job }));
     vi.mocked(getFloorPlanJob).mockResolvedValueOnce(status("running")).mockResolvedValue(status("completed"));

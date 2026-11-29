@@ -83,6 +83,7 @@ const FloorPlanWorkspacePage = () => {
   }, [saved?.aspectRatio, saved?.roadType]);
 
   const invalidateLand = () => {
+    if (activeViews.has(generation.view) || startingGeneration || findingBuildable) return;
     setBuildableResult(null); setRequirements(null); reset(); setError(null);
   };
   const handleEditorChange = (next: FloorPlanEditorSnapshot) => {
@@ -110,11 +111,14 @@ const FloorPlanWorkspacePage = () => {
   const generate = async () => {
     if (!requirements || !buildableResult) return;
     setError(null);
+    if (activeViews.has(generation.view) || startingGeneration || findingBuildable) return;
     await start({ floorLimits: { maxWidth: requirements.floorWidth, maxLength: requirements.floorLength },
       aspectRatio, rooms: requirements.rooms.filter((room) => room.roomType !== "hallway") });
   };
-  const startFresh = () => {
-    discard();
+  const startFresh = async () => {
+    if (findingBuildable || startingGeneration) return;
+    if (activeViews.has(generation.view)) return;
+    if (!(await discard())) return;
     const fresh = createWorkspaceSnapshot(INITIAL_LAND);
     setSnapshot(fresh); setBuildableResult(null); setRequirements(null); setActiveTab("land");
     if (metadata) {
@@ -170,10 +174,10 @@ const FloorPlanWorkspacePage = () => {
             roadPlacementControls={roadPlacementControls} editorInspector={editorInspector}
             viewerControls={viewerControls} landValid={snapshot.isValid} findingBuildable={findingBuildable}
             startingGeneration={startingGeneration}
-            onTabChange={setActiveTab} onStartFresh={startFresh} onTargetAreaInputChange={setTargetAreaInput} onApplyTargetArea={applyTargetArea}
+            onTabChange={setActiveTab} onStartFresh={() => void startFresh()} onTargetAreaInputChange={setTargetAreaInput} onApplyTargetArea={applyTargetArea}
             onRoadTypeChange={(value) => { setRoadType(value); setSnapshot(createWorkspaceSnapshot({ ...snapshot.value, roads: snapshot.value.roads.map((road) => ({ ...road, roadType: value })) })); if (buildableResult) invalidateLand(); }}
             onFindBuildableSpace={() => void findBuildable()} onEditLand={() => { invalidateLand(); setActiveTab("land"); }}
-            onAspectRatioChange={setAspectRatio} onOpenRequirements={() => setRequirementsOpen(true)}
+            onAspectRatioChange={(value) => { if (value !== aspectRatio && !activeViews.has(generation.view) && !startingGeneration) { setAspectRatio(value); reset(); setError(null); } }} onOpenRequirements={() => setRequirementsOpen(true)}
             onGenerate={() => void generate()} onCancel={() => void cancel()} />
         )} />
       {buildableResult && <RoomRequirementsDialog open={requirementsOpen} metadata={metadata}

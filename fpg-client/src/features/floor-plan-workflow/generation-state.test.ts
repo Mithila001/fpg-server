@@ -37,3 +37,26 @@ describe("generation state", () => {
     expect(generationReducer(created, { type: "status", status }).message).toBe(message);
   });
 });
+
+describe("generation statistics", () => {
+  it("counts evaluated candidates and attempts only once across replay", () => {
+    let state = generationReducer(initialGenerationState, { type: "job_created", descriptor });
+    const payloads = [
+      { type: "candidate.evaluated", trial_number: 1, status: "completed", score: 76 },
+      { type: "candidate.evaluated", trial_number: 2, status: "rejected", score: 0 },
+      { type: "candidate.accepted", candidate_number: 1, reason: "fallback" },
+      { type: "attempt.started", candidate_number: 1, attempt_number: 1, seed: 0 },
+      { type: "attempt.finished", candidate_number: 1, attempt_number: 1, score: 80, passed_critical: true, duration_ms: 100 },
+    ];
+    for (const [index, payload] of payloads.entries()) {
+      const event = parseGenerationEvent({ ...payload, version: 1, job_id: "job", sequence: index + 1, timestamp: "now" });
+      state = generationReducer(state, { type: "event", event });
+      state = generationReducer(state, { type: "event", event });
+    }
+    expect(state.statistics).toMatchObject({ evaluated: 2, rejected: 1, accepted: 1, attempts: 1, finishedAttempts: 1, eligibleAttempts: 1, bestCandidateScore: 76 });
+  });
+  it("does not advance the cursor for a gap", () => {
+    const created = generationReducer(initialGenerationState, { type: "job_created", descriptor });
+    expect(generationReducer(created, { type: "event", event: event(2) })).toBe(created);
+  });
+});

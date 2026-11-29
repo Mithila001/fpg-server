@@ -39,7 +39,7 @@ export const WorkflowSidebar = (props: WorkflowSidebarProps) => {
       <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 p-4 backdrop-blur">
         <div className="flex items-center justify-between gap-3">
           <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-600">Design workspace</p>
-          <button type="button" onClick={props.onStartFresh} disabled={props.startingGeneration}
+          <button type="button" onClick={props.onStartFresh} disabled={busy}
             className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-black text-indigo-700 transition hover:bg-indigo-100">
             Start fresh
           </button>

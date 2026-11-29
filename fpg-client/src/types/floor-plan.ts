@@ -63,6 +63,9 @@ export interface GenerationSseEvent {
   jobId: string; sequence: number; eventType: GenerationEventName; timestamp: string;
   stage: string | null; trialNumber: number | null; candidateNumber: number | null; attemptNumber: number | null;
   error: GenerationErrorPayload | null; result: FloorPlanResult | null; snapshot: FloorPlanJobStatus | null;
+  candidateStatus: components["CandidateEvaluated"]["status"] | null;
+  score: number | null; passedCritical: boolean | null; durationMs: number | null;
+  acceptanceReason: components["CandidateAccepted"]["reason"] | null;
 }
 export type GenerationConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 export interface GenerationTimelineEntry { sequence: number; eventType: GenerationEventName; timestamp: string }

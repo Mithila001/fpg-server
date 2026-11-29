@@ -128,9 +128,18 @@ export const parseGenerationEvent = (value: unknown): GenerationSseEvent => {
   if (eventType === "attempt.failed" && !error) throw new Error("Missing error");
   const jobId = text(event.job_id, "job_id");
   const snapshot = eventType === "job.finished" ? parseJobStatus(event.snapshot) : null;
+  if (snapshot && !["completed", "failed", "cancelled"].includes(snapshot.state)) throw new Error("Nonterminal job.finished snapshot");
+  const candidateStatus = eventType === "candidate.evaluated"
+    ? event.status as GenerationSseEvent["candidateStatus"] : null;
+  const acceptanceReason = eventType === "candidate.accepted"
+    ? event.reason as GenerationSseEvent["acceptanceReason"] : null;
+  const score = eventType === "candidate.evaluated" || eventType === "attempt.finished"
+    ? event.score == null ? null : number(event.score, "score") : null;
+  const durationMs = event.duration_ms == null ? null : number(event.duration_ms, "duration_ms");
+  const passedCritical = eventType === "attempt.finished" ? bool(event.passed_critical, "passed_critical") : null;
   if (snapshot && snapshot.jobId !== jobId) throw new Error("Snapshot job mismatch");
   return { jobId, sequence: integer(event.sequence, "sequence"), timestamp: text(event.timestamp, "timestamp"),
     eventType: eventType as GenerationSseEvent["eventType"], stage, trialNumber, candidateNumber, attemptNumber, error,
     result: eventType === "best_plan.updated" ? parseResult(event.result) : null,
-    snapshot };
+    snapshot, candidateStatus, acceptanceReason, score, durationMs, passedCritical };
 };
