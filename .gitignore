@@ -1,87 +1,39 @@
-# python
-backend/venv/
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-*.sqlite3
-
-# env
-.env
-backend/.env
-frontend/.env
-
-# node
-frontend/node_modules/
-frontend/dist/
-npm-debug.log
-yarn-error.log
-
-# OS
-.DS_Store
-Thumbs.db
-
-
-# Prototype Area
-_Isolated_Prototype_Area/_main_utility_files/output_images/
-_Isolated_Prototype_Area/floor_plan_generator_1/plotted images/
-_Isolated_Prototype_Area/plotted images/
-_Isolated_Prototype_Area/results/
-_Isolated_Prototype_Area/plotters/output
-.venv/lib/python3.12/site-packages/pip/_vendor/webencodings/labels.py
-
-# IDEs and editors
-.vscode/
-.idea/
-*.sublime-workspace
-*.sublime-project
-
-# Python build/dist
-*.egg-info/
-dist/
-build/
-.eggs/
-
-# Logs and miscellaneous
-*.log
-logs/*
-
-# Additional virtual environments
+# Dependencies and virtual environments
+node_modules/
 .venv/
 venv/
-frontend/dist/
 
-# OS generated files
+# Generated build and test files
+dist/
+dist-ssr/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local settings and runtime data
+.env
+.env.*
+!.env.example
+*.local
+/fpg-server/data/
+*.db
+*.db-*
+*.sqlite3
+*.sqlite3-*
+*.log
+logs/
+.worktrees/
+
+# Editor and operating system files
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
-
-
-# Prototype Area withing Backend
-backend/app/dev/plotters/output/
-app/dev/outputs
-app/algorithms/fp_formatter_for_frontend/dev_test/images
-
-
-logs/*
-optuna_fpg.db
-
-test/dev/gridSnap/*
-test/dev/output/*
-test/dev/land_boundary_output*
-test/dev/fpgr_refine_debug/output/*
-optuna_fpg.db
-/optuna_fpg.db
-
-*.db
-
-
-test/outputs/*
-logs/*
-postgres_data/*
-var/visualizations/
-.ruff_cache/
-.pytest_cache/
-
-# Centralized generated artifacts (retain only the directory placeholder)
-/output/*
-!/output/.gitignore
+*.sw?

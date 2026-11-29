@@ -1,138 +1,149 @@
-# FPG Server — Constraint-Driven Residential Floor Plan Generation Engine
+# FPG App — Floor Plan Generator
 
-Backend and computational engine for generating **2D single-story residential floor plans** from land geometry and room requirements.
+**A web application for constraint-based residential floor-plan generation.**
 
-Instead of treating floor-plan generation as a free-form content generation task, the engine models it as a **spatial optimization and constraint-solving problem**. Room dimensions, adjacency, circulation, frontage, setbacks, and other spatial rules are encoded into the generation pipeline so that layouts are produced from explicit planning logic rather than visual approximation alone.
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
+![React 19](https://img.shields.io/badge/React-19-blue)
+[![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-## What Problem It Solves
+FPG App is a web application that generates residential floor-plan concepts from a land boundary, road placement and room requirements. It combines spatial search and constraint solving to explore possible layouts and return the best eligible plan found within a configurable search budget.
 
-Early residential planning often starts with rough room ideas that may not fit the available land, respect setbacks, or form a practical layout. The server helps reduce this trial-and-error by converting site and room requirements into structured candidate plans that can be evaluated and refined before professional architectural development.
+The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
-## Generation Flow
+## Preview
 
-```text
-Land Geometry + Room Requirements
-              |
-              v
-Buildable-Space Estimation
-              |
-              v
-Requirement Validation & Normalization
-              |
-              v
-Candidate Spatial Search (Optuna)
-              |
-              v
-Constraint-Based Layout Synthesis (OR-Tools CP-SAT)
-              |
-              v
-Iterative Solver Refinement
-              |
-              v
-Geometric Post-Processing
-              |
-              v
-Door & Window Placement
-              |
-              v
-Floor Plan Evaluation / Scoring
-              |
-              v
-Generated 2D Floor Plan
-```
+**Site and room requirements**
 
-## Core Capabilities
+![Screenshot placeholder — site and room requirements](docs/images/workspace-placeholder.svg)
 
-- Calculates a usable planning region from land boundaries and configured setback rules.
-- Validates room requirements before expensive generation begins.
-- Uses **Optuna** to explore promising spatial arrangements and produce location hints for the solver.
-- Uses **Google OR-Tools CP-SAT** to generate room geometry under hard spatial constraints.
-- Supports rules for room dimensions, non-overlap, adjacency, circulation, frontage behavior, and shared boundaries.
-- Separates **hard constraints** from **soft optimization objectives**, allowing feasibility and layout quality to be handled independently.
-- Applies iterative refinement to improve an existing feasible arrangement without completely rebuilding it.
-- Uses geometric post-processing for alignment, hallway merging, grid normalization, wall cleanup, and rectilinear refinement.
-- Generates doors and windows after the main room layout has been established.
-- Evaluates completed layouts using geometric and functional scoring checks.
-- Runs computational work asynchronously and exposes real-time progress through **Server-Sent Events (SSE)**.
+**Generated floor plan**
 
-## Architecture
+![Screenshot placeholder — generated floor plan](docs/images/result-placeholder.svg)
 
-The server is organized as a multi-stage pipeline so that expensive constraint solving is not responsible for every decision at once.
+<!-- Replace the two local SVG placeholders with actual screenshots and update the image paths above. -->
 
-### 1. Buildable-Space Estimation
-Interprets land geometry and setback configuration to identify the region available for the building footprint.
+## What it does
 
-### 2. Requirement Preparation
-Normalizes room counts, dimensions, aspect requirements, and active relationships into solver-ready input.
+- Draw and edit convex land parcels, attach roads and calculate buildable and usable space.
+- Configure room requirements and layout preferences.
+- Generate floor plans with live spatial previews, progress and scoring updates.
+- View the best eligible result, including rooms, doors, windows and dimensions.
 
-### 3. Spatial Candidate Search
-Optuna explores candidate room-location hints on a reduced search space. These hints provide direction without fixing the final geometry.
+## How it works
 
-### 4. CP-SAT Floor Plan Solver
-Google OR-Tools CP-SAT creates the actual room layout and enforces non-negotiable geometric and relational conditions.
+1. **Prepare the site:** calculate setbacks, usable space and room specifications from the supplied requirements.
+2. **Explore candidates:** use Optuna to search for promising room positions and evaluate spatial and circulation constraints.
+3. **Solve and refine:** attempt selected candidates with OR-Tools CP-SAT, refine the resulting geometry and place openings.
+4. **Evaluate:** score the completed plan and retain it only if it passes critical checks and improves on the current best result. Continue exploring within the configured limits, stopping early when the target score is reached.
 
-### 5. Refinement & Post-Processing
-Solver refinement improves the feasible layout, while geometric post-processing repairs local irregularities and prepares the plan for openings.
+The search may return the best available eligible plan rather than an ideal one. If no plan passes the critical checks, no successful result is returned.
 
-### 6. Opening Generation & Scoring
-Doors and windows are placed using spatial rules, followed by final checks for geometric validity and practical layout quality.
+## Project structure
 
-## API & Job Processing
+| Component | Responsibility |
+| --- | --- |
+| [FPG Client](fpg-client/README.md) | Browser workspace, land editing, generation visualization and floor-plan display. React, TypeScript, Vite, Tailwind CSS and Konva. |
+| [FPG Server](fpg-server/README.md) | FastAPI endpoints, asynchronous generation jobs, SQLite persistence and live Server-Sent Events (SSE). |
+| [FPG Core](https://github.com/Mithila001/fpg-core) | Independent Python package containing the geometric algorithms, candidate search, constraint solving, openings and scoring. |
 
-Floor-plan generation can take significantly longer than a normal API request. The FastAPI application therefore uses an asynchronous job workflow:
+The client communicates with the server through HTTP and SSE. The server runs generation using FPG Core in separate worker processes. Core does not depend on the web application.
 
-1. Client submits a generation request.
-2. Server creates a job and returns its identifier.
-3. Generation runs separately from the request lifecycle.
-4. Progress events are streamed to the client through SSE.
-5. The completed floor plan is returned when processing finishes.
-
-## Tech Stack
-
-- **Python**
-- **FastAPI** / Uvicorn
-- **Pydantic**
-- **Google OR-Tools CP-SAT**
-- **Optuna**
-- **Shapely**
-- **NetworkX**
-- **NumPy / SciPy / Pandas**
-- **PostgreSQL**
-- **REST APIs**
-- **Server-Sent Events (SSE)**
-- **Docker / Docker Compose**
-
-## Running Locally
+## Quick start
 
 ### Prerequisites
 
-- Docker
-- Docker Compose
-- Recommended: 4-core CPU or better and at least 8 GB RAM
+- Git
+- Python 3.11 or newer, with virtual environment support
+- Node.js 24 LTS recommended, with npm
 
-### Start the API and Database
+No separate database service or Docker installation is required for local development. On Ubuntu, install `python3-venv` if virtual environment creation is unavailable.
 
-```bash
-docker-compose up --build
+Clone the repository:
+
+```sh
+git clone -b architecture-update https://github.com/Mithila001/fpg-server.git
+cd fpg-server
 ```
 
-The Docker setup starts the API and PostgreSQL database and initializes the required application data.
+### 1. Set up the application
 
-## Project Scope
+The setup script creates a Python virtual environment inside `fpg-server/`, installs the backend and its pinned FPG Core dependency, and installs the frontend dependencies using the npm lockfile. It works on Windows and Ubuntu and can be rerun when dependencies change.
 
-Current focus:
+**Windows (PowerShell)**
 
-- Single-story residential layouts
-- 2D floor-plan generation
-- Convex land parcels
-- Configurable room requirements
-- Constraint-driven room placement
-- Buildable-space estimation
-- Automated doors and windows
-- Layout refinement and scoring
+```powershell
+python scripts/setup.py
+```
 
-The generated output is intended for **early-stage residential planning and layout exploration**. It is not a replacement for professional architectural, structural, or construction documentation, and the current rule set does not represent every municipality-specific planning or fenestration requirement.
+**Ubuntu**
 
-## Related Repository
+```bash
+python3 scripts/setup.py
+```
 
-The companion frontend provides interactive land editing, room configuration, generation progress tracking, and 2D floor-plan visualization.
+An internet connection is required to download the dependencies. Existing configuration and database files are not overwritten.
+
+### 2. Start the server
+
+Run from the repository root in the first terminal.
+
+**Windows (PowerShell)**
+
+```powershell
+cd fpg-server
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+**Ubuntu**
+
+```bash
+cd fpg-server
+./.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+### 3. Start the client
+
+Open a second terminal at the repository root.
+
+**Windows (PowerShell)**
+
+```powershell
+cd fpg-client
+npm.cmd run dev
+```
+
+**Ubuntu**
+
+```bash
+cd fpg-client
+npm run dev
+```
+
+| Service | URL |
+| --- | --- |
+| Application | [http://localhost:5173](http://localhost:5173) |
+| Interactive API documentation | [http://localhost:8000/docs](http://localhost:8000/docs) |
+| Server readiness | [http://localhost:8000/ready](http://localhost:8000/ready) |
+
+Open the application in your browser and start a new floor-plan design.
+
+## Configuration and documentation
+
+The default configuration works for local development. SQLite is created on first startup. The server must run as a single Uvicorn process; generation worker concurrency is configured separately.
+
+- [Server architecture](fpg-server/docs/ARCHITECTURE.md)
+- [HTTP API](fpg-server/docs/API.md) and [SSE contract](fpg-server/docs/SSE.md)
+- [Server configuration and generation profile](fpg-server/docs/CONFIGURATION.md)
+- [Client development and verification](fpg-client/README.md)
+- [Server development and Docker setup](fpg-server/README.md)
+
+## Current limitations
+
+This is an alpha project focused on single-story residential layouts and convex land parcels. Results depend on the supplied requirements and search limits. The included setbacks and dimensional rules are research settings, not verified local building regulations.
+
+Generated floor plans are conceptual. They are not certified designs, construction drawings or substitutes for professional architectural and engineering review.
+
+## License
+
+Released under the [MIT License](LICENSE).
