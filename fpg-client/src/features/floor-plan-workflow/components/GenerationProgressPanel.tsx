@@ -72,6 +72,9 @@ export const GenerationProgressPanel = ({ state, starting }: { state: Generation
         <p className="mt-2 text-slate-500">Counts reflect received events, including replayed events.</p>
       </details>
       {state.warning && live && <p className="border-l-2 border-amber-400 pl-2 text-xs text-amber-800">{state.warning}</p>}
+      {live && state.preview && <p className="rounded-md border border-indigo-100 bg-indigo-50 px-2.5 py-2 text-xs text-indigo-800">
+        {state.preview.kind === "candidate" ? "Canvas shows sampled room positions, not a solved plan." : "Canvas shows provisional solver geometry, not yet validated."}
+      </p>}
       {state.bestPlan ? (
         <div className="border-t border-slate-200 pt-3">
           <div className="flex items-baseline justify-between gap-2">
@@ -81,7 +84,7 @@ export const GenerationProgressPanel = ({ state, starting }: { state: Generation
           <p className="mt-1 text-xs text-slate-600">{state.bestPlan.passedCritical ? "Critical checks passed" : "Critical checks not passed"} · Candidate {state.bestPlan.candidateNumber}, attempt {state.bestPlan.attemptNumber}</p>
         </div>
       ) : live ? (
-        <p className="border-t border-slate-200 pt-3 text-xs text-slate-500">The first eligible plan will appear on the canvas.</p>
+        <p className="border-t border-slate-200 pt-3 text-xs text-slate-500">The first eligible result will appear here when it passes critical checks.</p>
       ) : null}
       {!live && state.status?.stopReason && <p className="text-xs text-slate-600">Stopped: {stopLabels[state.status.stopReason] ?? state.status.stopReason.replaceAll("_", " ")}</p>}
     </section>

@@ -1,16 +1,19 @@
-import { Fragment } from "react";
-import { Circle, Line, Text } from "react-konva";
+import { Fragment, useMemo, useState } from "react";
+import { Circle, Group, Line, Text } from "react-konva";
 import type {
   FloorPlan,
   FloorPlanOpening,
   FloorPlanRoom,
 } from "../../../../types";
-import { polygonBounds, polygonCentroid } from "../../engine/geometry/polygon";
+import { roomLabelPlacement } from "../../display/plan-dimensions";
 
 interface FloorPlanLayerProps {
   plan: FloorPlan;
   scale: number;
   opacity?: number;
+  interactive?: boolean;
+  provisional?: boolean;
+  highlightedRoomIds?: ReadonlySet<string>;
 }
 
 const ROOM_COLORS: Record<string, string> = {
@@ -29,26 +32,29 @@ const ROOM_COLORS: Record<string, string> = {
 const flatten = (points: Array<{ x: number; y: number }>): number[] =>
   points.flatMap((point) => [point.x, point.y]);
 
-const RoomShape = ({ room, scale }: { room: FloorPlanRoom; scale: number }) => {
-  const center = polygonCentroid(room.boundary.points);
-  const bounds = polygonBounds(room.boundary.points);
-  const availableWidthPx = Math.max(0, bounds.width * scale - 10);
+const RoomShape = ({ room, scale, interactive, highlighted }: { room: FloorPlanRoom; scale: number; interactive: boolean; highlighted: boolean }) => {
+  const [hovered, setHovered] = useState(false);
+  const placement = useMemo(() => roomLabelPlacement(room.boundary.points), [room.boundary.points]);
+  const center = placement.center;
+  const availableWidthPx = Math.max(0, placement.width * scale - 10);
   const labelWidth = Math.min(140, availableWidthPx) / scale;
   const labelHeight = 18 / scale;
-  const showLabel = availableWidthPx >= 28 && bounds.height * scale >= 22;
+  const showLabel = availableWidthPx >= 28 && placement.height * scale >= 22;
 
   return (
     <Fragment>
       <Line
         points={flatten(room.boundary.points)}
         closed
-        fill={room.role === "solver_placeholder" ? "#f1f5f9" : (ROOM_COLORS[room.roomType] ?? "#fafafa")}
-        stroke="#475569"
-        strokeWidth={2 / scale}
+        fill={hovered ? "#e0e7ff" : room.role === "solver_placeholder" ? "#f1f5f9" : (ROOM_COLORS[room.roomType] ?? "#fafafa")}
+        stroke={hovered || highlighted ? "#6366f1" : "#475569"}
+        strokeWidth={(hovered || highlighted ? 2.5 : 1.8) / scale}
         lineJoin="round"
         dash={room.role === "solver_placeholder" ? [7 / scale, 4 / scale] : undefined}
         opacity={room.role === "solver_placeholder" ? 0.7 : 1}
-        listening={false}
+        listening={interactive}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
       />
       {showLabel && <Text
         x={center.x - labelWidth / 2}
@@ -131,35 +137,37 @@ export const FloorPlanLayer = ({
   plan,
   scale,
   opacity = 1,
+  interactive = false,
+  provisional = false,
+  highlightedRoomIds,
 }: FloorPlanLayerProps) => (
-  <>
+  <Group opacity={opacity}>
     <Line
       points={flatten(plan.boundary.points)}
       closed
       fill="#ffffff"
       stroke="#0f172a"
-      strokeWidth={4.5 / scale}
+      strokeWidth={3.5 / scale}
       lineJoin="round"
-      opacity={opacity}
       listening={false}
     />
 
     {plan.rooms.map((room) => (
-      <RoomShape key={room.id} room={room} scale={scale} />
+      <RoomShape key={room.id} room={room} scale={scale} interactive={interactive} highlighted={highlightedRoomIds?.has(room.id) ?? false} />
     ))}
 
     <Line
       points={flatten(plan.boundary.points)}
       closed
       stroke="#0f172a"
-      strokeWidth={4.5 / scale}
+      strokeWidth={3.5 / scale}
       lineJoin="round"
-      opacity={opacity}
+      dash={provisional ? [6 / scale, 4 / scale] : undefined}
       listening={false}
     />
 
     {plan.openings.map((opening) => (
       <OpeningShape key={opening.id} opening={opening} scale={scale} />
     ))}
-  </>
+  </Group>
 );

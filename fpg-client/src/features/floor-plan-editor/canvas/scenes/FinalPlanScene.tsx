@@ -19,8 +19,8 @@ export const FinalPlanScene = ({
   showDimensions,
 }: FinalPlanSceneProps) => (
   <>
-    <Layer listening={false}>
-      <FloorPlanLayer plan={plan} scale={scale} />
+    <Layer>
+      <FloorPlanLayer plan={plan} scale={scale} interactive />
     </Layer>
 
     {showDimensions && dimensions.length > 0 && (

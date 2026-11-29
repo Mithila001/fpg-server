@@ -1,6 +1,5 @@
-import type Konva from "konva";
 import { Group, Circle, Text } from "react-konva";
-import { useEffect, useRef } from "react";
+import { useHintPosition } from "../use-view-tween";
 import type { CandidateHint } from "../../../../types";
 
 interface HintMapLayerProps { hints: CandidateHint[]; scale: number; rejected?: boolean }
@@ -14,23 +13,12 @@ const COLORS: Record<string, string> = {
   veranda: "#0d9488", garage: "#64748b",
 };
 const Hint = ({ hint, scale }: { hint: CandidateHint; scale: number }) => {
-  const node = useRef<Konva.Group>(null);
-  const initial = useRef({ x: hint.x, y: hint.y });
-  useEffect(() => {
-    const group = node.current;
-    if (!group) return;
-    // Konva's native tween interpolates only actual sampled positions.
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      group.position({ x: hint.x, y: hint.y });
-      return;
-    }
-    group.to({ x: hint.x, y: hint.y, duration: 0.18 });
-  }, [hint.x, hint.y]);
+  const { node, initial } = useHintPosition(hint.x, hint.y);
   const color = COLORS[hint.roomType ?? ""] ?? "#6366f1";
   const label = HINT_LABELS[hint.roomType ?? ""] ?? (hint.roomType?.slice(0, 3).toUpperCase() || "H");
   const halo = 28 / scale;
   return (
-    <Group ref={node} x={initial.current.x} y={initial.current.y} listening={false}>
+    <Group ref={node} x={initial.x} y={initial.y} listening={false}>
       <Circle radius={halo} fillRadialGradientStartPoint={{ x: 0, y: 0 }}
         fillRadialGradientEndPoint={{ x: 0, y: 0 }} fillRadialGradientStartRadius={0}
         fillRadialGradientEndRadius={halo} fillRadialGradientColorStops={[0, color + "45", 1, color + "00"]} />

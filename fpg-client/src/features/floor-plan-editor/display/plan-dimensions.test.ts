@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FloorPlan, FloorPlanRoom, Point } from "../../../types";
-import { createPlanDimensions } from "./plan-dimensions";
+import { createPlanDimensions, roomLabelPlacement } from "./plan-dimensions";
 
 const room = (id: string, points: Point[]): FloorPlanRoom => ({
   id,
@@ -54,5 +54,15 @@ describe("floor-plan dimension layout", () => {
     ]));
     expect(dimensions.filter((item) => item.roomId === "closed")).toHaveLength(2);
     expect(dimensions.some((item) => item.roomId === "invalid")).toBe(false);
+  });
+});
+
+describe("room label placement", () => {
+  it("keeps a label inside an L-shaped room whose centroid is outside", () => {
+    const points = [{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 10 }, { x: 10, y: 10 }, { x: 10, y: 60 }, { x: 0, y: 60 }];
+    const label = roomLabelPlacement(points);
+    expect(label.width).toBeGreaterThan(0);
+    expect(label.height).toBeGreaterThan(0);
+    expect(label.center.x < 10 || label.center.y < 10).toBe(true);
   });
 });

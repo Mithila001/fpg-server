@@ -102,19 +102,30 @@ const longestEdgeSpan = (
   return best;
 };
 
+// Reuse scanline intersections to keep names inside concave rooms.
+export const roomLabelPlacement = (points: Point[]) => {
+  const bounds = polygonBounds(points);
+  const centroid = polygonCentroid(points);
+  let best: { center: Point; width: number; height: number } | null = null;
+  for (const y of [centroid.y, ...[0.5, 0.25, 0.75, 0.125, 0.875].map((f) => bounds.minY + bounds.height * f)]) {
+    for (const span of scanPolygon(points, "horizontal", y)) {
+      const center = { x: (span.start.x + span.end.x) / 2, y };
+      const vertical = scanPolygon(points, "vertical", center.x).find((item) => item.start.y < y && item.end.y > y);
+      if (!vertical || !pointInPolygon(center, points)) continue;
+      const height = 2 * Math.min(y - vertical.start.y, vertical.end.y - y);
+      const candidate = { center, width: span.length, height };
+      if (!best || candidate.width * candidate.height > best.width * best.height) best = candidate;
+    }
+  }
+  return best ?? { center: centroid, width: 0, height: 0 };
+};
+
 const createRoomDimensions = (room: FloorPlanRoom): PlanDimension[] => {
   const points = normalizePolygon(room.boundary.points);
   if (points.length < 3 || polygonArea(points) <= EPSILON) return [];
   const width = longestScanSpan(points, "horizontal") ?? longestEdgeSpan(points, "horizontal");
   const length = longestScanSpan(points, "vertical") ?? longestEdgeSpan(points, "vertical");
-  const centroid = polygonCentroid(points);
-  const widthMidpoint = width ? {
-    x: (width.start.x + width.end.x) / 2,
-    y: (width.start.y + width.end.y) / 2,
-  } : null;
-  const anchor = pointInPolygon(centroid, points)
-    ? centroid
-    : widthMidpoint ?? points[0];
+  const anchor = roomLabelPlacement(points).center;
   const dimensions: PlanDimension[] = [];
   if (width) dimensions.push({
     id: `room-${room.id}-width`, roomId: room.id, kind: "room-width",
@@ -137,12 +148,12 @@ const createOverallDimensions = (plan: FloorPlan): PlanDimension[] => {
     {
       id: "plan-overall-width", kind: "overall", orientation: "horizontal", placement: "outside",
       start: { x: bounds.minX, y: bounds.maxY }, end: { x: bounds.maxX, y: bounds.maxY },
-      side: "outside", offsetPx: 42, priority: 1,
+      side: "outside", offsetPx: 32, priority: 1,
     },
     {
       id: "plan-overall-length", kind: "overall", orientation: "vertical", placement: "outside",
       start: { x: bounds.maxX, y: bounds.minY }, end: { x: bounds.maxX, y: bounds.maxY },
-      side: "outside", offsetPx: 42, priority: 1,
+      side: "outside", offsetPx: 32, priority: 1,
     },
   ];
 };

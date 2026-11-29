@@ -1,8 +1,34 @@
-import { Layer, Line } from "react-konva";
+import Konva from "konva";
+import { useEffect, useRef, useState } from "react";
+import { Group, Layer, Line } from "react-konva";
 import type { CandidateHint, FloorPlan, Point } from "../../../../types";
 import { FloorPlanLayer } from "../layers/FloorPlanLayer";
 import { HintMapLayer } from "../layers/HintMapLayer";
 import { LandDimensionLayer } from "../layers/LandDimensionLayer";
+
+const AnimatedPlan = ({ plan, scale, provisional }: { plan: FloorPlan; scale: number; provisional: boolean }) => {
+  const group = useRef<Konva.Group>(null);
+  const previous = useRef<FloorPlan | null>(null);
+  const [highlighted, setHighlighted] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const node = group.current;
+    const before = previous.current;
+    previous.current = plan;
+    if (!node || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setHighlighted(new Set());
+      return;
+    }
+    const byId = new Map(before?.rooms.map((room) => [room.id, JSON.stringify(room.boundary.points)]));
+    const changed = new Set(plan.rooms.filter((room) => byId.get(room.id) !== JSON.stringify(room.boundary.points)).map((room) => room.id));
+    setHighlighted(provisional ? changed : new Set());
+    node.opacity(0.6);
+    const tween = new Konva.Tween({ node, opacity: 1, duration: 0.22, easing: Konva.Easings.EaseOut });
+    tween.play();
+    const timeout = setTimeout(() => setHighlighted(new Set()), 450);
+    return () => { tween.destroy(); clearTimeout(timeout); };
+  }, [plan, provisional]);
+  return <Group ref={group}><FloorPlanLayer plan={plan} scale={scale} provisional={provisional} highlightedRoomIds={highlighted} /></Group>;
+};
 
 interface GenerationSceneProps {
   hints: CandidateHint[];
@@ -37,7 +63,7 @@ export const GenerationScene = ({
       </>
     )}
     {candidatePlan ? (
-      <FloorPlanLayer plan={candidatePlan} scale={scale} opacity={provisional ? 0.8 : 1} />
+      <AnimatedPlan plan={candidatePlan} scale={scale} provisional={provisional} />
     ) : (
       <HintMapLayer hints={hints} scale={scale} rejected={rejected} />
     )}

@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { FloorPlanCanvas } from "./canvas/FloorPlanCanvas";
 import { boundsFromPoints, mergeBounds } from "./canvas/canvas-bounds";
 import { generationEnvelope } from "./canvas/generation-envelope";
+import { flipViewY, toViewBuildable, toViewDimension, toViewPlan } from "./canvas/view-coordinates";
+import { buildRoadPolygon } from "./engine/geometry/road";
 import { BuildableReviewScene } from "./canvas/scenes/BuildableReviewScene";
 import { FinalPlanScene } from "./canvas/scenes/FinalPlanScene";
 import { GenerationScene } from "./canvas/scenes/GenerationScene";
@@ -24,10 +26,10 @@ export const FloorPlanWorkspace = ({
   maxVertices,
   readOnly = false,
   className = "",
-  buildableResult,
+  buildableResult: modelBuildableResult,
   generation,
   generationLimits,
-  finalPlan,
+  finalPlan: modelFinalPlan,
   planDimensions,
   showDimensions,
   defaultShowDimensions = false,
@@ -53,16 +55,25 @@ export const FloorPlanWorkspace = ({
   );
   const dimensionsVisible = showDimensions ?? internalShowDimensions;
   const [gridVisible, setGridVisible] = useState(true);
-  const landBoundary = editor.state.document.boundary.points;
-  const hints = useMemo(() => generation?.hints ?? [], [generation?.hints]);
-  const candidatePlan = generation?.candidatePlan ?? null;
+  const landBoundary = useMemo(() => editor.state.document.boundary.points.map(flipViewY), [editor.state.document.boundary.points]);
+  const viewEditorState = { ...editor.state, document: { ...editor.state.document, boundary: { points: landBoundary } } };
+  const buildableResult = useMemo(() => modelBuildableResult ? toViewBuildable(modelBuildableResult) : null, [modelBuildableResult]);
+  const finalPlan = useMemo(() => modelFinalPlan ? toViewPlan(modelFinalPlan) : null, [modelFinalPlan]);
+  const hints = useMemo(() => (generation?.hints ?? []).map(flipViewY), [generation?.hints]);
+  const modelCandidatePlan = generation?.candidatePlan;
+  const candidatePlan = useMemo(() => modelCandidatePlan ? toViewPlan(modelCandidatePlan) : null, [modelCandidatePlan]);
+  const road = editor.state.document.road;
+  const roadBounds = useMemo(() => {
+    const points = road ? buildRoadPolygon(landBoundary, road) : null;
+    return points ? boundsFromPoints(points) : null;
+  }, [landBoundary, road]);
   const envelopeWidth = generationLimits?.maxWidth ?? buildableResult?.usableLand.width;
   const envelopeLength = generationLimits?.maxLength ?? buildableResult?.usableLand.length;
   const localEnvelope = useMemo(() => envelopeWidth && envelopeLength
-    ? generationEnvelope({ maxWidth: envelopeWidth, maxLength: envelopeLength }) : [], [envelopeWidth, envelopeLength]);
+    ? generationEnvelope({ maxWidth: envelopeWidth, maxLength: envelopeLength }).map(flipViewY) : [], [envelopeWidth, envelopeLength]);
 
   const dimensions = useMemo(() => {
-    if (planDimensions !== undefined) return planDimensions;
+    if (planDimensions !== undefined) return planDimensions.map(toViewDimension);
     return finalPlan ? createPlanDimensions(finalPlan) : [];
   }, [finalPlan, planDimensions]);
 
@@ -84,10 +95,10 @@ export const FloorPlanWorkspace = ({
 
     switch (phase) {
       case "editing-land":
-        return landBounds;
+        return mergeBounds([landBounds, roadBounds]);
       case "buildable-review":
       case "no-result":
-        return mergeBounds([landBounds, buildableBounds, usableBounds]);
+        return mergeBounds([landBounds, roadBounds, buildableBounds, usableBounds]);
       case "generating":
         return mergeBounds([localEnvelope.length ? boundsFromPoints(localEnvelope) : null, candidateBounds, hintBounds]);
       case "final-plan":
@@ -102,6 +113,7 @@ export const FloorPlanWorkspace = ({
     hints,
     landBoundary,
     localEnvelope,
+    roadBounds,
     phase,
   ]);
 
@@ -216,7 +228,7 @@ export const FloorPlanWorkspace = ({
       className={canvasClassName}
       onPointerMove={
         editingEnabled && editor.state.mode === "place-road"
-          ? editor.actions.previewRoadAt
+          ? (point) => editor.actions.previewRoadAt(point ? flipViewY(point) : null)
           : undefined
       }
       onPointerLeave={
@@ -241,11 +253,11 @@ export const FloorPlanWorkspace = ({
           case "editing-land":
             return (
               <LandEditingScene
-                state={editor.state}
+                state={viewEditorState}
                 readOnly={!editingEnabled}
                 scale={scale}
                 onSelectVertex={editor.actions.selectVertex}
-                onMoveVertex={editor.actions.moveVertex}
+                onMoveVertex={(index, point) => editor.actions.moveVertex(index, flipViewY(point))}
               />
             );
           case "buildable-review":

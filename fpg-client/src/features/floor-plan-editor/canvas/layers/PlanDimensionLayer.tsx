@@ -43,7 +43,7 @@ const CompactRoomDimension = ({
     y: (length.start.y + length.end.y) / 2,
   };
   const label = `${dimensionLabel(width)} × ${dimensionLabel(length)}`;
-  const labelWidth = Math.max(78, label.length * 6.5) / scale;
+  const labelWidth = Math.max(68, label.length * 5.8) / scale;
   return (
     <Group x={anchor.x} y={anchor.y + 15 / scale}>
       <Rect
@@ -94,7 +94,7 @@ const ArchitecturalDimension = ({
   const label = dimensionLabel(dimension);
   const labelWidth = Math.max(42, label.length * 6.4) / scale;
   const tick = 5 / scale;
-  const extension = dimension.placement === "outside" ? 6 / scale : 0;
+  const extension = dimension.placement === "outside" ? direction * 6 / scale : 0;
   let rotation = (Math.atan2(dy, dx) * 180) / Math.PI;
   if (rotation > 90) rotation -= 180;
   if (rotation < -90) rotation += 180;
@@ -108,8 +108,8 @@ const ArchitecturalDimension = ({
           <Line points={[dimension.end.x, dimension.end.y, second.x + normal.x * extension, second.y + normal.y * extension]} stroke={color} strokeWidth={0.8 / scale} opacity={0.75} />
         </>
       )}
-      <Line points={[first.x, first.y, second.x, second.y]} stroke={color} strokeWidth={1 / scale}
-        opacity={dimension.kind === "overall" ? 0.9 : 0.72} />
+      <Line points={[first.x, first.y, second.x, second.y]} stroke={color} strokeWidth={0.8 / scale}
+        opacity={dimension.kind === "overall" ? 0.85 : 0.58} />
       {[first, second].map((point, index) => (
         <Line key={index} points={[
           point.x - normal.x * tick, point.y - normal.y * tick,

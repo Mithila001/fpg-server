@@ -87,6 +87,7 @@ export const FloorPlanCanvas = ({
           scaleX={viewport.scale}
           scaleY={viewport.scale}
           draggable={!locked}
+          onDragStart={markNavigated}
           onDragEnd={(event: Konva.KonvaEventObject<DragEvent>) => {
             if (event.target !== stageRef.current) return;
             markNavigated();
@@ -154,7 +155,7 @@ export const FloorPlanCanvas = ({
 
       <div className="pointer-events-none absolute bottom-3 left-3 flex items-end gap-3 rounded-xl border border-slate-200/80 bg-white/90 px-3 py-2 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur">
         {showFrontDirection && <span className="flex flex-col items-center text-indigo-700">
-          <span className="text-sm leading-none">↑</span>
+          <span className="text-sm leading-none">↓</span>
           <span>FRONT · −Y</span>
         </span>}
         <span className="flex flex-col gap-1">

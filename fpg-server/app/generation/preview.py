@@ -40,7 +40,7 @@ def attempt_preview(plan, candidate_number, attempt_number, stage, refinement_ro
         # Send geometry and identities only, not solver internals or debug metadata.
         rooms = [
             {"id": room.id, "room_type": room.room_type, "name": room.name,
-             "boundary": room.boundary}
+             "boundary": room.boundary, "role": room.role, "parent_room_id": room.parent_room_id}
             for room in plan.rooms
         ]
         openings = [
