@@ -11,7 +11,7 @@ import { PROJECT_AREA_UNITS_PER_SQUARE_METER } from "../measurement";
 import { BoundaryServiceError, calculateBuildableSpace } from "../service/boundary";
 import { FloorPlanServiceError } from "../service/floor-plan";
 import { useGeneration } from "../features/floor-plan-workflow/use-generation";
-import { loadRoomDraft, persistRoomDraft, requirementsFit } from "../features/floor-plan-workflow/room-draft";
+import { loadRoomDraft, persistRoomDraft, requirementsFit, restoreRoomRequirements, toRoomDraft, type RoomDraft } from "../features/floor-plan-workflow/room-draft";
 import { MetadataServiceError, getMetadata } from "../service/metadata";
 import type {
   BuildableSpaceRequest, BuildableSpaceResult, Point, RoadType, WorkspaceMetadata,
@@ -55,7 +55,7 @@ const FloorPlanWorkspacePage = () => {
   const [snapshot, setSnapshot] = useState<FloorPlanEditorSnapshot>(() => createWorkspaceSnapshot(saved?.request ?? INITIAL_LAND));
   const [buildableResult, setBuildableResult] = useState<BuildableSpaceResult | null>(saved?.buildableResult ?? null);
   const [requirements, setRequirements] = useState<FloorPlanRequirements | null>(() => saved?.buildableResult && requirementsFit(saved.requirements, saved.buildableResult.usableLand) ? saved.requirements : null);
-  const [roomDraft, setRoomDraft] = useState<FloorPlanRequirements | null>(() => saved?.requirements ?? loadRoomDraft());
+  const [roomDraft, setRoomDraft] = useState<RoomDraft | null>(() => saved?.requirements ? toRoomDraft(saved.requirements) : loadRoomDraft());
   const [roadType, setRoadType] = useState<RoadType>(saved?.roadType ?? "main_road");
   const [aspectRatio, setAspectRatio] = useState(saved?.aspectRatio ?? "1:1");
   const [metadata, setMetadata] = useState<WorkspaceMetadata | null>(null);
@@ -111,7 +111,8 @@ const FloorPlanWorkspacePage = () => {
     try {
       const result = await calculateBuildableSpace(exact.value);
       setBuildableResult(result);
-      setRequirements(requirementsFit(roomDraft, result.usableLand) ? roomDraft : null);
+      // Land-dependent limits always come from the new calculation, never the draft.
+      setRequirements(metadata ? restoreRoomRequirements(roomDraft, result.usableLand, metadata) : null);
       setActiveTab("land");
     }
     catch (requestError) { setError(errorInfo(requestError)); }
@@ -201,8 +202,10 @@ const FloorPlanWorkspacePage = () => {
         )} />
       {buildableResult && <RoomRequirementsDialog open={requirementsOpen} metadata={metadata}
         maxWidth={buildableResult.usableLand.width} maxLength={buildableResult.usableLand.length}
-        initialValue={requirements ?? roomDraft} onClose={() => setRequirementsOpen(false)}
-        onSave={(value) => { setRequirements(value); setRoomDraft(value); setRequirementsOpen(false); reset(); }} />}
+        initialValue={requirements ?? roomDraft}
+        initialWidth={requirements?.floorWidth} initialLength={requirements?.floorLength}
+        onClose={() => setRequirementsOpen(false)}
+        onSave={(value) => { setRequirements(value); setRoomDraft(toRoomDraft(value)); setRequirementsOpen(false); reset(); }} />}
     </div>
   );
 };
