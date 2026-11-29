@@ -2,10 +2,12 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { FloorPlanServiceError, cancelFloorPlanGeneration, createFloorPlanJob, getFloorPlanJob, subscribeToFloorPlanEvents, type FloorPlanEventSubscription } from "../../service/floor-plan";
 import type { FloorPlanGenerationRequest } from "../../types";
 import { generationReducer, initialGenerationState, loadPersistedGeneration, persistGeneration } from "./generation-state";
+import { usePreviewPresentation } from "./use-preview-presentation";
 
 const active = new Set(["queued", "running", "cancellation_requested"]);
 export const useGeneration = (onError: (error: unknown) => void) => {
   const [generation, dispatch] = useReducer(generationReducer, undefined, () => loadPersistedGeneration() ?? initialGenerationState);
+  const { preview: displayPreview, observe: observePreview, clear: clearPreview } = usePreviewPresentation(generation.preview);
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
   const mounted = useRef(false);
@@ -46,12 +48,14 @@ export const useGeneration = (onError: (error: unknown) => void) => {
         if (!isCurrent()) return;
         if (status.jobId !== job.jobId) throw new Error("Job status identity mismatch");
         dispatch({ type: "status", status });
+        if (!active.has(status.state) || status.state === "cancellation_requested") clearPreview();
         if (!active.has(status.state)) stop();
       } catch (error) {
         if (!isCurrent()) return;
         if (error instanceof FloorPlanServiceError && error.status === 404) {
           currentJob.current = null;
           stop();
+          clearPreview();
           dispatch({ type: "expired", message: "This job has expired. Start a new run to continue." });
         }
         // A transient REST failure does not cancel generation or erase its best plan.
@@ -87,6 +91,7 @@ export const useGeneration = (onError: (error: unknown) => void) => {
             sequence.current = event.sequence;
             retryDelay = 500;
             dispatch({ type: "event", event });
+            observePreview(event);
             if (event.eventType === "job.finished") stop();
           },
           onError: () => { if (valid()) scheduleRecovery(); },
@@ -102,13 +107,14 @@ export const useGeneration = (onError: (error: unknown) => void) => {
       stop();
       controller.abort();
     };
-  }, [job, running]);
+  }, [job, running, observePreview, clearPreview]);
 
   const reset = useCallback(() => {
     currentJob.current = null;
     sequence.current = 0;
+    clearPreview();
     dispatch({ type: "reset" });
-  }, []);
+  }, [clearPreview]);
   const discard = async () => {
     if (startingRef.current) return false;
     if (job && running) {
@@ -139,6 +145,7 @@ export const useGeneration = (onError: (error: unknown) => void) => {
       }
       currentJob.current = created.jobId;
       sequence.current = 0;
+      clearPreview();
       dispatch({ type: "job_created", descriptor: created });
     } catch (error) {
       if (mounted.current) errorHandler.current(error);
@@ -151,10 +158,13 @@ export const useGeneration = (onError: (error: unknown) => void) => {
     if (!job || !running || generation.view === "cancellation_requested") return;
     try {
       const status = await cancelFloorPlanGeneration(job);
-      if (mounted.current && currentJob.current === job.jobId) dispatch({ type: "status", status });
+      if (mounted.current && currentJob.current === job.jobId) {
+        if (!active.has(status.state) || status.state === "cancellation_requested") clearPreview();
+        dispatch({ type: "status", status });
+      }
     } catch (error) {
       if (mounted.current && currentJob.current === job.jobId) errorHandler.current(error);
     }
   };
-  return { generation, starting, start, cancel, reset, discard };
+  return { generation, displayPreview, starting, start, cancel, reset, discard };
 };

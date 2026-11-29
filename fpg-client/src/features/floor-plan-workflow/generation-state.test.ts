@@ -70,7 +70,15 @@ describe("provisional spatial events", () => {
     const live = generationReducer(created, { type: "event", event: preview });
     expect(live.preview?.kind).toBe("attempt");
     expect(live.bestPlan).toBeNull();
+    const finished = parseGenerationEvent({ version: 1, job_id: "job", sequence: 2, timestamp: "a",
+      type: "attempt.finished", candidate_number: 1, attempt_number: 1, score: 50,
+      passed_critical: false, duration_ms: 10 });
+    const afterFinish = generationReducer(live, { type: "event", event: finished });
+    expect(afterFinish.preview).toBe(live.preview);
+    expect(afterFinish.bestPlan).toBeNull();
+    const next = generationReducer(afterFinish, { type: "event", event: { ...event(3), timestamp: "a" } });
+    expect(next.preview).toBe(live.preview);
     const status = parseJobStatus({ job_id: "job", state: "completed", created_at: "a", updated_at: "b", outcome: "no_floor_plan_found", best_plan: null, error: null });
-    expect(generationReducer(live, { type: "status", status }).preview).toBeNull();
+    expect(generationReducer(next, { type: "status", status }).preview).toBeNull();
   });
 });

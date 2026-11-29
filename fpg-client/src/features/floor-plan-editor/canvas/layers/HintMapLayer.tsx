@@ -1,3 +1,5 @@
+import Konva from "konva";
+import { useEffect, useRef } from "react";
 import { Group, Circle, Text } from "react-konva";
 import { useHintPosition } from "../use-view-tween";
 import type { CandidateHint } from "../../../../types";
@@ -16,19 +18,34 @@ const Hint = ({ hint, scale }: { hint: CandidateHint; scale: number }) => {
   const { node, initial } = useHintPosition(hint.x, hint.y);
   const color = COLORS[hint.roomType ?? ""] ?? "#6366f1";
   const label = HINT_LABELS[hint.roomType ?? ""] ?? (hint.roomType?.slice(0, 3).toUpperCase() || "H");
-  const halo = 28 / scale;
+  const halo = 36 / scale;
   return (
     <Group ref={node} x={initial.x} y={initial.y} listening={false}>
       <Circle radius={halo} fillRadialGradientStartPoint={{ x: 0, y: 0 }}
         fillRadialGradientEndPoint={{ x: 0, y: 0 }} fillRadialGradientStartRadius={0}
-        fillRadialGradientEndRadius={halo} fillRadialGradientColorStops={[0, color + "45", 1, color + "00"]} />
+        fillRadialGradientEndRadius={halo} fillRadialGradientColorStops={[0, color + "70", 1, color + "00"]} />
       <Circle radius={4 / scale} fill={color} stroke="#ffffff" strokeWidth={1 / scale} />
       <Text x={7 / scale} y={-12 / scale} text={label} fontSize={10 / scale} fontStyle="bold" fill={color} />
     </Group>
   );
 };
-export const HintMapLayer = ({ hints, scale, rejected = false }: HintMapLayerProps) => (
-  <Group listening={false} opacity={rejected ? 0.35 : 1}>
-    {hints.map((hint) => <Hint key={hint.roomId} hint={hint} scale={scale} />)}
-  </Group>
-);
+export const HintMapLayer = ({ hints, scale, rejected = false }: HintMapLayerProps) => {
+  const group = useRef<Konva.Group>(null);
+  useEffect(() => {
+    const node = group.current;
+    if (!node) return;
+    const opacity = rejected ? 0.4 : 1;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      node.opacity(opacity);
+      return;
+    }
+    const tween = new Konva.Tween({ node, opacity, duration: 0.15, easing: Konva.Easings.EaseOut });
+    tween.play();
+    return () => tween.destroy();
+  }, [rejected]);
+  return (
+    <Group ref={group} listening={false}>
+      {hints.map((hint) => <Hint key={hint.roomId} hint={hint} scale={scale} />)}
+    </Group>
+  );
+};

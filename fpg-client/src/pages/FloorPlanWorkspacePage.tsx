@@ -63,7 +63,7 @@ const FloorPlanWorkspacePage = () => {
   const [findingBuildable, setFindingBuildable] = useState(false);
   const [loadingMetadata, setLoadingMetadata] = useState(true);
   const [error, setError] = useState<WorkflowErrorInfo | null>(null);
-  const { generation, starting: startingGeneration, start, cancel, reset, discard } = useGeneration((requestError) => setError(errorInfo(requestError)));
+  const { generation, displayPreview, starting: startingGeneration, start, cancel, reset, discard } = useGeneration((requestError) => setError(errorInfo(requestError)));
   useEffect(() => {
     try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify({
       request: snapshot.value, buildableResult, requirements, aspectRatio, roadType,
@@ -141,11 +141,11 @@ const FloorPlanWorkspacePage = () => {
   );
 
   const visibleResult = generation.bestPlan;
-  const preview = generation.preview;
+  const preview = generation.view === "running" ? displayPreview : null;
   const previewTitle = preview?.kind === "candidate"
-    ? `${preview.phase === "accepted" ? "Selected candidate" : "Sampled candidate"} ${preview.trialNumber}${preview.rejected ? " · rejected" : ""}`
+    ? `${preview.phase === "accepted" ? "Selected candidate" : "Last sampled candidate"} ${preview.trialNumber}${preview.rejected ? " · rejected" : ""}`
     : preview?.kind === "attempt"
-      ? `${preview.stage.replaceAll("_", " ")}${preview.refinementRound ? ` ${preview.refinementRound}` : ""} · attempt ${preview.attemptNumber}`
+      ? `${preview.stage.replaceAll("_", " ")}${preview.refinementRound ? ` ${preview.refinementRound}` : ""} · candidate ${preview.candidateNumber}, attempt ${preview.attemptNumber}`
       : visibleResult ? "Latest eligible plan" : undefined;
   const adverse = generation.view === "failed" || generation.view === "cancelled" || generation.view === "expired" ||
     (generation.view === "completed" && !visibleResult);

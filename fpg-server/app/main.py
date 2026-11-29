@@ -343,6 +343,7 @@ async def events(job_id: str, request: Request, last_event_id: str | None = Head
         heartbeat = asyncio.get_running_loop().time() + settings.heartbeat
         try:
             while True:
+                changed = jobs.events_changed
                 rows = jobs.store.events(canonical, cursor)
                 for item in rows:
                     cursor = item["sequence"]
@@ -353,7 +354,14 @@ async def events(job_id: str, request: Request, last_event_id: str | None = Head
                 if asyncio.get_running_loop().time() >= heartbeat:
                     yield format_sse_event(comment=ServerSentEvent(comment="keep-alive").comment)
                     heartbeat = asyncio.get_running_loop().time() + settings.heartbeat
-                await asyncio.sleep(0.2)
+                # Drain replay batches immediately; otherwise wait for a committed
+                # event or the existing heartbeat deadline, not a polling tick.
+                if rows:
+                    continue
+                try:
+                    await asyncio.wait_for(changed.wait(), timeout=max(0, heartbeat - asyncio.get_running_loop().time()))
+                except TimeoutError:
+                    pass
         finally:
             release()
 

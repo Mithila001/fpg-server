@@ -30,6 +30,7 @@ class JobManager:
         self.workers, self.queue_size, self.retention, self.grace = workers, queue_size, retention, grace
         self.queue = deque()
         self.wakeup = asyncio.Event()
+        self.events_changed = asyncio.Event()
         self.active = {}
         self.reservations = {}
         self.tasks = []
@@ -59,10 +60,18 @@ class JobManager:
         row = self.store.get(job_id)
         return json.loads(row["snapshot"]) if row else None
 
+    def notify_events(self):
+        # Broadcast only after a committed append. Each stream captures the
+        # current signal before reading its own durable cursor.
+        changed = self.events_changed
+        self.events_changed = asyncio.Event()
+        changed.set()
+
     def emit(self, snapshot, event, terminal=False):
         timestamp = now()
         snapshot["updated_at"] = timestamp
         self.store.append(snapshot["job_id"], timestamp, snapshot, event, terminal)
+        self.notify_events()
 
     def submit(self, request):
         if self.stopping or len(self.queue) >= self.queue_size:
@@ -74,6 +83,7 @@ class JobManager:
         snapshot = JobSnapshot(job_id=job_id, state="queued", created_at=timestamp,
                                updated_at=timestamp).model_dump(mode="json")
         self.store.create(job_id, timestamp, request, config, snapshot, {"type": "job.queued"})
+        self.notify_events()
         self.queue.append(job_id)
         self.wakeup.set()
         log.info("job queued", extra={"job_id": job_id, "state": "queued"})
@@ -105,6 +115,7 @@ class JobManager:
         snapshot["updated_at"] = timestamp
         self.store.append(snapshot["job_id"], timestamp, snapshot,
                           {"type": "job.finished", "snapshot": snapshot}, terminal=True)
+        self.notify_events()
         log.info("job finished", extra={"job_id": snapshot["job_id"], "state": state, "reason": reason})
 
     async def worker(self):
@@ -194,6 +205,7 @@ class JobManager:
                         snapshot["updated_at"] = timestamp
                         self.store.append_many(job_id, timestamp, snapshot,
                                                [event, {"type": "best_plan.updated", "result": result}])
+                        self.notify_events()
                     else:
                         self.emit(snapshot, event)
                     return

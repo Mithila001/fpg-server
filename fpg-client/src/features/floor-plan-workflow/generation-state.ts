@@ -1,3 +1,4 @@
+import { markCandidateOutcome } from "./preview-buffer";
 import type { FloorPlanJobStatus, FloorPlanResult, GenerationConnectionState, GenerationJobDescriptor, GenerationSseEvent, GenerationPreview, GenerationTimelineEntry } from "../../types";
 
 export type GenerationViewState = "idle" | FloorPlanJobStatus["state"] | "expired";
@@ -86,19 +87,10 @@ const updateStatistics = (stats: GenerationStatistics, event: GenerationSseEvent
 };
 const nextPreview = (current: GenerationPreview | null, event: GenerationSseEvent): GenerationPreview | null => {
   if (event.preview) return event.preview;
-  switch (event.eventType) {
-    case "candidate.started": return current?.kind === "candidate" && current.phase === "search" ? current : null;
-    case "candidate.evaluated": return current?.kind === "candidate" && current.trialNumber === event.trialNumber
-      ? { ...current, rejected: event.candidateStatus !== "completed" } : current;
-    case "candidate.accepted": return null;
-    case "attempt.started": return current?.kind === "candidate" && current.phase === "accepted" && current.trialNumber === event.candidateNumber ? current : null;
-    case "attempt.failed":
-    case "attempt.finished":
-    case "best_plan.updated":
-    case "job.finished":
-    case "job.cancellation_requested": return null;
-    default: return current;
-  }
+  // Stage and attempt bookkeeping must not erase a spatial observation before
+  // the browser can paint it. It stays provisional until replaced or terminated.
+  if (event.eventType === "job.finished" || event.eventType === "job.cancellation_requested") return null;
+  return markCandidateOutcome(current, event);
 };
 export type GenerationAction =
   | { type: "job_created"; descriptor: GenerationJobDescriptor }

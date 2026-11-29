@@ -223,7 +223,7 @@ export const FloorPlanWorkspace = ({
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-blue-600" /> Usable</span>
         </div>
       ) : phase === "generating" ? (
-        <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">{generation?.previewTitle ?? "Maximum floor envelope · awaiting first eligible plan"}{generation?.provisional ? " · preview" : ""}</div>
+        <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">{generation?.previewTitle ?? "Maximum floor envelope · awaiting spatial preview"}{generation?.provisional ? " · preview" : ""}</div>
       ) : undefined}
       className={canvasClassName}
       onPointerMove={
