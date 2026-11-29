@@ -8,7 +8,7 @@ import { GenerationProgressPanel } from "./GenerationProgressPanel";
 
 interface WorkflowSidebarProps {
   activeTab: WorkflowTab; metadata: WorkspaceMetadata; buildableResult: BuildableSpaceResult | null;
-  requirements: FloorPlanRequirements | null; roadType: RoadType; targetAreaInput: string;
+  requirements: FloorPlanRequirements | null; roomDraftAvailable: boolean; roadType: RoadType; targetAreaInput: string;
   landArea: number; aspectRatio: string; generation: GenerationRunState; error: WorkflowErrorInfo | null;
   landModificationControls: ReactNode; roadPlacementControls: ReactNode; editorInspector: ReactNode;
   viewerControls: ReactNode; landValid: boolean; findingBuildable: boolean;
@@ -119,8 +119,9 @@ export const WorkflowSidebar = (props: WorkflowSidebarProps) => {
                   </label>
                   <button type="button" onClick={props.onOpenRequirements} disabled={busy}
                     className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-sm font-bold text-indigo-700">
-                    {props.requirements ? "Edit room requirements" : "Configure rooms"}
+                    {props.requirements ? "Edit room requirements" : props.roomDraftAvailable ? "Review saved rooms" : "Configure rooms"}
                   </button>
+                  {!props.requirements && props.roomDraftAvailable && <p className="mt-2 text-xs text-slate-600">Your room choices are saved. Review the floor dimensions for the revised usable area.</p>}
                   {props.requirements && (
                     <div className="mt-3 space-y-2 text-xs">
                       <p className="font-medium text-slate-700">Maximum floor: {props.requirements.floorWidth / 10} × {props.requirements.floorLength / 10} m</p>

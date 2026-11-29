@@ -1,11 +1,11 @@
-import type { FloorLimits, FloorPlan, Point, UsableLand } from "../../../types";
+import type { BuildableSpaceResult, FloorLimits, FloorPlan, Point, UsableLand } from "../../../types";
 import type { PlanDimension } from "../types/workspace.types";
 
 const unit = (a: Point, b: Point): Point => {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   return length > 1e-8 ? { x: (b.x - a.x) / length, y: (b.y - a.y) / length } : { x: 0, y: 0 };
 };
-type ProjectPoint = <T extends Point>(point: T) => T;
+export type ProjectPoint = <T extends Point>(point: T) => T;
 const identity: ProjectPoint = (point) => point;
 
 // Inputs already use the inverted-Y display convention. Core emits usable
@@ -14,9 +14,10 @@ const identity: ProjectPoint = (point) => point;
 // and center the requested envelope. This is illustrative placement, not a
 // validated site-placement or entrance-alignment result.
 export const createSitePlacement = (usable: UsableLand | undefined, limits: FloorLimits | undefined): {
-  project: ProjectPoint; frontAngle: number;
+  project: ProjectPoint; frontAngle: number; center: Point;
 } => {
-  if (!usable || !limits || usable.boundary.points.length !== 4) return { project: identity, frontAngle: 0 };
+  const fallback = { project: identity, frontAngle: 0, center: { x: 0, y: 0 } };
+  if (!usable || !limits || usable.boundary.points.length !== 4) return fallback;
   const [a, b, c, d] = usable.boundary.points;
   const alongRoad = unit(a, b);
   const inward = unit(a, d);
@@ -24,7 +25,7 @@ export const createSitePlacement = (usable: UsableLand | undefined, limits: Floo
   let x = parallel ? alongRoad : inward;
   const y = parallel ? inward : alongRoad;
   const determinant = x.x * y.y - x.y * y.x;
-  if (Math.abs(determinant) < 0.99) return { project: identity, frontAngle: 0 };
+  if (Math.abs(determinant) < 0.99) return fallback;
   // The local screen uses negative Y for increasing model Y. Preserve
   // handedness (no mirrored floor plans), including clockwise site rectangles.
   if (determinant > 0) x = { x: -x.x, y: -x.y };
@@ -34,9 +35,30 @@ export const createSitePlacement = (usable: UsableLand | undefined, limits: Floo
   };
   return {
     project: (point) => ({ ...point, x: origin.x + x.x * point.x - y.x * point.y, y: origin.y + x.y * point.x - y.y * point.y }),
-    frontAngle: Math.atan2(-y.y, -y.x) * 180 / Math.PI - 90,
+    frontAngle: Math.atan2(x.y, x.x) * 180 / Math.PI,
+    center: { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 },
   };
 };
+
+// Rigid rotation about the actual usable rectangle center. Keeping the
+// center fixed makes the site-to-plan camera transition continuous.
+export const rotateAround = (center: Point, degrees: number): ProjectPoint => {
+  if (degrees === 0) return identity;
+  const radians = degrees * Math.PI / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return (point) => {
+    const x = point.x - center.x;
+    const y = point.y - center.y;
+    return { ...point, x: center.x + cos * x - sin * y, y: center.y + sin * x + cos * y };
+  };
+};
+
+export const placeViewBuildable = (result: BuildableSpaceResult, project: ProjectPoint): BuildableSpaceResult => ({
+  ...result,
+  buildableLand: { ...result.buildableLand, boundary: { points: result.buildableLand.boundary.points.map(project) } },
+  usableLand: { ...result.usableLand, boundary: { points: result.usableLand.boundary.points.map(project) } },
+});
 
 export const placeViewPlan = (plan: FloorPlan, project: ProjectPoint): FloorPlan => ({
   ...plan,

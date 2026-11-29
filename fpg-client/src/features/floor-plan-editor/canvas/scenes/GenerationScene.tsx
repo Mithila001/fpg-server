@@ -42,6 +42,8 @@ interface GenerationSceneProps {
   showGrid?: boolean;
   showDimensions?: boolean;
   scale: number;
+  viewRotation?: number;
+  rotationCenter?: Point;
 }
 
 export const GenerationScene = ({
@@ -54,8 +56,11 @@ export const GenerationScene = ({
   showGrid = true,
   showDimensions = true,
   scale,
+  viewRotation = 0,
+  rotationCenter = { x: 0, y: 0 },
 }: GenerationSceneProps) => (
   <Layer listening={false}>
+    <Group x={rotationCenter.x} y={rotationCenter.y} offsetX={rotationCenter.x} offsetY={rotationCenter.y} rotation={viewRotation}>
     {usableBoundary.length === 4 && <UsableLandLayer points={usableBoundary} scale={scale} />}
     {floorBoundary.length >= 3 && !candidatePlan && (
       <>
@@ -77,5 +82,6 @@ export const GenerationScene = ({
     ) : (
       <HintMapLayer hints={hints} scale={scale} rejected={rejected} />
     )}
+    </Group>
   </Layer>
 );

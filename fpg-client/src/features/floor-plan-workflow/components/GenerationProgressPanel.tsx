@@ -44,8 +44,14 @@ export const GenerationProgressPanel = ({ state, starting }: { state: Generation
         <ol className="grid grid-cols-3 gap-1.5 text-xs" aria-label="Current generation stage">
           {stages.map((stage, index) => (
             <li key={stage.label} aria-current={index === activeStage ? "step" : undefined}
-              className={`rounded-md px-2 py-1.5 text-center ${index === activeStage ? "bg-indigo-600 font-semibold text-white" : "bg-slate-100 text-slate-600"}`}>
+              className={`relative isolate overflow-hidden rounded-md px-2 py-1.5 text-center ${index === activeStage ? "bg-indigo-600 font-semibold text-white" : "bg-slate-100 text-slate-600"}`}>
               {stage.label}
+              {index === activeStage && (
+                <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                  <rect className="generation-stage-tracer" x="1" y="1" width="98" height="26" rx="5" fill="none"
+                    stroke="#c7d2fe" strokeWidth="1.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" pathLength="100" strokeDasharray="14 86" />
+                </svg>
+              )}
             </li>
           ))}
         </ol>

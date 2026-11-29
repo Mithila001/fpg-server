@@ -11,6 +11,7 @@ import { PROJECT_AREA_UNITS_PER_SQUARE_METER } from "../measurement";
 import { BoundaryServiceError, calculateBuildableSpace } from "../service/boundary";
 import { FloorPlanServiceError } from "../service/floor-plan";
 import { useGeneration } from "../features/floor-plan-workflow/use-generation";
+import { loadRoomDraft, persistRoomDraft, requirementsFit } from "../features/floor-plan-workflow/room-draft";
 import { MetadataServiceError, getMetadata } from "../service/metadata";
 import type {
   BuildableSpaceRequest, BuildableSpaceResult, Point, RoadType, WorkspaceMetadata,
@@ -53,7 +54,8 @@ const FloorPlanWorkspacePage = () => {
   const saved = useMemo(loadWorkspace, []);
   const [snapshot, setSnapshot] = useState<FloorPlanEditorSnapshot>(() => createWorkspaceSnapshot(saved?.request ?? INITIAL_LAND));
   const [buildableResult, setBuildableResult] = useState<BuildableSpaceResult | null>(saved?.buildableResult ?? null);
-  const [requirements, setRequirements] = useState<FloorPlanRequirements | null>(saved?.requirements ?? null);
+  const [requirements, setRequirements] = useState<FloorPlanRequirements | null>(() => saved?.buildableResult && requirementsFit(saved.requirements, saved.buildableResult.usableLand) ? saved.requirements : null);
+  const [roomDraft, setRoomDraft] = useState<FloorPlanRequirements | null>(() => saved?.requirements ?? loadRoomDraft());
   const [roadType, setRoadType] = useState<RoadType>(saved?.roadType ?? "main_road");
   const [aspectRatio, setAspectRatio] = useState(saved?.aspectRatio ?? "1:1");
   const [metadata, setMetadata] = useState<WorkspaceMetadata | null>(null);
@@ -64,6 +66,7 @@ const FloorPlanWorkspacePage = () => {
   const [loadingMetadata, setLoadingMetadata] = useState(true);
   const [error, setError] = useState<WorkflowErrorInfo | null>(null);
   const { generation, displayPreview, starting: startingGeneration, start, cancel, reset, discard } = useGeneration((requestError) => setError(errorInfo(requestError)));
+  useEffect(() => { persistRoomDraft(roomDraft); }, [roomDraft]);
   useEffect(() => {
     try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify({
       request: snapshot.value, buildableResult, requirements, aspectRatio, roadType,
@@ -84,6 +87,7 @@ const FloorPlanWorkspacePage = () => {
 
   const invalidateLand = () => {
     if (activeViews.has(generation.view) || startingGeneration || findingBuildable) return;
+    // Retain the session draft, but invalidate the confirmed land-dependent request.
     setBuildableResult(null); setRequirements(null); reset(); setError(null);
   };
   const handleEditorChange = (next: FloorPlanEditorSnapshot) => {
@@ -104,12 +108,17 @@ const FloorPlanWorkspacePage = () => {
       setError({ message: exact.issues[0]?.message ?? "Attach exactly one entry road to a boundary edge." }); return;
     }
     setFindingBuildable(true); setError(null);
-    try { setBuildableResult(await calculateBuildableSpace(exact.value)); setActiveTab("land"); }
+    try {
+      const result = await calculateBuildableSpace(exact.value);
+      setBuildableResult(result);
+      setRequirements(requirementsFit(roomDraft, result.usableLand) ? roomDraft : null);
+      setActiveTab("land");
+    }
     catch (requestError) { setError(errorInfo(requestError)); }
     finally { setFindingBuildable(false); }
   };
   const generate = async () => {
-    if (!requirements || !buildableResult) return;
+    if (!buildableResult || !requirementsFit(requirements, buildableResult.usableLand)) return;
     setError(null);
     if (activeViews.has(generation.view) || startingGeneration || findingBuildable) return;
     await start({ floorLimits: { maxWidth: requirements.floorWidth, maxLength: requirements.floorLength },
@@ -120,7 +129,7 @@ const FloorPlanWorkspacePage = () => {
     if (activeViews.has(generation.view)) return;
     if (!(await discard())) return;
     const fresh = createWorkspaceSnapshot(INITIAL_LAND);
-    setSnapshot(fresh); setBuildableResult(null); setRequirements(null); setActiveTab("land");
+    setSnapshot(fresh); setBuildableResult(null); setRequirements(null); setRoomDraft(null); setActiveTab("land");
     if (metadata) {
       setRoadType(metadata.roadTypes.find((road) => road.value === "main_road")?.value ?? metadata.roadTypes[0]?.value ?? "main_road");
       setAspectRatio(metadata.compatibleAspectRatios.find((ratio) => ratio.label === "1:1")?.label ?? metadata.compatibleAspectRatios[0]?.label ?? "1:1");
@@ -179,7 +188,7 @@ const FloorPlanWorkspacePage = () => {
         className="min-h-0 flex-1 lg:h-full" canvasClassName="h-[58dvh] min-h-[320px] max-h-[680px] border-b border-slate-200 lg:h-full lg:max-h-none lg:min-h-0 lg:border-b-0"
         renderSidePanel={({ landModificationControls, roadPlacementControls, editorInspector, viewerControls }) => (
           <WorkflowSidebar activeTab={activeTab} metadata={metadata} buildableResult={buildableResult}
-            requirements={requirements} roadType={roadType} targetAreaInput={targetAreaInput} landArea={area(snapshot.value.landBoundary.points)}
+            requirements={requirements} roomDraftAvailable={roomDraft !== null} roadType={roadType} targetAreaInput={targetAreaInput} landArea={area(snapshot.value.landBoundary.points)}
             aspectRatio={aspectRatio} generation={generation} error={error} landModificationControls={landModificationControls}
             roadPlacementControls={roadPlacementControls} editorInspector={editorInspector}
             viewerControls={viewerControls} landValid={snapshot.isValid} findingBuildable={findingBuildable}
@@ -192,8 +201,8 @@ const FloorPlanWorkspacePage = () => {
         )} />
       {buildableResult && <RoomRequirementsDialog open={requirementsOpen} metadata={metadata}
         maxWidth={buildableResult.usableLand.width} maxLength={buildableResult.usableLand.length}
-        initialValue={requirements} onClose={() => setRequirementsOpen(false)}
-        onSave={(value) => { setRequirements(value); setRequirementsOpen(false); reset(); }} />}
+        initialValue={requirements ?? roomDraft} onClose={() => setRequirementsOpen(false)}
+        onSave={(value) => { setRequirements(value); setRoomDraft(value); setRequirementsOpen(false); reset(); }} />}
     </div>
   );
 };

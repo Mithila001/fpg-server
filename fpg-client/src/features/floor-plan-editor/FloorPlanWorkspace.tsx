@@ -3,7 +3,8 @@ import { FloorPlanCanvas } from "./canvas/FloorPlanCanvas";
 import { boundsFromPoints, mergeBounds } from "./canvas/canvas-bounds";
 import { generationEnvelope } from "./canvas/generation-envelope";
 import { flipViewY, toViewBuildable, toViewDimension, toViewPlan } from "./canvas/view-coordinates";
-import { createSitePlacement, placeViewDimension, placeViewPlan } from "./canvas/site-placement";
+import { createSitePlacement, placeViewBuildable, placeViewDimension, placeViewPlan, rotateAround, type ProjectPoint } from "./canvas/site-placement";
+import { SITE_FOCUS_MS, useSiteRotation } from "./canvas/use-site-rotation";
 import { buildRoadPolygon } from "./engine/geometry/road";
 import { BuildableReviewScene } from "./canvas/scenes/BuildableReviewScene";
 import { FinalPlanScene } from "./canvas/scenes/FinalPlanScene";
@@ -62,34 +63,48 @@ export const FloorPlanWorkspace = ({
   const localFinalPlan = useMemo(() => modelFinalPlan ? toViewPlan(modelFinalPlan) : null, [modelFinalPlan]);
   const modelCandidatePlan = generation?.candidatePlan;
   const road = editor.state.document.road;
-  const roadBounds = useMemo(() => {
-    const points = road ? buildRoadPolygon(landBoundary, road) : null;
-    return points ? boundsFromPoints(points) : null;
-  }, [landBoundary, road]);
   const envelopeWidth = generationLimits?.maxWidth ?? buildableResult?.usableLand.width;
   const envelopeLength = generationLimits?.maxLength ?? buildableResult?.usableLand.length;
   const placement = useMemo(() => createSitePlacement(buildableResult?.usableLand,
     envelopeWidth && envelopeLength ? { maxWidth: envelopeWidth, maxLength: envelopeLength } : undefined),
     [buildableResult?.usableLand, envelopeWidth, envelopeLength]);
+  const planView = phase === "generating" || phase === "final-plan";
+  const targetAngle = planView ? -placement.frontAngle : 0;
+  const angle = useSiteRotation(targetAngle, planView);
+  const targetTransform = useMemo(() => rotateAround(placement.center, targetAngle), [placement.center, targetAngle]);
+  const currentTransform = useMemo(() => rotateAround(placement.center, angle), [placement.center, angle]);
+  // Preview shapes use their stable aligned frame. During the camera move,
+  // rotate the whole preview group instead of restarting every room/hint tween.
+  const project = useMemo<ProjectPoint>(() => (point) => targetTransform(placement.project(point)), [placement, targetTransform]);
+  const targetLand = useMemo(() => landBoundary.map(targetTransform), [landBoundary, targetTransform]);
+  const targetBuildable = useMemo(() => buildableResult ? placeViewBuildable(buildableResult, targetTransform) : null, [buildableResult, targetTransform]);
+  const displayLand = useMemo(() => angle === targetAngle ? targetLand : landBoundary.map(currentTransform),
+    [angle, targetAngle, targetLand, landBoundary, currentTransform]);
+  const displayBuildable = useMemo(() => angle === targetAngle ? targetBuildable : buildableResult ? placeViewBuildable(buildableResult, currentTransform) : null,
+    [angle, targetAngle, targetBuildable, buildableResult, currentTransform]);
+  const roadBounds = useMemo(() => {
+    const points = road ? buildRoadPolygon(targetLand, road) : null;
+    return points ? boundsFromPoints(points) : null;
+  }, [targetLand, road]);
   const localEnvelope = useMemo(() => envelopeWidth && envelopeLength
-    ? generationEnvelope({ maxWidth: envelopeWidth, maxLength: envelopeLength }).map(flipViewY).map(placement.project) : [],
-    [envelopeWidth, envelopeLength, placement]);
-  const hints = useMemo(() => (generation?.hints ?? []).map(flipViewY).map(placement.project), [generation?.hints, placement]);
-  const finalPlan = useMemo(() => localFinalPlan ? placeViewPlan(localFinalPlan, placement.project) : null, [localFinalPlan, placement]);
-  const candidatePlan = useMemo(() => modelCandidatePlan ? placeViewPlan(toViewPlan(modelCandidatePlan), placement.project) : null, [modelCandidatePlan, placement]);
+    ? generationEnvelope({ maxWidth: envelopeWidth, maxLength: envelopeLength }).map(flipViewY).map(project) : [],
+    [envelopeWidth, envelopeLength, project]);
+  const hints = useMemo(() => (generation?.hints ?? []).map(flipViewY).map(project), [generation?.hints, project]);
+  const finalPlan = useMemo(() => localFinalPlan ? placeViewPlan(localFinalPlan, project) : null, [localFinalPlan, project]);
+  const candidatePlan = useMemo(() => modelCandidatePlan ? placeViewPlan(toViewPlan(modelCandidatePlan), project) : null, [modelCandidatePlan, project]);
   const showLandContext = phase === "final-plan" && landVisible;
   const dimensions = useMemo(() => {
     const local = planDimensions !== undefined ? planDimensions.map(toViewDimension) : localFinalPlan ? createPlanDimensions(localFinalPlan) : [];
-    return local.map((dimension) => placeViewDimension(dimension, placement.project));
-  }, [localFinalPlan, planDimensions, placement]);
+    return local.map((dimension) => placeViewDimension(dimension, project));
+  }, [localFinalPlan, planDimensions, project]);
 
   const bounds = useMemo(() => {
-    const landBounds = boundsFromPoints(landBoundary);
-    const buildableBounds = buildableResult
-      ? boundsFromPoints(buildableResult.buildableLand.boundary.points)
+    const landBounds = boundsFromPoints(targetLand);
+    const buildableBounds = targetBuildable
+      ? boundsFromPoints(targetBuildable.buildableLand.boundary.points)
       : null;
-    const usableBounds = buildableResult
-      ? boundsFromPoints(buildableResult.usableLand.boundary.points)
+    const usableBounds = targetBuildable
+      ? boundsFromPoints(targetBuildable.usableLand.boundary.points)
       : null;
     const candidateBounds = candidatePlan
       ? boundsFromPoints(candidatePlan.boundary.points)
@@ -113,11 +128,11 @@ export const FloorPlanWorkspace = ({
         return landBounds;
     }
   }, [
-    buildableResult,
+    targetBuildable,
     candidatePlan,
     finalPlan,
     hints,
-    landBoundary,
+    targetLand,
     localEnvelope,
     roadBounds,
     phase,
@@ -210,8 +225,8 @@ export const FloorPlanWorkspace = ({
       onToggleGrid={showGrid ? () => setGridVisible((visible) => !visible) : undefined}
       showFrontDirection={phase === "generating" || phase === "final-plan"}
       fitPadding={phase === "final-plan" && dimensionsVisible ? 88 : phase === "buildable-review" || phase === "no-result" || showLandContext ? 72 : 48}
-      animateFitMs={phase === "generating" ? 1600 : phase === "final-plan" ? 450 : 0}
-      frontAngle={placement.frontAngle}
+      animateFitMs={phase === "generating" ? SITE_FOCUS_MS : phase === "final-plan" ? 450 : 0}
+      frontAngle={placement.frontAngle + angle}
       dimensionsVisible={dimensionsVisible}
       dimensionsLabel={phase === "buildable-review" ? "Site dimensions and setbacks" : showLandContext ? "Plan and site dimensions" : "Plan dimensions"}
       onToggleDimensions={canToggleDimensions ? () => changeDimensionsVisibility(!dimensionsVisible) : undefined}
@@ -267,7 +282,7 @@ export const FloorPlanWorkspace = ({
               onMoveVertex={(index, point) => editor.actions.moveVertex(index, flipViewY(point))} />
           ) : (
             <BuildableReviewScene
-              landBoundary={landBoundary} road={road} result={buildableResult} scale={scale}
+              landBoundary={displayLand} road={road} result={displayBuildable} scale={scale}
               visible={phase === "buildable-review" || phase === "no-result" || showLandContext || (phase === "final-plan" && !finalPlan)}
               showDimensions={dimensionsVisible && phase !== "generating" && (phase !== "final-plan" || showLandContext)}
               muted={phase === "final-plan"}
@@ -276,11 +291,13 @@ export const FloorPlanWorkspace = ({
           {phase === "generating" && (
             <GenerationScene hints={hints} candidatePlan={candidatePlan}
               provisional={generation?.provisional} rejected={generation?.rejected}
-              floorBoundary={localEnvelope} usableBoundary={buildableResult?.usableLand.boundary.points}
+              floorBoundary={localEnvelope} usableBoundary={targetBuildable?.usableLand.boundary.points}
+              viewRotation={angle - targetAngle} rotationCenter={placement.center}
               showGrid={showGrid && gridVisible} showDimensions={dimensionsVisible} scale={scale} />
           )}
           {phase === "final-plan" && finalPlan && (
-            <FinalPlanScene plan={finalPlan} scale={scale} dimensions={dimensions} showDimensions={dimensionsVisible} />
+            <FinalPlanScene plan={finalPlan} scale={scale} dimensions={dimensions} showDimensions={dimensionsVisible}
+              viewRotation={angle - targetAngle} rotationCenter={placement.center} />
           )}
         </>
       )}

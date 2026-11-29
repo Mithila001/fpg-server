@@ -8,9 +8,9 @@ import type { FloorPlanCanvasProps } from "./canvas.types";
 import { useCanvasViewport } from "./use-canvas-viewport";
 import { useContainerSize } from "./use-container-size";
 
-const OverlayToggle = ({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: ReactNode }) => (
+const CanvasControl = ({ label, active, onClick, children }: { label: string; active?: boolean; onClick: () => void; children: ReactNode }) => (
   <button type="button" aria-label={label} title={label} aria-pressed={active} onClick={onClick}
-    className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${active ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold shadow-sm transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${active ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
     {children}
   </button>
 );
@@ -137,45 +137,21 @@ export const FloorPlanCanvas = ({
       </div>
 
       {!locked && (
-        <div className="absolute right-3 top-3 z-10 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              zoomAt({ x: size.width / 2, y: size.height / 2 }, 1.2)
-            }
-            className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-sm font-bold shadow-sm hover:bg-slate-50"
-            aria-label="Zoom in"
-          >
-            +
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              zoomAt({ x: size.width / 2, y: size.height / 2 }, 0.8)
-            }
-            className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-sm font-bold shadow-sm hover:bg-slate-50"
-            aria-label="Zoom out"
-          >
-            −
-          </button>
-          <button
-            type="button"
-            onClick={fit}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold shadow-sm hover:bg-slate-50"
-          >
-            Fit
-          </button>
-          {onToggleGrid && <button type="button" onClick={onToggleGrid} aria-pressed={showGrid} className={`h-9 rounded-lg border px-2 text-xs font-semibold shadow-sm ${showGrid ? "border-indigo-200 bg-indigo-50 text-indigo-800" : "border-slate-200 bg-white text-slate-600"}`}>Grid</button>}
-          {onToggleDimensions && <OverlayToggle label={`${dimensionsVisible ? "Hide" : "Show"} ${dimensionsLabel.toLowerCase()}`} active={dimensionsVisible} onClick={onToggleDimensions}>
+        <div className="absolute right-3 top-3 z-10 flex flex-col items-center gap-2">
+          <CanvasControl label="Zoom in" onClick={() => zoomAt({ x: size.width / 2, y: size.height / 2 }, 1.2)}><span className="text-base">+</span></CanvasControl>
+          <CanvasControl label="Zoom out" onClick={() => zoomAt({ x: size.width / 2, y: size.height / 2 }, 0.8)}><span className="text-base">−</span></CanvasControl>
+          <CanvasControl label="Fit to view" onClick={fit}>Fit</CanvasControl>
+          {onToggleGrid && <CanvasControl label={showGrid ? "Hide grid" : "Show grid"} active={showGrid} onClick={onToggleGrid}>Grid</CanvasControl>}
+          {onToggleDimensions && <CanvasControl label={`${dimensionsVisible ? "Hide" : "Show"} ${dimensionsLabel.toLowerCase()}`} active={dimensionsVisible} onClick={onToggleDimensions}>
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="7" width="18" height="10" rx="2" /><path d="M7 7v4m5-4v6m5-6v4" />
             </svg>
-          </OverlayToggle>}
-          {onToggleLand && <OverlayToggle label={landVisible ? "Hide land context" : "Show land context"} active={landVisible} onClick={onToggleLand}>
+          </CanvasControl>}
+          {onToggleLand && <CanvasControl label={landVisible ? "Hide land context" : "Show land context"} active={landVisible} onClick={onToggleLand}>
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4" />
             </svg>
-          </OverlayToggle>}
+          </CanvasControl>}
         </div>
       )}
 
