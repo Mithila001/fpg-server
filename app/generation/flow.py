@@ -4,8 +4,7 @@ import json
 from dataclasses import replace
 from time import monotonic
 
-from fpg_core.domain import RoomType
-from fpg_core.floor_plan_solver import FloorPlanSolveRequest, SeedSource, generate_floor_plan
+from fpg_core.floor_plan_solver import FloorPlanSolveRequest, generate_floor_plan
 from fpg_core.floor_plan_preprocessing import (
     BusinessRuleError, FloorPreparationError, InputValidationError, NormalizationError,
 )
@@ -15,7 +14,6 @@ from app.serialization import to_json_value as to_jsonable
 from app.generation.results import score_candidate
 from app.generation.adapter import FpgCoreAdapter, FpgCoreCandidateRejected
 from app.config.codec import CoreConfigCodec
-from app.generation.results import refinement_profile
 
 
 class AttemptRejected(Exception):
@@ -28,7 +26,7 @@ class Cancelled(Exception):
 
 def compute(connection, request, settings, snapshot, deadline, cancellation=None, adapter_factory=FpgCoreAdapter):
     """One search session runs in one killable process, with incremental observations."""
-    debug = True
+    debug = False
     current_stage = "configuration"
     stage_started = monotonic()
 
@@ -64,55 +62,15 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
         )):
             raise ValueError("P02A configuration is missing a required section")
         assert config.preprocessing is not None
-        # Preserve explicitly requested sizes instead of applying the profile's
-        # majority-size normalization to those room types.
-        exclusions = list(config.preprocessing.size_normalization_exclusions)
-        for room in request["rooms"]:
-            room_type = RoomType(room["room_type"])
-            if room.get("requested_size") and room_type not in exclusions:
-                exclusions.append(room_type)
-        config = replace(
-            config,
-            preprocessing=replace(
-                config.preprocessing,
-                size_normalization_exclusions=tuple(exclusions),
-            ),
-        )
         assert config.floor_plan_scoring is not None
         assert config.floor_plan_solver is not None
         assert config.openings is not None
         opening = config.openings
         scoring = config.floor_plan_scoring
-        traffic = [r for r in scoring.evaluators if r.key == "floor_traffic_quality"]
-        if len(traffic) != 1:
-            raise ValueError(
-                "The scoring profile must contain exactly one floor_traffic_quality evaluator"
-            )
-        scoring = replace(
-            scoring,
-            evaluators=tuple(
-                replace(r, enabled=True) if r.key == "floor_traffic_quality" else r
-                for r in scoring.evaluators
-            ),
-            groups=tuple(
-                replace(g, enabled=True) if g.key == traffic[0].group_key else g
-                for g in scoring.groups
-            ),
-        )
-        config = replace(config, floor_plan_scoring=scoring)
         adapter = adapter_factory(config)
         assert config.floor_plan_solver is not None
         initial = config.floor_plan_solver.initial
-        initial = replace(
-            initial,
-            seed=replace(
-                initial.seed,
-                source=SeedSource.CANDIDATE_HINTS,
-                require_source=True,
-                apply_hints=True,
-            ),
-        )
-        refinement = refinement_profile(config)
+        refinement = config.floor_plan_solver.refinement_a
         emit(
             "profiles",
             profiles={
@@ -124,7 +82,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
                 "floor_plan_scoring": scoring,
             },
         )
-        execution, duration = timed("preprocessing", lambda: adapter.preprocess(request, debug=True))
+        execution, duration = timed("preprocessing", lambda: adapter.preprocess(request, debug=debug))
         prepared = execution.result
         emit("preprocessing", duration_ms=duration)
         search = adapter.create_candidate_search(prepared, trial_count=settings["trial_count"])
@@ -321,7 +279,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
                 spec = adapter.generation_specification_for_candidate(prepared, candidate)
                 remaining("candidate_scoring")
                 _, score = score_candidate(
-                    adapter, prepared.generation_spec, circulation, debug=debug
+                    adapter, prepared.generation_spec, circulation, debug=True
                 )
                 if monotonic() >= deadline:
                     raise TimeoutError("Overall time limit reached")

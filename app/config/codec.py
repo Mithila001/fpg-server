@@ -572,10 +572,3 @@ class CoreConfigCodec:
                 floor_plan_scoring=config.floor_plan_scoring,
             )
         )
-
-    @staticmethod
-    def _format_validation_error(exc: ValidationError) -> str:
-        return "; ".join(
-            f"{'.'.join(str(p) for p in item.get('loc', ()))}: {item.get('msg', 'invalid value')}"
-            for item in exc.errors(include_url=False)
-        )

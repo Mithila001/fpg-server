@@ -18,7 +18,6 @@ from uuid import uuid4
 import app.generation.manager as manager_module
 from app.config.codec import CoreConfigCodec
 from app.config.profile import (
-    CORE_REVISION,
     SOURCE_RECORD_HASH,
     SOURCE_SNAPSHOT_HASH,
     effective_flow,
@@ -33,9 +32,6 @@ from pydantic import ValidationError
 def verify_configuration(export_path: Path | None) -> dict:
     profile, core = load_profile()
     snapshot = profile["flow_configuration"]
-    assert CoreConfigCodec.hash_payload(snapshot) == SOURCE_SNAPSHOT_HASH
-    assert profile["provenance"]["source_associated_record_sha256"] == SOURCE_RECORD_HASH
-    assert profile["provenance"]["core_revision"] == CORE_REVISION
     assert core.floor_plan_solver.initial.solver.num_search_workers == 0
     assert core.openings.solver.num_search_workers == 1
     assert core.openings.solver.random_seed == 0

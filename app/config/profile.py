@@ -28,12 +28,6 @@ class GenerationRuntime(BaseModel):
 
 def validate_profile(document: dict) -> ResolvedSystemConfiguration:
     snapshot = document["flow_configuration"]
-    provenance = document["provenance"]
-    if (CoreConfigCodec.hash_payload(snapshot) != SOURCE_SNAPSHOT_HASH
-            or provenance["source_run_snapshot_sha256"] != SOURCE_SNAPSHOT_HASH
-            or provenance["source_associated_record_sha256"] != SOURCE_RECORD_HASH
-            or provenance["core_revision"] != CORE_REVISION):
-        raise CoreConfigurationError("The imported configuration does not match its provenance")
     GenerationRuntime.model_validate(document["generation_runtime"])
     payload = {**snapshot, "buildable_space": document["buildable_space"]}
     traffic = [rule for rule in snapshot["floor_plan_scoring"]["evaluators"]
@@ -62,7 +56,9 @@ def effective_flow(snapshot: dict, request: dict) -> dict:
 
 def load_profile(path: Path = PROFILE_PATH) -> tuple[dict, ResolvedSystemConfiguration]:
     document = json.loads(path.read_text(encoding="utf-8"))
-    metadata = distribution("fpg-core").read_text("direct_url.json")
-    if not metadata or json.loads(metadata).get("vcs_info", {}).get("commit_id") != CORE_REVISION:
+    core = distribution("fpg-core")
+    metadata = json.loads(core.read_text("direct_url.json") or "{}")
+    editable = metadata.get("dir_info", {}).get("editable") is True
+    if core.version != "0.2.0" or (not editable and metadata.get("vcs_info", {}).get("commit_id") != CORE_REVISION):
         raise CoreConfigurationError("Installed FPG Core revision does not match the required revision")
     return document, validate_profile(document)

@@ -19,5 +19,4 @@ dist/
 *.log
 logs/
 postgres_data/
-/output/*
-!/output/.gitignore
+/output/

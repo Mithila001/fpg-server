@@ -13,10 +13,6 @@ class FpgCoreAdapterError(RuntimeError):
 class FpgCoreCandidateRejected(FpgCoreAdapterError):
     """Expected candidate-level rejection that should be recorded with score 0."""
 
-    def __init__(self, message: str, *, cause_type: str) -> None:
-        self.cause_type = cause_type
-        super().__init__(message)
-
 
 @dataclass(slots=True)
 class SearchTrial:
@@ -186,7 +182,6 @@ class FpgCoreAdapter:
         except CirculationPathNotFoundError as exc:
             raise FpgCoreCandidateRejected(
                 str(exc),
-                cause_type=type(exc).__name__,
             ) from exc
         except Exception as exc:
             raise FpgCoreAdapterError(f"FPG Core candidate circulation failed: {exc}") from exc
@@ -235,7 +230,6 @@ class FpgCoreAdapter:
         except ValueError as exc:
             raise FpgCoreCandidateRejected(
                 f"Candidate-specific floor-plan specification failed: {exc}",
-                cause_type=type(exc).__name__,
             ) from exc
         except Exception as exc:
             raise FpgCoreAdapterError(
