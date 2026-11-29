@@ -11,14 +11,13 @@ interface ResolveWorkspacePhaseInput {
 }
 
 export const resolveWorkspacePhase = ({
-  activeTab,
   generationActive,
   startingGeneration,
   hasVisibleResult,
   adverseResult,
   hasBuildableResult,
 }: ResolveWorkspacePhaseInput): FloorPlanWorkspacePhase => {
-  if (activeTab === "land") return hasBuildableResult ? "buildable-review" : "editing-land";
+  // Tabs select sidebar content, not a second camera or scene.
   if (startingGeneration || generationActive) return "generating";
   if (hasVisibleResult) return "final-plan";
   if (adverseResult) return "no-result";

@@ -10,9 +10,16 @@ const base = {
 };
 
 describe("workspace tab canvas phase", () => {
-  it("shows land context instead of a persisted final plan when Land is selected", () => {
+  it("keeps the final canvas when Land is selected", () => {
     expect(resolveWorkspacePhase({ ...base, activeTab: "land", hasBuildableResult: true, hasVisibleResult: true }))
-      .toBe("buildable-review");
+      .toBe("final-plan");
+  });
+
+  it("retains the same review or generating canvas across sidebar tab changes", () => {
+    for (const activeTab of ["land", "generate"] as const) {
+      expect(resolveWorkspacePhase({ ...base, activeTab, hasBuildableResult: true })).toBe("buildable-review");
+      expect(resolveWorkspacePhase({ ...base, activeTab, hasBuildableResult: true, generationActive: true })).toBe("generating");
+    }
   });
 
   it("returns to editable land after a fresh reset", () => {
@@ -24,7 +31,7 @@ describe("workspace tab canvas phase", () => {
       .toBe("generating");
   });
 
-  it("shows the final plan only in Generate mode", () => {
+  it("shows the final plan in Generate mode", () => {
     expect(resolveWorkspacePhase({ ...base, activeTab: "generate", hasBuildableResult: true, hasVisibleResult: true }))
       .toBe("final-plan");
   });

@@ -1,4 +1,6 @@
-import { Layer } from "react-konva";
+import Konva from "konva";
+import { useEffect, useRef, useState } from "react";
+import { Group, Layer } from "react-konva";
 import type { BuildableSpaceResult, Point } from "../../../../types";
 import type { EditorRoadPlacement } from "../../engine/model/editor-state";
 import { BuildableLandLayer } from "../layers/BuildableLandLayer";
@@ -15,6 +17,7 @@ interface BuildableReviewSceneProps {
   scale: number;
   showDimensions?: boolean;
   muted?: boolean;
+  visible?: boolean;
 }
 
 export const BuildableReviewScene = ({
@@ -24,8 +27,25 @@ export const BuildableReviewScene = ({
   scale,
   showDimensions = true,
   muted = false,
-}: BuildableReviewSceneProps) => (
+  visible = true,
+}: BuildableReviewSceneProps) => {
+  const group = useRef<Konva.Group>(null);
+  const [initialOpacity] = useState(visible ? 1 : 0);
+  useEffect(() => {
+    const node = group.current;
+    if (!node) return;
+    const opacity = visible ? 1 : 0;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      node.opacity(opacity);
+      return;
+    }
+    const tween = new Konva.Tween({ node, opacity, duration: 0.65, easing: Konva.Easings.EaseInOut });
+    tween.play();
+    return () => tween.destroy();
+  }, [visible]);
+  return (
   <Layer listening={false}>
+    <Group ref={group} opacity={initialOpacity}>
     <RoadLayer
       boundary={landBoundary}
       road={road}
@@ -66,5 +86,7 @@ export const BuildableReviewScene = ({
         )}
       </>
     )}
+    </Group>
   </Layer>
-);
+  );
+};

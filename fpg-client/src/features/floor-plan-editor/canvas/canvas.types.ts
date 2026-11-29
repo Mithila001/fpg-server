@@ -38,10 +38,17 @@ export interface FloorPlanCanvasProps {
   bounds: WorldBounds;
   fitKey: string;
   fitPadding?: number;
+  animateFitMs?: number;
   interaction?: CanvasInteraction;
   showGrid?: boolean;
   onToggleGrid?: () => void;
   showFrontDirection?: boolean;
+  frontAngle?: number;
+  dimensionsVisible?: boolean;
+  onToggleDimensions?: () => void;
+  dimensionsLabel?: string;
+  landVisible?: boolean;
+  onToggleLand?: () => void;
   blurred?: boolean;
   overlay?: ReactNode;
   legend?: ReactNode;

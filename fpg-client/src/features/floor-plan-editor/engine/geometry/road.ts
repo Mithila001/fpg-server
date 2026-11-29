@@ -1,7 +1,7 @@
 import type { Point } from "../../../../types";
 import type { EditorRoadPlacement } from "../model/editor-state";
 import { signedPolygonArea } from "./polygon";
-import { clamp, EPSILON } from "./vector";
+import { EPSILON } from "./vector";
 
 export const buildRoadPolygon = (
   boundary: Point[],
@@ -24,10 +24,11 @@ export const buildRoadPolygon = (
   const signedArea = signedPolygonArea(boundary);
   const outwardX = signedArea >= 0 ? tangentY : -tangentY;
   const outwardY = signedArea >= 0 ? -tangentX : tangentX;
-  const t = clamp(placement.t, 0, 1);
-  const anchor = { x: start.x + dx * t, y: start.y + dy * t };
+  // This is a site-context rendering, not a road survey. Keep the visible
+  // segment attached to the entire edge, with a small proportional overhang.
+  const anchor = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
   const halfWidth = placement.width / 2;
-  const halfLength = placement.length / 2;
+  const halfLength = edgeLength / 2 + Math.min(halfWidth, edgeLength * 0.08);
   const center = {
     x: anchor.x + outwardX * (placement.gap + halfWidth),
     y: anchor.y + outwardY * (placement.gap + halfWidth),

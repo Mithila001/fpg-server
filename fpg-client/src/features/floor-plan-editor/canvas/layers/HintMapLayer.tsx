@@ -18,14 +18,12 @@ const Hint = ({ hint, scale }: { hint: CandidateHint; scale: number }) => {
   const { node, initial } = useHintPosition(hint.x, hint.y);
   const color = COLORS[hint.roomType ?? ""] ?? "#6366f1";
   const label = HINT_LABELS[hint.roomType ?? ""] ?? (hint.roomType?.slice(0, 3).toUpperCase() || "H");
-  const halo = 36 / scale;
   return (
     <Group ref={node} x={initial.x} y={initial.y} listening={false}>
-      <Circle radius={halo} fillRadialGradientStartPoint={{ x: 0, y: 0 }}
-        fillRadialGradientEndPoint={{ x: 0, y: 0 }} fillRadialGradientStartRadius={0}
-        fillRadialGradientEndRadius={halo} fillRadialGradientColorStops={[0, color + "70", 1, color + "00"]} />
-      <Circle radius={4 / scale} fill={color} stroke="#ffffff" strokeWidth={1 / scale} />
-      <Text x={7 / scale} y={-12 / scale} text={label} fontSize={10 / scale} fontStyle="bold" fill={color} />
+      <Circle name="hint-pulse" radius={9 / scale} stroke={color} strokeWidth={1.5 / scale} opacity={0} />
+      <Circle radius={10 / scale} fill={color + "16"} stroke={color + "70"} strokeWidth={1 / scale} />
+      <Circle radius={5 / scale} fill={color} stroke="#ffffff" strokeWidth={1.5 / scale} />
+      <Text x={13 / scale} y={-7 / scale} text={label} fontSize={12 / scale} fontStyle="bold" fill={color} />
     </Group>
   );
 };
@@ -43,6 +41,31 @@ export const HintMapLayer = ({ hints, scale, rejected = false }: HintMapLayerPro
     tween.play();
     return () => tween.destroy();
   }, [rejected]);
+
+  useEffect(() => {
+    const node = group.current;
+    if (!node || !hints.length || rejected || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const layer = node.getLayer();
+    if (!layer) return;
+    const rings = node.find<Konva.Circle>(".hint-pulse");
+    const phases = rings.map(() => Math.random() * 1500);
+    const animation = new Konva.Animation((frame) => {
+      if (!frame) return;
+      rings.forEach((ring, index) => {
+        const progress = ((frame.time + phases[index]) % 1900) / 1900;
+        ring.scale({ x: 1 + progress, y: 1 + progress });
+        ring.opacity(Math.sin(progress * Math.PI) * 0.35);
+      });
+    }, layer);
+    const timer = window.setTimeout(() => animation.start(), 1000);
+    return () => {
+      window.clearTimeout(timer);
+      animation.stop();
+      rings.forEach((ring) => { ring.opacity(0); ring.scale({ x: 1, y: 1 }); });
+      layer.batchDraw();
+    };
+  }, [hints, rejected]);
+
   return (
     <Group ref={group} listening={false}>
       {hints.map((hint) => <Hint key={hint.roomId} hint={hint} scale={scale} />)}

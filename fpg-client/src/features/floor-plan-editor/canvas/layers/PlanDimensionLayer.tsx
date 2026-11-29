@@ -43,14 +43,14 @@ const CompactRoomDimension = ({
     y: (length.start.y + length.end.y) / 2,
   };
   const label = `${dimensionLabel(width)} × ${dimensionLabel(length)}`;
-  const labelWidth = Math.max(68, label.length * 5.8) / scale;
+  const labelWidth = Math.max(78, label.length * 7.2) / scale;
   return (
-    <Group x={anchor.x} y={anchor.y + 15 / scale}>
+    <Group x={anchor.x} y={anchor.y + 17 / scale}>
       <Rect
         x={-labelWidth / 2}
-        y={-8 / scale}
+        y={-10 / scale}
         width={labelWidth}
-        height={16 / scale}
+        height={20 / scale}
         fill="#ffffffeb"
         stroke="#99f6e4"
         strokeWidth={0.8 / scale}
@@ -58,11 +58,12 @@ const CompactRoomDimension = ({
       />
       <Text
         x={-labelWidth / 2}
-        y={-6 / scale}
+        y={-10 / scale}
         width={labelWidth}
-        height={12 / scale}
+        height={20 / scale}
+        verticalAlign="middle"
         text={label}
-        fontSize={9.5 / scale}
+        fontSize={12 / scale}
         fontStyle="bold"
         fill="#0f766e"
         align="center"
@@ -92,12 +93,9 @@ const ArchitecturalDimension = ({
   const first = { x: dimension.start.x + normal.x * offset, y: dimension.start.y + normal.y * offset };
   const second = { x: dimension.end.x + normal.x * offset, y: dimension.end.y + normal.y * offset };
   const label = dimensionLabel(dimension);
-  const labelWidth = Math.max(42, label.length * 6.4) / scale;
+  const labelWidth = Math.max(58, label.length * 7.6) / scale;
   const tick = 5 / scale;
   const extension = dimension.placement === "outside" ? direction * 6 / scale : 0;
-  let rotation = (Math.atan2(dy, dx) * 180) / Math.PI;
-  if (rotation > 90) rotation -= 180;
-  if (rotation < -90) rotation += 180;
   const color = dimension.kind === "overall" ? "#334155" : "#0f766e";
 
   return (
@@ -116,11 +114,11 @@ const ArchitecturalDimension = ({
           point.x + normal.x * tick, point.y + normal.y * tick,
         ]} stroke={color} strokeWidth={1.2 / scale} />
       ))}
-      <Group x={(first.x + second.x) / 2} y={(first.y + second.y) / 2} rotation={rotation}>
-        <Rect x={-labelWidth / 2} y={-8 / scale} width={labelWidth} height={16 / scale}
+      <Group x={(first.x + second.x) / 2} y={(first.y + second.y) / 2}>
+        <Rect x={-labelWidth / 2} y={-10 / scale} width={labelWidth} height={20 / scale}
           fill="#ffffffef" cornerRadius={3 / scale} />
-        <Text x={-labelWidth / 2} y={-6 / scale} width={labelWidth} height={12 / scale}
-          text={label} fontSize={(dimension.kind === "overall" ? 10.5 : 9.5) / scale}
+        <Text x={-labelWidth / 2} y={-10 / scale} width={labelWidth} height={20 / scale} verticalAlign="middle"
+          text={label} fontSize={(dimension.kind === "overall" ? 13 : 12) / scale}
           fontStyle="bold" fill={color} align="center" />
       </Group>
     </Group>
@@ -139,7 +137,7 @@ export const PlanDimensionLayer = ({ dimensions, scale, referenceCenter }: PlanD
   for (const [roomId, roomItems] of roomDimensions) {
     if (roomItems.length < 2) continue;
     const shortestScreenSpan = Math.min(...roomItems.map((item) => distance(item.start, item.end) * scale));
-    if (shortestScreenSpan < 78) compactRoomIds.add(roomId);
+    if (shortestScreenSpan < 100) compactRoomIds.add(roomId);
   }
 
   return (

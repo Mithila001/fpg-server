@@ -16,3 +16,9 @@ This feature owns the shared Konva workspace used across the floor-plan workflow
 - API and SSE code must prepare application-level data and pass it into `FloorPlanWorkspace`.
 
 Adding a visual feature normally means adding a layer and composing it into the relevant scene. It should not require changing viewport or editor-engine code.
+
+## Continuous canvas
+
+Land and Plan tabs select sidebar content without swapping the canvas. When generation starts, the viewport animates to the usable rectangle (1.6 seconds); surrounding site context fades while real hint and solver previews are rendered. The search grid is a display-only metric grid, not the Core candidate grid. Static hint dots begin staggered ring pulses after one second. The canvas ruler toggles dimension annotations; the final-plan layers control shows or hides land context.
+
+The solver uses local coordinates. For display only, the requested generation envelope is centered in the returned usable rectangle and aligned to its width assignment. The transform preserves distances, room identities and handedness. The front indicator follows the transformed solver front. This is illustrative site placement, not a validated placement or guarantee that the entrance faces the road (especially with perpendicular width alignment). The original API data and generation/scoring behavior are unchanged.

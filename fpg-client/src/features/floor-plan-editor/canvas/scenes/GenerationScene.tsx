@@ -5,6 +5,8 @@ import type { CandidateHint, FloorPlan, Point } from "../../../../types";
 import { FloorPlanLayer } from "../layers/FloorPlanLayer";
 import { HintMapLayer } from "../layers/HintMapLayer";
 import { LandDimensionLayer } from "../layers/LandDimensionLayer";
+import { EnvelopeGridLayer } from "../layers/EnvelopeGridLayer";
+import { UsableLandLayer } from "../layers/UsableLandLayer";
 
 const AnimatedPlan = ({ plan, scale, provisional }: { plan: FloorPlan; scale: number; provisional: boolean }) => {
   const group = useRef<Konva.Group>(null);
@@ -36,6 +38,9 @@ interface GenerationSceneProps {
   provisional?: boolean;
   rejected?: boolean;
   floorBoundary?: Point[];
+  usableBoundary?: Point[];
+  showGrid?: boolean;
+  showDimensions?: boolean;
   scale: number;
 }
 
@@ -45,9 +50,13 @@ export const GenerationScene = ({
   provisional = false,
   rejected = false,
   floorBoundary = [],
+  usableBoundary = [],
+  showGrid = true,
+  showDimensions = true,
   scale,
 }: GenerationSceneProps) => (
   <Layer listening={false}>
+    {usableBoundary.length === 4 && <UsableLandLayer points={usableBoundary} scale={scale} />}
     {floorBoundary.length >= 3 && !candidatePlan && (
       <>
         <Line
@@ -58,8 +67,9 @@ export const GenerationScene = ({
           strokeWidth={2 / scale}
           dash={[6 / scale, 4 / scale]}
         />
-        <LandDimensionLayer points={floorBoundary} scale={scale} color="#4338ca"
-          offsetPx={18} placement="inside" edgeIndexes={[0, 1]} />
+        {showGrid && <EnvelopeGridLayer boundary={floorBoundary} scale={scale} />}
+        {showDimensions && <LandDimensionLayer points={floorBoundary} scale={scale} color="#4338ca"
+          offsetPx={18} placement="inside" edgeIndexes={[0, 1]} />}
       </>
     )}
     {candidatePlan ? (

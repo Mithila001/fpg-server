@@ -19,7 +19,7 @@ export const LandDimensionLayer = ({
   points,
   scale,
   color = "#64748b",
-  offsetPx = 22,
+  offsetPx = 28,
   placement = "outside",
   edgeIndexes,
 }: LandDimensionLayerProps) => {
@@ -47,8 +47,7 @@ export const LandDimensionLayer = ({
         };
         const outwardDirection = normal.x * fromCenter.x + normal.y * fromCenter.y > 0 ? 1 : -1;
         const direction = placement === "inside" ? -outwardDirection : outwardDirection;
-        const offset = offsetPx / scale;
-        const labelOffset = 9 / scale;
+        const offset = Math.max(offsetPx, 40 * Math.abs(normal.x)) / scale;
         const nx = normal.x * direction;
         const ny = normal.y * direction;
         const endInset = length * DIMENSION_END_INSET_RATIO;
@@ -60,13 +59,7 @@ export const LandDimensionLayer = ({
           x: end.x - tangent.x * endInset + nx * offset,
           y: end.y - tangent.y * endInset + ny * offset,
         };
-        const label = {
-          x: midpoint.x + nx * (offset + labelOffset),
-          y: midpoint.y + ny * (offset + labelOffset),
-        };
-        let rotation = (Math.atan2(dy, dx) * 180) / Math.PI;
-        if (rotation > 90) rotation -= 180;
-        if (rotation < -90) rotation += 180;
+        const label = { x: midpoint.x + nx * offset, y: midpoint.y + ny * offset };
 
         return (
           <Group key={`land-dimension-${index}`}>
@@ -79,16 +72,17 @@ export const LandDimensionLayer = ({
               stroke={color}
               strokeWidth={1 / scale}
             />
-            <Group x={label.x} y={label.y} rotation={rotation}>
-              <Rect x={-29 / scale} y={-8 / scale} width={58 / scale} height={16 / scale}
+            <Group x={label.x} y={label.y}>
+              <Rect x={-39 / scale} y={-10 / scale} width={78 / scale} height={20 / scale}
                 fill="#ffffffeb" cornerRadius={3 / scale} />
               <Text
-                x={-29 / scale}
-                y={-6 / scale}
-                width={58 / scale}
-                height={12 / scale}
+                x={-39 / scale}
+                y={-10 / scale}
+                width={78 / scale}
+                height={20 / scale}
+                verticalAlign="middle"
                 text={formatProjectLength(distance(start, end), "meter", { maximumFractionDigits: 2 })}
-                fontSize={10 / scale}
+                fontSize={13 / scale}
                 fontStyle="bold"
                 fill={color}
                 align="center"

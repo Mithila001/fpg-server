@@ -1,5 +1,6 @@
 import type Konva from "konva";
 import { useRef } from "react";
+import type { ReactNode } from "react";
 import { Layer, Stage } from "react-konva";
 import type { Point } from "../../../types";
 import { GridLayer } from "./layers/GridLayer";
@@ -7,14 +8,28 @@ import type { FloorPlanCanvasProps } from "./canvas.types";
 import { useCanvasViewport } from "./use-canvas-viewport";
 import { useContainerSize } from "./use-container-size";
 
+const OverlayToggle = ({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: ReactNode }) => (
+  <button type="button" aria-label={label} title={label} aria-pressed={active} onClick={onClick}
+    className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${active ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+    {children}
+  </button>
+);
+
 export const FloorPlanCanvas = ({
   bounds,
   fitKey,
   fitPadding = 48,
+  animateFitMs = 0,
   interaction = "navigate",
   showGrid = true,
   onToggleGrid,
   showFrontDirection = true,
+  frontAngle = 0,
+  dimensionsVisible = false,
+  onToggleDimensions,
+  dimensionsLabel = "Dimensions and setbacks",
+  landVisible = false,
+  onToggleLand,
   blurred = false,
   overlay,
   legend,
@@ -31,6 +46,7 @@ export const FloorPlanCanvas = ({
     size,
     fitKey,
     fitPadding,
+    animateFitMs,
   );
   const locked = interaction === "locked";
   // Choose a real metric distance that fits the available screen width.
@@ -150,12 +166,22 @@ export const FloorPlanCanvas = ({
             Fit
           </button>
           {onToggleGrid && <button type="button" onClick={onToggleGrid} aria-pressed={showGrid} className={`h-9 rounded-lg border px-2 text-xs font-semibold shadow-sm ${showGrid ? "border-indigo-200 bg-indigo-50 text-indigo-800" : "border-slate-200 bg-white text-slate-600"}`}>Grid</button>}
+          {onToggleDimensions && <OverlayToggle label={`${dimensionsVisible ? "Hide" : "Show"} ${dimensionsLabel.toLowerCase()}`} active={dimensionsVisible} onClick={onToggleDimensions}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="7" width="18" height="10" rx="2" /><path d="M7 7v4m5-4v6m5-6v4" />
+            </svg>
+          </OverlayToggle>}
+          {onToggleLand && <OverlayToggle label={landVisible ? "Hide land context" : "Show land context"} active={landVisible} onClick={onToggleLand}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4" />
+            </svg>
+          </OverlayToggle>}
         </div>
       )}
 
       <div className="pointer-events-none absolute bottom-3 left-3 flex items-end gap-3 rounded-xl border border-slate-200/80 bg-white/90 px-3 py-2 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur">
         {showFrontDirection && <span className="flex flex-col items-center text-indigo-700">
-          <span className="text-sm leading-none">↓</span>
+          <span className="text-sm leading-none" style={{ transform: `rotate(${frontAngle}deg)` }}>↓</span>
           <span>FRONT · −Y</span>
         </span>}
         <span className="flex flex-col gap-1">
