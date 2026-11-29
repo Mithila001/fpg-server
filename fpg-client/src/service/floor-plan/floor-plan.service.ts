@@ -1,5 +1,5 @@
 import type {
-  FloorPlanGenerationRequest, FloorPlanJobStatus, GenerationCancellationResult, GenerationJobDescriptor,
+  FloorPlanGenerationRequest, FloorPlanJobStatus, GenerationJobDescriptor,
 } from "../../types";
 import { createApiUrl, createServerUrl, readApiFailure, readResponseBody } from "../http";
 import { FloorPlanServiceError } from "./floor-plan.errors";
@@ -38,35 +38,44 @@ export const getFloorPlanJob = async (statusUrl: string, options: FloorPlanReque
   catch (cause) { if (cause instanceof FloorPlanServiceError) throw cause;
     throw new FloorPlanServiceError({ kind: "invalid_response", message: "The floor-plan job status is invalid.", cause }); }
 };
-export const cancelFloorPlanGeneration = async (job: Pick<GenerationJobDescriptor, "jobId" | "cancellationUrl">, options: FloorPlanRequestOptions = {}): Promise<GenerationCancellationResult> => {
-  const value = await requestJson(createServerUrl(job.cancellationUrl), { method: "DELETE", headers: { Accept: "application/json" } }, options);
-  if (typeof value !== "object" || value === null) throw new FloorPlanServiceError({ kind: "invalid_response", message: "Invalid cancellation response." });
-  const result = value as Record<string, unknown>;
-  if (result.status !== "cancellation_requested" && result.status !== "already_requested") throw new FloorPlanServiceError({ kind: "invalid_response", message: "Invalid cancellation status." });
-  return { jobId: typeof result.job_id === "string" ? result.job_id : job.jobId, status: result.status };
+export const cancelFloorPlanGeneration = async (job: Pick<GenerationJobDescriptor, "jobId" | "cancellationUrl">, options: FloorPlanRequestOptions = {}): Promise<FloorPlanJobStatus> => {
+  try {
+    const status = parseJobStatus(await requestJson(createServerUrl(job.cancellationUrl), { method: "DELETE", headers: { Accept: "application/json" } }, options));
+    if (status.jobId !== job.jobId) throw new Error("Cancellation job mismatch");
+    return status;
+  } catch (cause) {
+    if (cause instanceof FloorPlanServiceError) throw cause;
+    throw new FloorPlanServiceError({ kind: "invalid_response", message: "Invalid cancellation response.", cause });
+  }
 };
 
 export const subscribeToFloorPlanEvents = (
-  job: Pick<GenerationJobDescriptor, "eventsUrl">, handlers: FloorPlanEventHandlers,
+  job: Pick<GenerationJobDescriptor, "jobId" | "eventsUrl">, handlers: FloorPlanEventHandlers,
   options: FloorPlanEventOptions = {},
 ): FloorPlanEventSubscription => {
-  const url = createServerUrl(job.eventsUrl);
-  const source = options.eventSourceFactory?.(url) ?? new EventSource(url);
+  const url = new URL(createServerUrl(job.eventsUrl));
+  let sequence = options.after ?? 0;
+  url.searchParams.set("after", String(sequence));
+  const source = options.eventSourceFactory?.(url.toString()) ?? new EventSource(url.toString());
   let closed = false;
+  const close = () => { if (closed) return; closed = true; source.close(); handlers.onConnectionChange?.("closed"); };
   handlers.onConnectionChange?.("connecting");
   source.onopen = () => handlers.onConnectionChange?.("open");
   source.onerror = () => { if (!closed) handlers.onConnectionChange?.("reconnecting"); };
-  for (const eventType of ["job", "stage", "candidate", "floor_plan", "attempt_error", "terminal"] as const) {
-    source.addEventListener(eventType, (message) => {
-      if (closed) return;
-      try {
-        const event = parseGenerationEvent(JSON.parse((message as MessageEvent<string>).data) as unknown, eventType);
-        handlers.onEvent(event);
-        if (event.eventType === "terminal") { closed = true; source.close(); handlers.onConnectionChange?.("closed"); }
-      } catch (cause) {
-        handlers.onError?.(new FloorPlanServiceError({ kind: "sse_protocol", message: "An invalid generation event was received.", eventName: eventType, cause }));
-      }
-    });
-  }
-  return { get closed() { return closed; }, close() { if (closed) return; closed = true; source.close(); handlers.onConnectionChange?.("closed"); } };
+  source.addEventListener("job_event", (message) => {
+    if (closed) return;
+    try {
+      const frame = message as MessageEvent<string>;
+      const event = parseGenerationEvent(JSON.parse(frame.data) as unknown);
+      if (event.jobId !== job.jobId || frame.lastEventId !== String(event.sequence)) throw new Error("Event identity mismatch");
+      if (event.sequence <= sequence) return;
+      if (event.sequence !== sequence + 1) { close(); handlers.onGap?.(); return; }
+      handlers.onEvent(event); sequence = event.sequence;
+      if (event.eventType === "job.finished") close();
+    } catch (cause) {
+      close();
+      handlers.onError?.(new FloorPlanServiceError({ kind: "sse_protocol", message: "An invalid generation event was received.", cause }));
+    }
+  });
+  return { get closed() { return closed; }, close };
 };

@@ -20,6 +20,6 @@ Set up and start each project in its own terminal using its linked README. The l
 - [Server architecture](fpg-server/docs/ARCHITECTURE.md)
 - [Configuration](fpg-server/docs/CONFIGURATION.md)
 
-The imported client still needs to be aligned with the modernized server's API and SSE schemas. Running both projects independently does not establish end-to-end compatibility.
+The client uses the current server job snapshots and replayable SSE events. Running both projects independently does not establish end-to-end compatibility.
 
 All architectural geometry uses project units: 10 units per meter and 100 square units per square meter. Generated plans support early planning and are not construction drawings.

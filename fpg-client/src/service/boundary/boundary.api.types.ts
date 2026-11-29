@@ -1,3 +1,6 @@
+import type { components } from "../openapi.generated";
+type ApiBuildableRequest = components["BuildableRequest"];
+type ApiBuildableResponse = components["BuildableResponse"];
 export type RoadRole = "main_entry";
 export type RoadType = "main_road" | "private_road";
 export type BoundarySide = "front" | "back" | "left" | "right";
@@ -20,7 +23,7 @@ export interface RoadAttachmentRequest {
   road_type: RoadType;
 }
 
-export interface BuildableSpaceRequest {
+export interface BuildableSpaceRequest extends ApiBuildableRequest {
   land_boundary: LandBoundaryRequest;
   roads: RoadAttachmentRequest[];
 }
@@ -43,7 +46,7 @@ export interface EdgeSetbackResponse {
   road_type: RoadType | null;
 }
 
-export interface BuildableSpaceResponse {
+export interface BuildableSpaceResponse extends ApiBuildableResponse {
   project_units_per_meter: 10;
   original_land_area: number;
   buildable_land: {

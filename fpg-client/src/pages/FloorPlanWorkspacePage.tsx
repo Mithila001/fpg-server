@@ -1,22 +1,19 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   createWorkspaceSnapshot, FloorPlanWorkspace, snapWorkspaceRequestToGrid,
   type FloorPlanEditorSnapshot, type FloorPlanWorkspacePhase,
 } from "../features/floor-plan-editor";
 import {
-  generationReducer, initialGenerationState, loadPersistedGeneration, persistGeneration,
   resolveWorkspacePhase, RoomRequirementsDialog, WorkflowSidebar, type FloorPlanRequirements,
   type WorkflowErrorInfo, type WorkflowTab,
 } from "../features/floor-plan-workflow";
 import { PROJECT_AREA_UNITS_PER_SQUARE_METER } from "../measurement";
 import { BoundaryServiceError, calculateBuildableSpace } from "../service/boundary";
-import {
-  FloorPlanServiceError, cancelFloorPlanGeneration, createFloorPlanJob, getFloorPlanJob,
-  subscribeToFloorPlanEvents, type FloorPlanEventSubscription,
-} from "../service/floor-plan";
+import { FloorPlanServiceError } from "../service/floor-plan";
+import { useGeneration } from "../features/floor-plan-workflow/use-generation";
 import { MetadataServiceError, getMetadata } from "../service/metadata";
 import type {
-  BuildableSpaceRequest, BuildableSpaceResult, GenerationJobDescriptor, Point, RoadType, WorkspaceMetadata,
+  BuildableSpaceRequest, BuildableSpaceResult, Point, RoadType, WorkspaceMetadata,
 } from "../types";
 
 const INITIAL_LAND: BuildableSpaceRequest = {
@@ -64,48 +61,14 @@ const FloorPlanWorkspacePage = () => {
   const [targetAreaInput, setTargetAreaInput] = useState(() => (area((saved?.request ?? INITIAL_LAND).landBoundary.points) / 100).toFixed(0));
   const [requirementsOpen, setRequirementsOpen] = useState(false);
   const [findingBuildable, setFindingBuildable] = useState(false);
-  const [startingGeneration, setStartingGeneration] = useState(false);
   const [loadingMetadata, setLoadingMetadata] = useState(true);
   const [error, setError] = useState<WorkflowErrorInfo | null>(null);
-  const [generation, dispatch] = useReducer(generationReducer, undefined, () => loadPersistedGeneration() ?? initialGenerationState);
-  const subscriptionRef = useRef<FloorPlanEventSubscription | null>(null);
-
-  useEffect(() => {
-    persistGeneration(generation);
-  }, [generation]);
+  const { generation, starting: startingGeneration, start, cancel, reset, discard } = useGeneration((requestError) => setError(errorInfo(requestError)));
   useEffect(() => {
     try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify({
       request: snapshot.value, buildableResult, requirements, aspectRatio, roadType,
     } satisfies SavedWorkspace)); } catch { /* Storage may be unavailable. */ }
   }, [aspectRatio, buildableResult, requirements, roadType, snapshot.value]);
-
-  const reconcile = useCallback(async (job: GenerationJobDescriptor) => {
-    try {
-      const status = await getFloorPlanJob(job.statusUrl);
-      dispatch({ type: "status", status });
-      return status;
-    } catch (requestError) {
-      if (requestError instanceof FloorPlanServiceError && requestError.status === 404 && requestError.code === "job_not_found") {
-        dispatch({ type: "expired", message: "This generation job has expired on the server. Start a new run to continue." });
-        return null;
-      }
-      setError(errorInfo(requestError)); return null;
-    }
-  }, []);
-  const connect = useCallback((job: GenerationJobDescriptor) => {
-    subscriptionRef.current?.close();
-    subscriptionRef.current = subscribeToFloorPlanEvents(job, {
-      onConnectionChange: (connection) => {
-        dispatch({ type: "connection", connection });
-        if (connection === "reconnecting") void reconcile(job);
-      },
-      onEvent: (event) => {
-        dispatch({ type: "event", event });
-        if (event.eventType === "terminal") void reconcile(job);
-      },
-      onError: (streamError) => setError(errorInfo(streamError)),
-    });
-  }, [reconcile]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -119,18 +82,8 @@ const FloorPlanWorkspacePage = () => {
     return () => controller.abort();
   }, [saved?.aspectRatio, saved?.roadType]);
 
-  useEffect(() => {
-    const job = generation.descriptor;
-    if (!job || subscriptionRef.current || !activeViews.has(generation.view)) return;
-    void reconcile(job).then((status) => {
-      if (status && activeViews.has(status.state)) connect(job);
-    });
-  }, [connect, generation.descriptor, generation.view, reconcile]);
-  useEffect(() => () => subscriptionRef.current?.close(), []);
-
   const invalidateLand = () => {
-    setBuildableResult(null); setRequirements(null); dispatch({ type: "reset" }); setError(null);
-    subscriptionRef.current?.close(); subscriptionRef.current = null;
+    setBuildableResult(null); setRequirements(null); reset(); setError(null);
   };
   const handleEditorChange = (next: FloorPlanEditorSnapshot) => {
     const normalized = createWorkspaceSnapshot({ ...next.value, roads: next.value.roads.map((road) => ({ ...road, roadType })) });
@@ -156,29 +109,12 @@ const FloorPlanWorkspacePage = () => {
   };
   const generate = async () => {
     if (!requirements || !buildableResult) return;
-    subscriptionRef.current?.close(); subscriptionRef.current = null; dispatch({ type: "reset" }); setError(null);
-    setStartingGeneration(true);
-    try {
-      const job = await createFloorPlanJob({ floorLimits: { maxWidth: requirements.floorWidth, maxLength: requirements.floorLength },
-        aspectRatio, rooms: requirements.rooms.filter((room) => room.roomType !== "hallway") });
-      dispatch({ type: "job_created", descriptor: job }); connect(job);
-    } catch (requestError) { setError(errorInfo(requestError)); }
-    finally { setStartingGeneration(false); }
+    setError(null);
+    await start({ floorLimits: { maxWidth: requirements.floorWidth, maxLength: requirements.floorLength },
+      aspectRatio, rooms: requirements.rooms.filter((room) => room.roomType !== "hallway") });
   };
-  const cancel = async () => {
-    if (!generation.descriptor) return; setError(null);
-    try { await cancelFloorPlanGeneration(generation.descriptor); await reconcile(generation.descriptor); }
-    catch (requestError) {
-      if (requestError instanceof FloorPlanServiceError && requestError.status === 409) await reconcile(generation.descriptor);
-      else setError(errorInfo(requestError));
-    }
-  };
-  const reset = () => { subscriptionRef.current?.close(); subscriptionRef.current = null; dispatch({ type: "reset" }); setError(null); };
   const startFresh = () => {
-    if (generation.descriptor && activeViews.has(generation.view)) {
-      void cancelFloorPlanGeneration(generation.descriptor).catch(() => { /* Local reset should not be blocked by a cancellation race. */ });
-    }
-    subscriptionRef.current?.close(); subscriptionRef.current = null;
+    discard();
     const fresh = createWorkspaceSnapshot(INITIAL_LAND);
     setSnapshot(fresh); setBuildableResult(null); setRequirements(null); setActiveTab("land");
     if (metadata) {
@@ -186,8 +122,7 @@ const FloorPlanWorkspacePage = () => {
       setAspectRatio(metadata.compatibleAspectRatios.find((ratio) => ratio.label === "1:1")?.label ?? metadata.compatibleAspectRatios[0]?.label ?? "1:1");
     }
     setTargetAreaInput((area(INITIAL_LAND.landBoundary.points) / PROJECT_AREA_UNITS_PER_SQUARE_METER).toFixed(0));
-    setRequirementsOpen(false); setFindingBuildable(false); setStartingGeneration(false); setError(null);
-    dispatch({ type: "reset" });
+    setRequirementsOpen(false); setFindingBuildable(false); setError(null);
   };
 
   if (!metadata) return (
@@ -201,33 +136,21 @@ const FloorPlanWorkspacePage = () => {
     </div>
   );
 
-  const completedResult = generation.status?.result ?? null;
-  const bestResult = generation.status?.bestAvailable ?? null;
-  const visibleResult = completedResult ?? (generation.showBestAvailable ? bestResult : null);
+  const visibleResult = generation.bestPlan;
   const adverse = generation.view === "failed" || generation.view === "cancelled" || generation.view === "expired" ||
-    (generation.view === "timed_out" && !generation.showBestAvailable);
+    (generation.view === "completed" && !visibleResult);
   const phase: FloorPlanWorkspacePhase = resolveWorkspacePhase({
-    activeTab,
-    generationActive: activeViews.has(generation.view),
-    startingGeneration,
-    hasVisibleResult: visibleResult !== null,
-    adverseResult: adverse,
-    hasBuildableResult: buildableResult !== null,
+    activeTab, generationActive: activeViews.has(generation.view), startingGeneration,
+    hasVisibleResult: visibleResult !== null, adverseResult: adverse, hasBuildableResult: buildableResult !== null,
   });
-  const terminalOverlay = adverse ? (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/25 p-4 backdrop-blur-[2px]">
-      <div className="w-full max-w-md rounded-3xl border border-white/70 bg-white/95 p-6 text-center shadow-2xl">
-        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-xl font-black text-amber-700">!</span>
-        <h2 className="mt-4 text-lg font-bold text-slate-950">{generation.view === "timed_out" ? "Generation timed out" : generation.view === "cancelled" ? "Generation cancelled" : generation.view === "expired" ? "Job expired" : "Generation failed"}</h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">{generation.message}</p>
-        <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-          {generation.view === "timed_out" && bestResult && <button type="button" onClick={() => dispatch({ type: "show_best" })} className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-bold text-indigo-700">View best available</button>}
-          <button type="button" onClick={() => void generate()} className="flex-1 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white">Generate again</button>
-        </div>
+  const terminalOverlay = adverse && !visibleResult ? (
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/25 p-4">
+      <div className="w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-xl">
+        <h2 className="text-lg font-bold">{generation.view === "completed" ? "No plan found" : generation.view === "cancelled" ? "Generation cancelled" : generation.view === "expired" ? "Job expired" : "Generation failed"}</h2>
+        <p className="mt-2 text-sm text-slate-600">{generation.message}</p>
+        <button type="button" onClick={() => void generate()} className="mt-5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white">Generate again</button>
       </div>
     </div>
-  ) : visibleResult && generation.view === "timed_out" ? (
-    <div className="pointer-events-none absolute bottom-16 left-1/2 z-20 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-amber-500 px-4 py-2 text-center text-xs font-bold text-white shadow-lg">Best available · incomplete timeout result</div>
   ) : null;
 
   return (
@@ -236,8 +159,8 @@ const FloorPlanWorkspacePage = () => {
         phase={phase} value={snapshot.value} onChange={handleEditorChange}
         readOnly={findingBuildable || startingGeneration || buildableResult !== null || generation.view !== "idle"}
         buildableResult={buildableResult}
-        generation={startingGeneration ? { message: "Starting the floor-plan generator…", hints: [], candidatePlan: null } : activeViews.has(generation.view) ? { message: generation.message, hints: generation.hints,
-          candidatePlan: generation.intermediatePlan, progress: { current: generation.trialNumber ?? undefined, total: generation.trialLimit ?? undefined, label: generation.stage ?? undefined } } : null}
+        generation={startingGeneration ? { message: "Starting the floor-plan generator…", hints: [], candidatePlan: null } : activeViews.has(generation.view) ? { message: generation.message, hints: [],
+          candidatePlan: generation.bestPlan?.floorPlan ?? null, progress: { current: generation.trialNumber ?? undefined, label: generation.stage ?? undefined } } : null}
         finalPlan={visibleResult?.floorPlan ?? null} defaultShowDimensions canvasOverlay={activeTab === "generate" ? terminalOverlay : null}
         className="min-h-0 flex-1 lg:h-full" canvasClassName="h-[52dvh] min-h-[360px] max-h-[620px] border-b border-slate-200 lg:h-full lg:max-h-none lg:min-h-0 lg:border-b-0"
         renderSidePanel={({ landModificationControls, roadPlacementControls, editorInspector, viewerControls }) => (

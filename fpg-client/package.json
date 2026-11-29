@@ -8,11 +8,11 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "generate:contracts": "node scripts/generate-contracts.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.2.1",
-    "axios": "^1.11.0",
     "konva": "^10.0.1",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",

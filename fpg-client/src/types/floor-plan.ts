@@ -1,5 +1,6 @@
 import type { Point, Polygon } from "./geometry";
 import type { ProjectLength } from "./measurement";
+import type { components } from "../service/openapi.generated";
 
 export const ROOM_TYPES = [
   "bedroom", "bathroom", "attached_bathroom", "living_room", "kitchen",
@@ -32,7 +33,7 @@ export type OpeningType = (typeof OPENING_TYPES)[number];
 export const OPENING_PURPOSES = ["room_connection", "main_entrance", "secondary_entrance", "daylight"] as const;
 export type OpeningPurpose = (typeof OPENING_PURPOSES)[number];
 export interface FloorPlanOpening {
-  id: string; openingType: OpeningType; purpose: OpeningPurpose; start: Point; end: Point;
+  id: string; openingType: OpeningType; purpose: string; start: Point; end: Point;
   connectedRoomIds: string[];
 }
 export interface FloorPlan {
@@ -40,53 +41,28 @@ export interface FloorPlan {
   identityRedirects: Record<string, string>; appliedTransformations: string[];
 }
 
-export type FindingSeverity = "info" | "warning" | "error";
-export interface ScoreFinding {
-  code: string; message: string; severity: FindingSeverity; subjectIds: string[];
-  metrics: Record<string, number> | Array<{ name: string; value: number; unit?: string | null }>;
-}
-export interface FloorPlanScoring {
-  totalScore: number; passedCritical: boolean; criticalFailure: ScoreFinding | null;
-}
-export type FloorPlanClassification = "presentable" | "usable";
-export type CompletionOutcome = "presentable_plan_found" | "best_usable_plan_returned";
 export interface FloorPlanResult {
-  floorPlan: FloorPlan; scoring: FloorPlanScoring; classification: FloorPlanClassification;
-  outcome: CompletionOutcome;
+  floorPlan: FloorPlan; score: number; passedCritical: boolean;
+  candidateNumber: number; attemptNumber: number; executionSummary: Record<string, unknown>;
 }
-
-export const JOB_STATES = ["queued", "running", "cancellation_requested", "completed", "failed", "cancelled", "timed_out"] as const;
-export type FloorPlanJobState = (typeof JOB_STATES)[number];
+export type FloorPlanJobState = components["JobSnapshot"]["state"];
+export const JOB_STATES = ["queued", "running", "cancellation_requested", "completed", "failed", "cancelled"] as const satisfies readonly FloorPlanJobState[];
 export interface GenerationJobDescriptor {
-  jobId: string; state: FloorPlanJobState; statusUrl: string; eventsUrl: string;
-  cancellationUrl: string;
+  jobId: string; state: FloorPlanJobState; statusUrl: string; eventsUrl: string; cancellationUrl: string;
 }
-export interface GenerationCancellationResult {
-  jobId: string; status: "cancellation_requested" | "already_requested";
-}
-export interface GenerationErrorPayload {
-  code: string; message: string; recoverable?: boolean; details: Record<string, unknown>;
-}
+export interface GenerationErrorPayload { code: string; message: string; stage: string | null }
 export interface FloorPlanJobStatus {
-  jobId: string; state: FloorPlanJobState; createdAt: string; startedAt: string | null;
-  completedAt: string | null; result: FloorPlanResult | null;
-  bestAvailable: FloorPlanResult | null; error: GenerationErrorPayload | null;
+  jobId: string; state: FloorPlanJobState; createdAt: string; updatedAt: string;
+  outcome: "ideal_plan_found" | "best_plan_returned" | "no_floor_plan_found" | null;
+  stopReason: string | null; bestPlan: FloorPlanResult | null; error: GenerationErrorPayload | null;
 }
-
-export const GENERATION_EVENT_NAMES = ["job", "stage", "candidate", "floor_plan", "attempt_error", "terminal"] as const;
-export type GenerationEventName = (typeof GENERATION_EVENT_NAMES)[number];
-export interface CandidateHint {
-  roomId: string; x: ProjectLength; y: ProjectLength; roomType: string | null; hintIndex: number;
-}
+export type GenerationEventName = NonNullable<components["JobEvent"]["type"]>;
+export const GENERATION_EVENT_NAMES = ["job.queued", "job.started", "job.cancellation_requested", "stage.started", "stage.finished", "candidate.started", "candidate.evaluated", "candidate.accepted", "attempt.started", "attempt.stage_finished", "attempt.finished", "attempt.failed", "best_plan.updated", "job.finished"] as const satisfies readonly GenerationEventName[];
+export interface CandidateHint { roomId: string; x: ProjectLength; y: ProjectLength; roomType: string | null; hintIndex: number }
 export interface GenerationSseEvent {
-  schemaVersion: "1.0"; jobId: string; sequence: number; eventType: GenerationEventName;
-  stage: string; state: string; message: string; data: Record<string, unknown>;
-  error: GenerationErrorPayload | null; trialNumber: number | null;
-  candidateId: number | string | null; timestampUtc: string;
+  jobId: string; sequence: number; eventType: GenerationEventName; timestamp: string;
+  stage: string | null; trialNumber: number | null; candidateNumber: number | null; attemptNumber: number | null;
+  error: GenerationErrorPayload | null; result: FloorPlanResult | null; snapshot: FloorPlanJobStatus | null;
 }
 export type GenerationConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
-export interface GenerationTimelineEntry {
-  sequence: number; eventType: GenerationEventName; stage: string; state: string;
-  message: string; timestampUtc: string; trialNumber: number | null;
-  severity: "info" | "success" | "warning" | "error";
-}
+export interface GenerationTimelineEntry { sequence: number; eventType: GenerationEventName; timestamp: string }

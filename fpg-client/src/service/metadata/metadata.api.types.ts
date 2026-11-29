@@ -1,6 +1,8 @@
 import type { RoadType } from "../../types";
+import type { components } from "../openapi.generated";
 
-export interface MetadataApiResponse {
+type ApiMetadata = components["Metadata"];
+export interface MetadataApiResponse extends ApiMetadata {
   schema_version: 9;
   project_units_per_meter: 10;
   front_axis: "-Y";

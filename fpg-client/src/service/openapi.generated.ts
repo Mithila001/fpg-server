@@ -1,0 +1,45 @@
+// Generated from the FPG Server OpenAPI schema. Do not edit.
+export interface components {
+  "AspectRatio": { "label": string; "canonical_value": number; };
+  "BuildableLand": { "boundary": components["Polygon"]; "area": number; "edge_setbacks": Array<components["EdgeSetback"]> ; };
+  "BuildableRequest": { "land_boundary": components["LandBoundary"]; "roads": Array<components["Road"]> ; };
+  "BuildableResponse": { "project_units_per_meter": number; "original_land_area": number; "buildable_land": components["BuildableLand"]; "usable_land": components["UsableLand"]; "reference_profile": string; };
+  "EdgeSetback": { "edge_index": number; "side": string; "base_setback": number; "road_adjustment": number; "final_setback": number; "road_type": components["RoadType"] | null; };
+  "Error": { "code": string; "message": string; "stage"?: string | null; };
+  "FloorGeometry": { "boundary": components["Polygon"]; "rooms": Array<components["RoomGeometry"]> ; "openings": Array<components["OpeningGeometry"]> ; [key: string]: unknown; };
+  "FloorLimits": { "max_width": number; "max_length": number; };
+  "GenerationRequest": { "floor_limits": components["FloorLimits"]; "aspect_ratio": number | string; "rooms": Array<components["RequestedRoom"]> ; };
+  "JobCreated": { "job_id": string; "state": string; "status_url": string; "events_url": string; "cancellation_url": string; };
+  "JobSnapshot": { "job_id": string; "state": "queued" | "running" | "cancellation_requested" | "completed" | "failed" | "cancelled"; "created_at": string; "updated_at": string; "outcome"?: "ideal_plan_found" | "best_plan_returned" | "no_floor_plan_found" | null; "stop_reason"?: string | null; "best_plan"?: components["PlanResult"] | null; "error"?: components["Error"] | null; };
+  "LandBoundary": { "points": Array<components["LandPoint"]> ; };
+  "LandPoint": { "x": number; "y": number; };
+  "Metadata": { "schema_version": number; "project_units_per_meter": number; "front_axis": string; "road_types": Array<string> ; "room_requirements": Array<components["RoomRequirement"]> ; "room_sizes": Array<components["RoomSize"]> ; "aspect_ratios": Array<components["AspectRatio"]> ; };
+  "OpeningGeometry": { "id": string; "opening_type": "door" | "window"; "purpose": string; "start": components["Point"]; "end": components["Point"]; "connected_room_ids": Array<string> ; [key: string]: unknown; };
+  "PlanResult": { "floor_plan": components["FloorGeometry"]; "score": number; "passed_critical": boolean; "candidate_number": number; "attempt_number": number; "project_units_per_meter"?: 10; "execution_summary": { [key: string]: unknown; }; };
+  "Point": { "x": number; "y": number; };
+  "Polygon": { "points": Array<components["Point"]> ; };
+  "RequestedRoom": { "room_type": components["RoomType"]; "id"?: string | null; "name"?: string | null; "requested_size"?: string | null; };
+  "Road": { "boundary_edge_index": number; "role": components["RoadRole"]; "road_type": components["RoadType"]; };
+  "RoadRole": "main_entry";
+  "RoadType": "main_road" | "private_road";
+  "RoomGeometry": { "id": string; "room_type": components["RoomType"]; "name": string; "boundary": components["Polygon"]; [key: string]: unknown; };
+  "RoomRequirement": { "room_type": string; "minimum": number; "maximum": number; "client_selectable": boolean; };
+  "RoomSize": { "room_type": string; "size": string; "min_width": number; "max_width": number; "min_area": number; "max_area": number; };
+  "RoomType": "bedroom" | "bathroom" | "attached_bathroom" | "living_room" | "kitchen" | "dining_room" | "hallway" | "veranda" | "garage";
+  "UsableLand": { "boundary": components["Polygon"]; "width": number; "length": number; "area": number; "floor_width_alignment": string; "entry_road_edge_index": number; };
+  "AttemptFailed": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "attempt.failed"; "candidate_number": number; "attempt_number": number; "duration_ms": number; "error": components["Error"]; };
+  "AttemptFinished": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "attempt.finished"; "candidate_number": number; "attempt_number": number; "score": number; "passed_critical": boolean; "duration_ms": number; };
+  "AttemptStageFinished": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "attempt.stage_finished"; "candidate_number": number; "attempt_number": number; "stage": string; "refinement_round"?: number | null; "duration_ms": number; "effective_config"?: { [key: string]: unknown; } | null; };
+  "AttemptStarted": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "attempt.started"; "candidate_number": number; "attempt_number": number; "seed": number; };
+  "BestPlanUpdated": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "best_plan.updated"; "result": components["PlanResult"]; };
+  "CancellationRequested": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "job.cancellation_requested"; };
+  "CandidateAccepted": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "candidate.accepted"; "candidate_number": number; "reason": "threshold" | "fallback"; };
+  "CandidateEvaluated": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "candidate.evaluated"; "trial_number": number; "status": "completed" | "rejected" | "failed"; "score"?: number | null; "duration_ms"?: number | null; "error"?: components["Error"] | null; };
+  "CandidateStarted": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "candidate.started"; "trial_number": number; };
+  "JobFinished": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "job.finished"; "snapshot": components["JobSnapshot"]; };
+  "JobQueued": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "job.queued"; };
+  "JobStarted": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "job.started"; };
+  "StageFinished": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "stage.finished"; "stage": string; "duration_ms"?: number | null; "details"?: { [key: string]: unknown; }; };
+  "StageStarted": { "version"?: 1; "job_id": string; "sequence": number; "timestamp": string; "type"?: "stage.started"; "stage": string; "candidate_number"?: number | null; "attempt_number"?: number | null; "effective_config"?: { [key: string]: unknown; } | null; };
+  "JobEvent": components["JobQueued"] | components["JobStarted"] | components["CancellationRequested"] | components["StageStarted"] | components["StageFinished"] | components["CandidateStarted"] | components["CandidateEvaluated"] | components["CandidateAccepted"] | components["AttemptStarted"] | components["AttemptStageFinished"] | components["AttemptFinished"] | components["AttemptFailed"] | components["BestPlanUpdated"] | components["JobFinished"];
+}

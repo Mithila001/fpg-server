@@ -21,6 +21,6 @@ npm run lint
 npm run build
 ```
 
-The workspace persists parcel inputs, requirements, job state and the event timeline in browser local storage, and uses native EventSource for generation updates.
+The workspace persists parcel inputs, requirements, job state and the event timeline in browser local storage. Generation uses native EventSource, resumes from the last processed sequence, and reconciles the job snapshot through REST after a disconnect. The latest eligible best plan is displayed as it becomes available. Server retention still determines how long a job can be recovered.
 
-The imported API adapters still target the previous server contract. The authoritative integration references are the [server HTTP API](../fpg-server/docs/API.md), [SSE contract](../fpg-server/docs/SSE.md) and its runtime OpenAPI schema at `/openapi.json`. Keep API mapping inside the client service layer rather than coupling the client to server internals.
+The authoritative integration references are the [server HTTP API](../fpg-server/docs/API.md), [SSE contract](../fpg-server/docs/SSE.md) and runtime OpenAPI schema. With the server running, regenerate the checked-in TypeScript component contracts with `npm run generate:contracts`; pass a schema URL or local JSON file after `--` to select another source. Runtime validators remain responsible for untrusted responses. Keep API mapping inside the client service layer rather than coupling the client to server internals.

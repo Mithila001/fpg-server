@@ -82,7 +82,7 @@ export const FloorPlanWorkspace = ({
       case "no-result":
         return mergeBounds([landBounds, buildableBounds, usableBounds]);
       case "generating":
-        return mergeBounds([usableBounds, candidateBounds, hintBounds]);
+        return candidateBounds ?? mergeBounds([usableBounds, hintBounds]);
       case "final-plan":
         return finalBounds ?? landBounds;
       default:
@@ -191,6 +191,11 @@ export const FloorPlanWorkspace = ({
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-orange-600" /> Main entrance</span>
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-violet-600" /> Door</span>
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-sky-600" /> Window</span>
+        </div>
+      ) : phase === "buildable-review" ? (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-700 shadow-sm">
+          <span>Green dashed: buildable land</span>
+          <span>Blue: usable floor envelope</span>
         </div>
       ) : undefined}
       className={canvasClassName}

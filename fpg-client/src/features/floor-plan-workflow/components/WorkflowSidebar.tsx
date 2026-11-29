@@ -30,19 +30,16 @@ const SectionTitle = ({ index, children }: { index: number; children: ReactNode 
 
 export const WorkflowSidebar = (props: WorkflowSidebarProps) => {
   const busy = props.findingBuildable || props.startingGeneration || running.has(props.generation.view);
-  const progress = props.generation.trialNumber !== null && props.generation.trialLimit
-    ? Math.min(100, (props.generation.trialNumber / props.generation.trialLimit) * 100) : null;
   const activeGeneration = props.startingGeneration || props.generation.view !== "idle";
   const terminalGeneration = !props.startingGeneration && !running.has(props.generation.view) && activeGeneration;
-  const generationSucceeded = props.generation.view === "completed";
-  const generationTimedOut = props.generation.view === "timed_out";
+  const generationSucceeded = props.generation.view === "completed" && !!props.generation.bestPlan;
 
   return (
     <aside className="min-h-0 border-t border-slate-200 bg-white lg:h-full lg:overflow-y-auto lg:border-l lg:border-t-0">
       <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 p-4 backdrop-blur">
         <div className="flex items-center justify-between gap-3">
           <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-600">Design workspace</p>
-          <button type="button" onClick={props.onStartFresh}
+          <button type="button" onClick={props.onStartFresh} disabled={props.startingGeneration}
             className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-black text-indigo-700 transition hover:bg-indigo-100">
             Start fresh
           </button>
@@ -69,7 +66,7 @@ export const WorkflowSidebar = (props: WorkflowSidebarProps) => {
               </div>
               <div className="mt-3 flex gap-2">
                 <button type="button" onClick={() => props.onTabChange("generate")} className="flex-1 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-bold text-white">Continue to generation</button>
-                <button type="button" onClick={props.onEditLand} className="rounded-xl border border-emerald-300 bg-white/60 px-3 py-2.5 text-xs font-bold">Edit land</button>
+                <button type="button" onClick={props.onEditLand} disabled={busy} className="rounded-xl border border-emerald-300 bg-white/60 px-3 py-2.5 text-xs font-bold">Edit land</button>
               </div>
             </section>
           ) : (
@@ -138,7 +135,7 @@ export const WorkflowSidebar = (props: WorkflowSidebarProps) => {
               <section className="overflow-hidden rounded-2xl border border-indigo-200 bg-gradient-to-br from-white to-indigo-50 p-4" aria-live="polite">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className={`relative flex h-10 w-10 items-center justify-center rounded-xl ${generationSucceeded ? "bg-emerald-100 text-emerald-700" : generationTimedOut ? "bg-amber-100 text-amber-700" : terminalGeneration ? "bg-rose-100 text-rose-700" : "bg-indigo-100 text-indigo-700"}`}>
+                    <span className={`relative flex h-10 w-10 items-center justify-center rounded-xl ${generationSucceeded ? "bg-emerald-100 text-emerald-700" : terminalGeneration ? "bg-rose-100 text-rose-700" : "bg-indigo-100 text-indigo-700"}`}>
                       {!terminalGeneration && <span className="absolute inset-1 animate-ping rounded-lg bg-indigo-300/40" />}
                       <span className="relative text-sm font-black">{generationSucceeded ? "✓" : terminalGeneration ? "!" : "•••"}</span>
                     </span>
@@ -153,38 +150,24 @@ export const WorkflowSidebar = (props: WorkflowSidebarProps) => {
                 </div>
                 <div key={props.generation.lastSequence} className="mt-4 animate-event-swap rounded-xl border border-white/80 bg-white/80 p-3 shadow-sm">
                   <p className="text-sm font-semibold leading-5 text-slate-700">{props.startingGeneration ? "Preparing the usable floor envelope…" : props.generation.message || label(props.generation.view)}</p>
-                  {(props.generation.trialNumber || props.generation.trialLimit) && (
-                    <p className="mt-1 text-[10px] font-semibold text-slate-400">
-                      {props.generation.trialNumber ? `Trial ${props.generation.trialNumber}` : "Preparing trial"}
-                      {props.generation.trialLimit ? ` of ${props.generation.trialLimit}` : ""}
-                    </p>
-                  )}
+                  <p className="mt-2 text-xs text-slate-600">Candidate trial: {props.generation.trialNumber ?? "?"} ? Candidate: {props.generation.candidateNumber ?? "?"} ? Attempt: {props.generation.attemptNumber ?? "?"}</p>
                 </div>
-                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-indigo-100">
-                  <div className={`h-full rounded-full bg-indigo-600 transition-[width] duration-500 ${progress === null && !terminalGeneration ? "w-1/3 animate-pulse" : ""}`}
-                    style={progress === null ? (terminalGeneration ? { width: "100%" } : undefined) : { width: `${progress}%` }} />
-                </div>
+                <ol className="mt-3 flex flex-wrap gap-1 text-xs" aria-label="Generation stages">
+                  {["preprocessing", "candidate_search", "generation"].map((stage) => (
+                    <li key={stage} className={`rounded-md px-2 py-1 ${(stage === "generation" ? /^(initial|refinement|openings)/.test(props.generation.stage ?? "") : stage === "candidate_search" ? (props.generation.stage ?? "").startsWith("candidate_") : props.generation.stage === stage) ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-800"}`}>{label(stage)}</li>
+                  ))}
+                </ol>
                 {props.generation.warning && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{props.generation.warning}</p>}
               </section>
             )}
 
-            {(props.generation.status?.result || props.generation.status?.bestAvailable) && (() => {
-              const result = props.generation.status?.result ?? props.generation.status?.bestAvailable;
-              if (!result) return null;
-              return (
-                <section className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-950">
-                  <div className="flex items-start justify-between gap-3">
-                    <div><p className="text-[10px] font-black uppercase tracking-[0.18em] text-indigo-600">{result.classification} plan</p><h2 className="mt-1 font-black">Score {result.scoring.totalScore.toFixed(1)}</h2></div>
-                    <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${result.scoring.passedCritical ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
-                      {result.scoring.passedCritical ? "Critical checks passed" : "Critical check failed"}
-                    </span>
-                  </div>
-                  {result.scoring.criticalFailure && <div className="mt-3 rounded-xl border border-rose-200 bg-white/70 p-3 text-xs text-rose-800"><strong>{result.scoring.criticalFailure.code}</strong><p className="mt-1">{result.scoring.criticalFailure.message}</p></div>}
-                  {props.generation.status?.result === result && result.floorPlan.openings.filter((opening) => opening.purpose === "main_entrance").length === 1 && <p className="mt-3 rounded-xl border border-emerald-200 bg-white/70 p-3 text-xs font-semibold text-emerald-800">Main entrance and required-room access network verified by the generator.</p>}
-                  <p className="mt-3 text-[10px] leading-4 text-indigo-700/80">Score uses the current server scoring profile and should not be compared with older generation versions.</p>
-                </section>
-              );
-            })()}
+            {props.generation.bestPlan && (
+              <section className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-950">
+                <p className="text-xs font-bold">{props.generation.status?.outcome === "ideal_plan_found" ? "Ideal plan" : props.generation.status?.outcome === "best_plan_returned" ? "Best available plan" : "Latest eligible plan"}</p>
+                <p className="mt-1 font-black">Score {props.generation.bestPlan.score.toFixed(1)}</p>
+                <p className="mt-1 text-xs">Candidate {props.generation.bestPlan.candidateNumber} ? Attempt {props.generation.bestPlan.attemptNumber} ? {props.generation.bestPlan.passedCritical ? "Critical checks passed" : "Critical checks did not pass"}</p>
+              </section>
+            )}
             {props.viewerControls}
             {running.has(props.generation.view) ? (
               <button type="button" onClick={props.onCancel} disabled={props.generation.view === "cancellation_requested"}
