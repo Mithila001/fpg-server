@@ -1,0 +1,39 @@
+# Dependencies and virtual environments
+node_modules/
+.venv/
+venv/
+
+# Generated build and test files
+dist/
+dist-ssr/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local settings and runtime data
+.env
+.env.*
+!.env.example
+*.local
+/fpg-server/data/
+*.db
+*.db-*
+*.sqlite3
+*.sqlite3-*
+*.log
+logs/
+.worktrees/
+
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.sw?

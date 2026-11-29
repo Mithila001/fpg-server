@@ -1,0 +1,1 @@
+Follow the repository's root [AGENTS.md](../AGENTS.md) and the relevant project README. Keep the two applications independently runnable and use the current server API and SSE contracts for integration.

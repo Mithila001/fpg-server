@@ -1,14 +1,9 @@
-# Service Layer
+# Service layer
 
-This directory implements the `/api/v1` contract in `docs/API.md`.
+API request/response shapes and validation stay within the service modules. Application models are exported from `src/types`; the UI receives application-level data rather than raw transport payloads.
 
-- API-shaped request and response details stay inside each service folder.
-- Public application models use camelCase and are exported from `src/types`.
-- Metadata and buildable-space requests use JSON HTTP calls.
-- Floor-plan generation creates a job, subscribes to its returned `events_url`
-  with native `EventSource`, and reconciles terminal/recovery state through
-  the returned `status_url`.
-- SSE heartbeats are handled by the browser, logical events are deduplicated by
-  sequence in the workflow reducer, and `attempt_error` is recoverable.
-- Returned artifact references are diagnostics only and are never treated as
-  download URLs.
+- Metadata and buildable-space services use JSON HTTP requests.
+- Floor-plan generation manages job submission, status, cancellation and native EventSource subscriptions.
+- Measurement conversion at the API boundary is separate from UI display conversion.
+
+The [server HTTP API](../../../fpg-server/docs/API.md) and [SSE contract](../../../fpg-server/docs/SSE.md) are authoritative. The imported client adapters require migration to these current contracts; do not introduce support for both old and new schemas.

@@ -1,2 +1,0 @@
-# Significant UI Finitude Required (Not Important Right now)
-# Need to Check what kind of data does the Client Actually Sending to server
