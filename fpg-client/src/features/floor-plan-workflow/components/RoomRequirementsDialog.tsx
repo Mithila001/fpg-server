@@ -91,10 +91,9 @@ export const RoomRequirementsDialog = ({
         return {
           roomType,
           count: existing?.count ?? minCount,
-          size:
-            existing && sizes.includes(existing.size)
-              ? existing.size
-              : (sizes[0] ?? ""),
+          size: existing?.size && sizes.length > 1 && sizes.includes(existing.size)
+            ? existing.size
+            : null,
           enabled: mandatory || existing !== undefined,
         };
       }),
@@ -121,7 +120,9 @@ export const RoomRequirementsDialog = ({
       selected.reduce(
       (sum, room) =>
         sum +
-        (lookup.get(`${room.roomType}:${room.size}`) ?? 0) * room.count,
+        (room.size
+          ? (lookup.get(`${room.roomType}:${room.size}`) ?? 0)
+          : Math.min(...metadata.roomSizes.filter((size) => size.roomType === room.roomType).map((size) => size.minArea))) * room.count,
       0,
       ) +
       0;
@@ -155,7 +156,7 @@ export const RoomRequirementsDialog = ({
     }
 
     const selected = rooms.filter(
-      (room) => room.enabled && room.count > 0 && room.size.length > 0,
+      (room) => room.enabled && room.count > 0,
     );
     const invalidCount = roomCatalog.find((catalogRoom) => {
       const selectedRoom = rooms.find(
@@ -190,14 +191,14 @@ export const RoomRequirementsDialog = ({
         id: `${selection.roomType}_${index + 1}`,
         roomType: selection.roomType,
         name: `${roomLabel(selection.roomType)} ${index + 1}`,
-        requestedSize: selection.size,
+        ...(selection.size ? { requestedSize: selection.size } : {}),
       })),
     );
 
     const summary = selected
       .map(
         (selection) =>
-          `${roomLabel(selection.roomType)} × ${selection.count} (${selection.size})`,
+          `${roomLabel(selection.roomType)} × ${selection.count} (${selection.size ?? "automatic"})`,
       )
       .join(" · ");
 
@@ -294,7 +295,7 @@ export const RoomRequirementsDialog = ({
           <div
             className={`rounded-lg border px-3 py-2 text-sm font-semibold ${feasibilityClass}`}
           >
-            Estimated fit: {feasibility}
+            Minimum-area estimate: {feasibility} (not a feasibility guarantee)
           </div>
 
           <section className="space-y-2">
@@ -319,7 +320,7 @@ export const RoomRequirementsDialog = ({
                         updateRoom(room.roomType, {
                           enabled: event.target.checked,
                           count: event.target.checked
-                            ? Math.max(catalogEntry?.minCount ?? 1, room.count)
+                            ? Math.max(1, catalogEntry?.minCount ?? 0, room.count)
                             : 0,
                         })
                       }
@@ -358,21 +359,20 @@ export const RoomRequirementsDialog = ({
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
                   />
 
-                  <select
-                    aria-label={`${roomLabel(room.roomType)} size`}
-                    value={room.size}
-                    disabled={!room.enabled}
-                    onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                      updateRoom(room.roomType, { size: event.target.value })
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm capitalize disabled:bg-slate-100"
-                  >
-                    {sizes.map((size) => (
-                      <option key={size} value={size}>
-                        {size}
-                      </option>
-                    ))}
-                  </select>
+                  {sizes.length > 1 ? (
+                    <select
+                      aria-label={`${roomLabel(room.roomType)} size`}
+                      value={room.size ?? ""}
+                      disabled={!room.enabled}
+                      onChange={(event) => updateRoom(room.roomType, { size: event.target.value || null })}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm capitalize disabled:bg-slate-100"
+                    >
+                      <option value="">Automatic</option>
+                      {sizes.map((size) => <option key={size} value={size}>{size}</option>)}
+                    </select>
+                  ) : (
+                    <span className="px-3 py-2 text-sm text-slate-500">Automatic</span>
+                  )}
                 </div>
               );
             })}

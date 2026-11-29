@@ -3,7 +3,7 @@ import type { GenerationRoom, RoomType } from "../../types";
 export interface RoomRequirementSelection {
   roomType: RoomType;
   count: number;
-  size: string;
+  size: string | null;
 }
 
 export interface FloorPlanRequirements {

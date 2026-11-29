@@ -130,13 +130,12 @@ export const fromBuildableSpaceApiRequest = (
 export const fromBuildableSpaceApiResponse = (
   response: ApiBuildableSpaceResponse,
 ): BuildableSpaceResult => {
-  const apiUnitsPerMeter = response.units.project_units_per_meter;
+  const apiUnitsPerMeter = response.project_units_per_meter;
 
   return {
-    flowId: response.flow_id,
     projectUnitsPerMeter: PROJECT_UNITS_PER_METER,
     originalLandArea: apiAreaToProjectArea(
-      response.original_land.area,
+      response.original_land_area,
       apiUnitsPerMeter,
     ),
     buildableLand: {
@@ -179,13 +178,8 @@ export const toBuildableSpaceApiResponse = (
   const apiUnitsPerMeter = API_PROJECT_UNITS_PER_METER;
 
   return {
-    flow_id: result.flowId,
-    units: {
-      project_units_per_meter: apiUnitsPerMeter,
-    },
-    original_land: {
-      area: projectAreaToApiArea(result.originalLandArea, apiUnitsPerMeter),
-    },
+    project_units_per_meter: 10,
+    original_land_area: projectAreaToApiArea(result.originalLandArea, apiUnitsPerMeter),
     buildable_land: {
       boundary: toApiPolygon(result.buildableLand.boundary, apiUnitsPerMeter),
       area: projectAreaToApiArea(

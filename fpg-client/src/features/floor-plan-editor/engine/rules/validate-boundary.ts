@@ -83,7 +83,7 @@ export const validateBoundary = (
       });
       break;
     }
-    if (Math.abs(point.x) > 100_000 || Math.abs(point.y) > 100_000) {
+    if (Math.abs(point.x) > 1_000_000 || Math.abs(point.y) > 1_000_000) {
       issues.push({
         code: "coordinate_out_of_range",
         vertexIndex: index,

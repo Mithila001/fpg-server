@@ -31,6 +31,8 @@ export const FloorPlanCanvas = ({
     fitPadding,
   );
   const locked = interaction === "locked";
+  // Choose a real metric distance that fits the available screen width.
+  const scaleMeters = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].filter((meters) => meters * 10 * viewport.scale <= 100).at(-1) ?? 0.1;
   const heightClassName =
     className.length > 0 ? className : "h-[560px] min-h-[420px]";
 
@@ -155,9 +157,9 @@ export const FloorPlanCanvas = ({
         <span className="flex flex-col gap-1">
           <span
             className="h-1 border-x border-b border-slate-700"
-            style={{ width: `${Math.max(18, Math.min(100, viewport.scale * 10))}px` }}
+            style={{ width: `${scaleMeters * 10 * viewport.scale}px` }}
           />
-          <span>1 meter</span>
+          <span>{scaleMeters} m</span>
         </span>
       </div>
 

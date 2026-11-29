@@ -20,10 +20,10 @@ import type {
 } from "../types";
 
 const INITIAL_LAND: BuildableSpaceRequest = {
-  landBoundary: { points: [{ x: 0, y: 0 }, { x: 80, y: 0 }, { x: 80, y: 60 }, { x: 0, y: 60 }] },
+  landBoundary: { points: [{ x: 0, y: 0 }, { x: 180, y: 0 }, { x: 180, y: 240 }, { x: 0, y: 240 }] },
   roads: [],
 };
-const WORKSPACE_KEY = "fpg.workspace.v2";
+const WORKSPACE_KEY = "fpg.workspace.v3";
 interface SavedWorkspace {
   request: BuildableSpaceRequest; buildableResult: BuildableSpaceResult | null;
   requirements: FloorPlanRequirements | null; aspectRatio: string; roadType: RoadType;

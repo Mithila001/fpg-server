@@ -11,7 +11,7 @@ export interface MetadataRoomRequirement {
 }
 export interface MetadataAspectRatio { label: string; value: number }
 export interface WorkspaceMetadata {
-  schemaVersion: 2; projectUnitsPerMeter: number; frontAxis: "-Y";
+  schemaVersion: 9; projectUnitsPerMeter: number; frontAxis: "-Y";
   roomSizes: MetadataRoomSize[]; roadTypes: MetadataRoadType[];
   roomRequirements: MetadataRoomRequirement[]; compatibleAspectRatios: MetadataAspectRatio[];
 }

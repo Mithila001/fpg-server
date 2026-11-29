@@ -52,7 +52,6 @@ export interface UsableLand {
 }
 
 export interface BuildableSpaceResult {
-  flowId: string;
   projectUnitsPerMeter: number;
   originalLandArea: ProjectArea;
   buildableLand: BuildableLand;

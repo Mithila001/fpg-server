@@ -100,7 +100,7 @@ export const FloorPlanWorkspace = ({
   const fitKey = useMemo(() => {
     switch (phase) {
       case "buildable-review":
-        return `buildable-review:${buildableResult?.flowId ?? "pending"}`;
+        return `buildable-review:${JSON.stringify(buildableResult?.usableLand.boundary.points ?? [])}`;
       case "generating":
         if (candidatePlan) return "generating:candidate";
         return hints.length > 0 ? "generating:hints-ready" : "generating:empty";
@@ -110,7 +110,7 @@ export const FloorPlanWorkspace = ({
         return phase;
     }
   }, [
-    buildableResult?.flowId,
+    buildableResult?.usableLand.boundary.points,
     candidatePlan,
     finalPlan?.boundary.points,
     hints.length,

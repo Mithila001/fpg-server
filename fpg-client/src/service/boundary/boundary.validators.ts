@@ -3,9 +3,6 @@ import type { ValidationFailure } from "../validation";
 import { BoundaryServiceError } from "./boundary.errors";
 import type {
   BoundarySide,
-  BuildableSpaceErrorCode,
-  BuildableSpaceErrorResponse,
-  BuildableSpaceErrorStage,
   BuildableSpaceRequest,
   BuildableSpaceResponse,
   EdgeSetbackResponse,
@@ -29,31 +26,6 @@ const FLOOR_WIDTH_ALIGNMENTS: readonly FloorWidthAlignment[] = [
   "perpendicular_to_entry_road",
 ];
 
-const ERROR_STAGES: readonly BuildableSpaceErrorStage[] = [
-  "request_validation",
-  "reference_data",
-  "buildable_land",
-  "usable_land",
-  "response",
-];
-
-const ERROR_CODES: readonly BuildableSpaceErrorCode[] = [
-  "invalid_request",
-  "invalid_land_boundary",
-  "non_convex_land",
-  "self_intersecting_land",
-  "invalid_road_attachment",
-  "multiple_main_entry_roads",
-  "unsupported_road_type",
-  "reference_data_error",
-  "setback_eliminates_buildable_land",
-  "buildable_land_calculation_failed",
-  "no_usable_land_found",
-  "search_limit_exceeded",
-  "usable_land_calculation_failed",
-  "unexpected_buildable_space_error",
-];
-
 const failBoundaryValidation: ValidationFailure = (
   target,
   path,
@@ -72,7 +44,6 @@ const {
   asString,
   asFiniteNumber,
   asNonNegativeNumber,
-  asPositiveNumber,
   asInteger,
   asNonNegativeInteger,
   asEnumValue,
@@ -182,7 +153,7 @@ export function assertBuildableSpaceRequest(
   );
   assertArrayLength(points, "request.land_boundary.points", "request", {
     min: 4,
-    max: 50,
+    max: 32,
   });
 
   points.forEach((valueAtIndex, index) => {
@@ -193,19 +164,19 @@ export function assertBuildableSpaceRequest(
     const x = asInteger(point.x, `${path}.x`, "request");
     const y = asInteger(point.y, `${path}.y`, "request");
 
-    if (Math.abs(x) > 100_000) {
+    if (Math.abs(x) > 1_000_000) {
       fail(
         "request",
         `${path}.x`,
-        "absolute value must not exceed 100000",
+        "absolute value must not exceed 1000000",
       );
     }
 
-    if (Math.abs(y) > 100_000) {
+    if (Math.abs(y) > 1_000_000) {
       fail(
         "request",
         `${path}.y`,
-        "absolute value must not exceed 100000",
+        "absolute value must not exceed 1000000",
       );
     }
   });
@@ -251,12 +222,9 @@ export const parseBuildableSpaceResponse = (
   value: unknown,
 ): BuildableSpaceResponse => {
   const response = asRecord(value, "response", "response");
-  const units = asRecord(response.units, "response.units", "response");
-  const originalLand = asRecord(
-    response.original_land,
-    "response.original_land",
-    "response",
-  );
+  if (response.project_units_per_meter !== 10) {
+    fail("response", "response.project_units_per_meter", "expected 10 project units per meter");
+  }
   const buildableLand = asRecord(
     response.buildable_land,
     "response.buildable_land",
@@ -269,21 +237,12 @@ export const parseBuildableSpaceResponse = (
   );
 
   return {
-    flow_id: asString(response.flow_id, "response.flow_id", "response"),
-    units: {
-      project_units_per_meter: asPositiveNumber(
-        units.project_units_per_meter,
-        "response.units.project_units_per_meter",
-        "response",
-      ),
-    },
-    original_land: {
-      area: asNonNegativeNumber(
-        originalLand.area,
-        "response.original_land.area",
-        "response",
-      ),
-    },
+    project_units_per_meter: 10,
+    original_land_area: asNonNegativeNumber(
+      response.original_land_area,
+      "response.original_land_area",
+      "response",
+    ),
     buildable_land: {
       boundary: parsePolygonResponse(
         buildableLand.boundary,
@@ -343,42 +302,5 @@ export const parseBuildableSpaceResponse = (
       "response.reference_profile",
       "response",
     ),
-  };
-};
-
-export const parseBuildableSpaceErrorResponse = (
-  value: unknown,
-): BuildableSpaceErrorResponse => {
-  const response = asRecord(value, "error_response", "response");
-  const details = asRecord(
-    response.details,
-    "error_response.details",
-    "response",
-  );
-
-  return {
-    flow_id: asString(
-      response.flow_id,
-      "error_response.flow_id",
-      "response",
-    ),
-    stage: asEnumValue(
-      response.stage,
-      ERROR_STAGES,
-      "error_response.stage",
-      "response",
-    ),
-    code: asEnumValue(
-      response.code,
-      ERROR_CODES,
-      "error_response.code",
-      "response",
-    ),
-    message: asString(
-      response.message,
-      "error_response.message",
-      "response",
-    ),
-    details,
   };
 };
