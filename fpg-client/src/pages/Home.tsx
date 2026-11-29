@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 const steps = [
   ["01", "Shape the site", "Draw a convex parcel, attach its entry road, and let the server calculate setbacks."],
   ["02", "Set requirements", "Choose only server-supported rooms, sizes, floor limits, and aspect ratios."],
-  ["03", "Watch it evolve", "Follow candidate hints, live plan refinements, scoring, and recoverable solver events."],
+  ["03", "Watch it evolve", "Follow live generation progress, candidate scores, and the best eligible floor plan."],
 ];
 const Home = () => (
   <div className="overflow-hidden bg-slate-950 text-white">
@@ -44,7 +44,7 @@ const Home = () => (
     <section id="workflow" className="border-t border-white/10 bg-white px-4 py-16 text-slate-950 sm:px-6 sm:py-20">
       <div className="mx-auto max-w-7xl">
         <p className="text-xs font-black uppercase tracking-[0.22em] text-indigo-600">One continuous workspace</p>
-        <h2 className="mt-3 max-w-2xl text-3xl font-black tracking-tight sm:text-4xl">Every server decision remains visible.</h2>
+        <h2 className="mt-3 max-w-2xl text-3xl font-black tracking-tight sm:text-4xl">Follow each stage of generation.</h2>
         <div className="mt-10 grid gap-px overflow-hidden rounded-3xl border border-slate-200 bg-slate-200 md:grid-cols-3">
           {steps.map(([number, title, description]) => <article key={number} className="bg-white p-7">
             <span className="text-xs font-black text-indigo-600">{number}</span>

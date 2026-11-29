@@ -40,6 +40,8 @@ export interface FloorPlanCanvasProps {
   fitPadding?: number;
   interaction?: CanvasInteraction;
   showGrid?: boolean;
+  onToggleGrid?: () => void;
+  showFrontDirection?: boolean;
   blurred?: boolean;
   overlay?: ReactNode;
   legend?: ReactNode;

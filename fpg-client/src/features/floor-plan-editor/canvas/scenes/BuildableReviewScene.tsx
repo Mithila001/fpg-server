@@ -6,6 +6,7 @@ import { LandBoundaryLayer } from "../layers/LandBoundaryLayer";
 import { LandDimensionLayer } from "../layers/LandDimensionLayer";
 import { RoadLayer } from "../layers/RoadLayer";
 import { UsableLandLayer } from "../layers/UsableLandLayer";
+import { SetbackLayer } from "../layers/SetbackLayer";
 
 interface BuildableReviewSceneProps {
   landBoundary: Point[];
@@ -52,6 +53,7 @@ export const BuildableReviewScene = ({
     {showDimensions && (
       <>
         <LandDimensionLayer points={landBoundary} scale={scale} />
+        {result && <SetbackLayer points={landBoundary} setbacks={result.buildableLand.edgeSetbacks} scale={scale} />}
         {result && (
           <LandDimensionLayer
             points={result.usableLand.boundary.points}

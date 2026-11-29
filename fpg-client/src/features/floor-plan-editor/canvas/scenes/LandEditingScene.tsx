@@ -7,6 +7,7 @@ import { RoadLayer } from "../layers/RoadLayer";
 
 interface LandEditingSceneProps {
   state: EditorState;
+  readOnly?: boolean;
   scale: number;
   onSelectVertex: (index: number) => void;
   onMoveVertex: (index: number, point: Point) => void;
@@ -14,6 +15,7 @@ interface LandEditingSceneProps {
 
 export const LandEditingScene = ({
   state,
+  readOnly = false,
   scale,
   onSelectVertex,
   onMoveVertex,
@@ -27,7 +29,7 @@ export const LandEditingScene = ({
     />
     <BoundaryLayer
       points={state.document.boundary.points}
-      mode={state.mode}
+      mode={readOnly ? "inspect" : state.mode}
       scale={scale}
       selectedVertexIndex={state.selection?.index ?? null}
       onSelectVertex={onSelectVertex}

@@ -11,7 +11,7 @@ interface LandBoundaryLayerProps {
 }
 
 const LABEL_DISTANCE_PX = 20;
-const LABEL_WIDTH_PX = 24;
+const LABEL_WIDTH_PX = 30;
 const LABEL_HEIGHT_PX = 16;
 
 const flatten = (points: Point[]): number[] =>
@@ -63,8 +63,8 @@ export const LandBoundaryLayer = ({
                 y={labelCenter.y - LABEL_HEIGHT_PX / 2 / scale}
                 width={LABEL_WIDTH_PX / scale}
                 height={LABEL_HEIGHT_PX / scale}
-                text={String.fromCharCode(65 + index)}
-                fontSize={13 / scale}
+                text={`V${index + 1}`}
+                fontSize={11 / scale}
                 fontStyle="bold"
                 fill={muted ? "#64748b" : "#334155"}
                 align="center"

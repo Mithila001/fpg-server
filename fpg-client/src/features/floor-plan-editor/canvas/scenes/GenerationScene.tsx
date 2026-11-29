@@ -25,10 +25,8 @@ export const GenerationScene = ({
           closed
           fill="#ffffff"
           stroke="#4f46e5"
-          strokeWidth={3 / scale}
-          shadowColor="#6366f1"
-          shadowBlur={10 / scale}
-          shadowOpacity={0.16}
+          strokeWidth={2 / scale}
+          dash={[6 / scale, 4 / scale]}
         />
         <LandDimensionLayer points={floorBoundary} scale={scale} color="#4338ca"
           offsetPx={18} placement="inside" edgeIndexes={[0, 1]} />

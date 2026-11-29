@@ -104,7 +104,7 @@ const FloorPlanWorkspacePage = () => {
       setError({ message: exact.issues[0]?.message ?? "Attach exactly one entry road to a boundary edge." }); return;
     }
     setFindingBuildable(true); setError(null);
-    try { setBuildableResult(await calculateBuildableSpace(exact.value)); setActiveTab("generate"); }
+    try { setBuildableResult(await calculateBuildableSpace(exact.value)); setActiveTab("land"); }
     catch (requestError) { setError(errorInfo(requestError)); }
     finally { setFindingBuildable(false); }
   };
@@ -165,8 +165,9 @@ const FloorPlanWorkspacePage = () => {
         buildableResult={buildableResult}
         generation={startingGeneration ? { message: "Starting the floor-plan generator…", hints: [], candidatePlan: null } : activeViews.has(generation.view) ? { message: generation.message, hints: [],
           candidatePlan: generation.bestPlan?.floorPlan ?? null, progress: { current: generation.trialNumber ?? undefined, label: generation.stage ?? undefined } } : null}
+        generationLimits={requirements ? { maxWidth: requirements.floorWidth, maxLength: requirements.floorLength } : undefined}
         finalPlan={visibleResult?.floorPlan ?? null} defaultShowDimensions canvasOverlay={activeTab === "generate" ? terminalOverlay : null}
-        className="min-h-0 flex-1 lg:h-full" canvasClassName="h-[52dvh] min-h-[360px] max-h-[620px] border-b border-slate-200 lg:h-full lg:max-h-none lg:min-h-0 lg:border-b-0"
+        className="min-h-0 flex-1 lg:h-full" canvasClassName="h-[58dvh] min-h-[320px] max-h-[680px] border-b border-slate-200 lg:h-full lg:max-h-none lg:min-h-0 lg:border-b-0"
         renderSidePanel={({ landModificationControls, roadPlacementControls, editorInspector, viewerControls }) => (
           <WorkflowSidebar activeTab={activeTab} metadata={metadata} buildableResult={buildableResult}
             requirements={requirements} roadType={roadType} targetAreaInput={targetAreaInput} landArea={area(snapshot.value.landBoundary.points)}
@@ -178,7 +179,7 @@ const FloorPlanWorkspacePage = () => {
             onRoadTypeChange={(value) => { setRoadType(value); setSnapshot(createWorkspaceSnapshot({ ...snapshot.value, roads: snapshot.value.roads.map((road) => ({ ...road, roadType: value })) })); if (buildableResult) invalidateLand(); }}
             onFindBuildableSpace={() => void findBuildable()} onEditLand={() => { invalidateLand(); setActiveTab("land"); }}
             onAspectRatioChange={(value) => { if (value !== aspectRatio && !activeViews.has(generation.view) && !startingGeneration) { setAspectRatio(value); reset(); setError(null); } }} onOpenRequirements={() => setRequirementsOpen(true)}
-            onGenerate={() => void generate()} onCancel={() => void cancel()} />
+            onGenerate={() => void generate()} onCancel={() => { setError(null); void cancel(); }} />
         )} />
       {buildableResult && <RoomRequirementsDialog open={requirementsOpen} metadata={metadata}
         maxWidth={buildableResult.usableLand.width} maxLength={buildableResult.usableLand.length}

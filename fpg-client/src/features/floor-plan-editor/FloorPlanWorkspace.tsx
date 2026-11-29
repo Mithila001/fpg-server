@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { FloorPlanCanvas } from "./canvas/FloorPlanCanvas";
 import { boundsFromPoints, mergeBounds } from "./canvas/canvas-bounds";
+import { generationEnvelope } from "./canvas/generation-envelope";
 import { BuildableReviewScene } from "./canvas/scenes/BuildableReviewScene";
 import { FinalPlanScene } from "./canvas/scenes/FinalPlanScene";
 import { GenerationScene } from "./canvas/scenes/GenerationScene";
@@ -25,6 +26,7 @@ export const FloorPlanWorkspace = ({
   className = "",
   buildableResult,
   generation,
+  generationLimits,
   finalPlan,
   planDimensions,
   showDimensions,
@@ -50,9 +52,14 @@ export const FloorPlanWorkspace = ({
     defaultShowDimensions,
   );
   const dimensionsVisible = showDimensions ?? internalShowDimensions;
+  const [gridVisible, setGridVisible] = useState(true);
   const landBoundary = editor.state.document.boundary.points;
   const hints = useMemo(() => generation?.hints ?? [], [generation?.hints]);
   const candidatePlan = generation?.candidatePlan ?? null;
+  const envelopeWidth = generationLimits?.maxWidth ?? buildableResult?.usableLand.width;
+  const envelopeLength = generationLimits?.maxLength ?? buildableResult?.usableLand.length;
+  const localEnvelope = useMemo(() => envelopeWidth && envelopeLength
+    ? generationEnvelope({ maxWidth: envelopeWidth, maxLength: envelopeLength }) : [], [envelopeWidth, envelopeLength]);
 
   const dimensions = useMemo(() => {
     if (planDimensions !== undefined) return planDimensions;
@@ -82,7 +89,7 @@ export const FloorPlanWorkspace = ({
       case "no-result":
         return mergeBounds([landBounds, buildableBounds, usableBounds]);
       case "generating":
-        return candidateBounds ?? mergeBounds([usableBounds, hintBounds]);
+        return mergeBounds([localEnvelope.length ? boundsFromPoints(localEnvelope) : null, candidateBounds, hintBounds]);
       case "final-plan":
         return finalBounds ?? landBounds;
       default:
@@ -94,6 +101,7 @@ export const FloorPlanWorkspace = ({
     finalPlan,
     hints,
     landBoundary,
+    localEnvelope,
     phase,
   ]);
 
@@ -102,8 +110,7 @@ export const FloorPlanWorkspace = ({
       case "buildable-review":
         return `buildable-review:${JSON.stringify(buildableResult?.usableLand.boundary.points ?? [])}`;
       case "generating":
-        if (candidatePlan) return "generating:candidate";
-        return hints.length > 0 ? "generating:hints-ready" : "generating:empty";
+        return `generating:${envelopeWidth ?? 0}:${envelopeLength ?? 0}`;
       case "final-plan":
         return `final-plan:${JSON.stringify(finalPlan?.boundary.points ?? [])}`;
       default:
@@ -111,9 +118,9 @@ export const FloorPlanWorkspace = ({
     }
   }, [
     buildableResult?.usableLand.boundary.points,
-    candidatePlan,
+    envelopeWidth,
+    envelopeLength,
     finalPlan?.boundary.points,
-    hints.length,
     phase,
   ]);
 
@@ -145,11 +152,12 @@ export const FloorPlanWorkspace = ({
     />
   ) : null;
 
-  const editorInspector = phase === "editing-land" ? <EditorInspector state={editor.state} /> : null;
+  const editorInspector = phase === "editing-land" ? <EditorInspector state={editor.state} readOnly={!editingEnabled} onMoveVertex={editor.actions.moveVertex} /> : null;
 
   const viewerControls =
-    phase === "final-plan" && finalPlan ? (
+    ((phase === "final-plan" && finalPlan) || phase === "buildable-review") ? (
       <ViewerToolbar
+        label={phase === "buildable-review" ? "Site dimensions and setbacks" : "Room and plan dimensions"}
         showDimensions={dimensionsVisible}
         onShowDimensionsChange={changeDimensionsVisibility}
       />
@@ -183,20 +191,26 @@ export const FloorPlanWorkspace = ({
       bounds={bounds}
       fitKey={fitKey}
       interaction="navigate"
-      showGrid={showGrid}
+      showGrid={showGrid && gridVisible}
+      onToggleGrid={showGrid ? () => setGridVisible((visible) => !visible) : undefined}
+      showFrontDirection={phase === "generating" || phase === "final-plan"}
       fitPadding={phase === "final-plan" && dimensionsVisible ? 88 : 48}
       overlay={canvasOverlay}
-      legend={phase === "final-plan" && finalPlan ? (
+      legend={(phase === "final-plan" && finalPlan) || (phase === "generating" && candidatePlan) ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200/80 bg-white/90 px-2.5 py-2 text-[9px] font-bold text-slate-600 shadow-sm backdrop-blur">
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-orange-600" /> Main entrance</span>
+          <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-amber-600" /> Secondary entrance</span>
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-violet-600" /> Door</span>
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-sky-600" /> Window</span>
         </div>
       ) : phase === "buildable-review" ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-700 shadow-sm">
-          <span>Green dashed: buildable land</span>
-          <span>Blue: usable floor envelope</span>
+          <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-slate-800" /> Land</span>
+          <span className="flex items-center gap-1"><span className="w-3 border-t-2 border-dashed border-emerald-600" /> Buildable</span>
+          <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-blue-600" /> Usable</span>
         </div>
+      ) : phase === "generating" ? (
+        <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">Maximum floor envelope · awaiting first eligible plan</div>
       ) : undefined}
       className={canvasClassName}
       onPointerMove={
@@ -227,6 +241,7 @@ export const FloorPlanWorkspace = ({
             return (
               <LandEditingScene
                 state={editor.state}
+                readOnly={!editingEnabled}
                 scale={scale}
                 onSelectVertex={editor.actions.selectVertex}
                 onMoveVertex={editor.actions.moveVertex}
@@ -240,6 +255,7 @@ export const FloorPlanWorkspace = ({
                 road={editor.state.document.road}
                 result={buildableResult}
                 scale={scale}
+                showDimensions={dimensionsVisible}
               />
             );
           case "generating":
@@ -247,7 +263,7 @@ export const FloorPlanWorkspace = ({
               <GenerationScene
                 hints={hints}
                 candidatePlan={candidatePlan}
-                floorBoundary={buildableResult?.usableLand.boundary.points}
+                floorBoundary={localEnvelope}
                 scale={scale}
               />
             );
@@ -280,7 +296,7 @@ export const FloorPlanWorkspace = ({
     <section
       className={
         renderSidePanel
-          ? `grid min-h-0 lg:grid-cols-[minmax(0,1fr)_clamp(320px,26vw,410px)] ${className}`
+          ? `grid min-h-0 lg:grid-cols-[minmax(0,1fr)_clamp(300px,25vw,390px)] ${className}`
           : `space-y-3 ${className}`
       }
     >

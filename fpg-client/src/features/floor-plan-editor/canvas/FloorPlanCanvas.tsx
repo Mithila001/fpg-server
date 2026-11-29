@@ -13,6 +13,8 @@ export const FloorPlanCanvas = ({
   fitPadding = 48,
   interaction = "navigate",
   showGrid = true,
+  onToggleGrid,
+  showFrontDirection = true,
   blurred = false,
   overlay,
   legend,
@@ -146,14 +148,15 @@ export const FloorPlanCanvas = ({
           >
             Fit
           </button>
+          {onToggleGrid && <button type="button" onClick={onToggleGrid} aria-pressed={showGrid} className={`h-9 rounded-lg border px-2 text-xs font-semibold shadow-sm ${showGrid ? "border-indigo-200 bg-indigo-50 text-indigo-800" : "border-slate-200 bg-white text-slate-600"}`}>Grid</button>}
         </div>
       )}
 
       <div className="pointer-events-none absolute bottom-3 left-3 flex items-end gap-3 rounded-xl border border-slate-200/80 bg-white/90 px-3 py-2 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur">
-        <span className="flex flex-col items-center text-indigo-700">
+        {showFrontDirection && <span className="flex flex-col items-center text-indigo-700">
           <span className="text-sm leading-none">↑</span>
           <span>FRONT · −Y</span>
-        </span>
+        </span>}
         <span className="flex flex-col gap-1">
           <span
             className="h-1 border-x border-b border-slate-700"

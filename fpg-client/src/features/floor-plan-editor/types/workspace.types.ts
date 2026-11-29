@@ -3,6 +3,7 @@ import type {
   BuildableSpaceResult,
   CandidateHint,
   FloorPlan,
+  FloorLimits,
   Point,
 } from "../../../types";
 import type { FloorPlanEditorProps } from "./editor.types";
@@ -59,6 +60,7 @@ export interface FloorPlanWorkspaceProps extends FloorPlanEditorProps {
   phase: FloorPlanWorkspacePhase;
   buildableResult?: BuildableSpaceResult | null;
   generation?: FloorPlanGenerationDisplay | null;
+  generationLimits?: FloorLimits;
   finalPlan?: FloorPlan | null;
   planDimensions?: PlanDimension[];
   showDimensions?: boolean;
