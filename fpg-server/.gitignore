@@ -20,3 +20,4 @@ dist/
 logs/
 postgres_data/
 /output/
+.worktrees/
