@@ -7,9 +7,7 @@ const Layout = () => {
       <header className="relative z-50 shrink-0 border-b border-white/10 bg-slate-950 text-white">
         <nav className="mx-auto flex h-16 w-full max-w-[1600px] items-center justify-between px-4 sm:px-6">
           <Link to="/" className="group flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500 shadow-lg shadow-indigo-950/30">
-              <img src="/logo.png" alt="" className="h-7 w-7 object-contain brightness-0 invert" />
-            </span>
+            <img src="/logo-main.png" alt="" className="h-10 w-10 object-contain" />
             <span className="min-w-0">
               <span className="block text-sm font-black tracking-tight">Floor Plan Gen</span>
               <span className="hidden text-[9px] font-bold uppercase tracking-[0.22em] text-slate-400 sm:block">Spatial design studio</span>
