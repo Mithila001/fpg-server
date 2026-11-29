@@ -198,6 +198,7 @@ export const FloorPlanWorkspace = ({
       overlay={canvasOverlay}
       legend={(phase === "final-plan" && finalPlan) || (phase === "generating" && candidatePlan) ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200/80 bg-white/90 px-2.5 py-2 text-[9px] font-bold text-slate-600 shadow-sm backdrop-blur">
+          {phase === "generating" && <span className="basis-full font-semibold">{generation?.previewTitle ?? "Latest plan"}{generation?.provisional ? " · provisional, not validated" : ""}</span>}
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-orange-600" /> Main entrance</span>
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-amber-600" /> Secondary entrance</span>
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-violet-600" /> Door</span>
@@ -210,7 +211,7 @@ export const FloorPlanWorkspace = ({
           <span className="flex items-center gap-1"><span className="h-0.5 w-3 bg-blue-600" /> Usable</span>
         </div>
       ) : phase === "generating" ? (
-        <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">Maximum floor envelope · awaiting first eligible plan</div>
+        <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">{generation?.previewTitle ?? "Maximum floor envelope · awaiting first eligible plan"}{generation?.provisional ? " · preview" : ""}</div>
       ) : undefined}
       className={canvasClassName}
       onPointerMove={
@@ -263,6 +264,8 @@ export const FloorPlanWorkspace = ({
               <GenerationScene
                 hints={hints}
                 candidatePlan={candidatePlan}
+                provisional={generation?.provisional}
+                rejected={generation?.rejected}
                 floorBoundary={localEnvelope}
                 scale={scale}
               />

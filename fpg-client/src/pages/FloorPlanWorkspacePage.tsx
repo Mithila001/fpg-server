@@ -141,6 +141,12 @@ const FloorPlanWorkspacePage = () => {
   );
 
   const visibleResult = generation.bestPlan;
+  const preview = generation.preview;
+  const previewTitle = preview?.kind === "candidate"
+    ? `${preview.phase === "accepted" ? "Selected candidate" : "Sampled candidate"} ${preview.trialNumber}${preview.rejected ? " · rejected" : ""}`
+    : preview?.kind === "attempt"
+      ? `${preview.stage.replaceAll("_", " ")}${preview.refinementRound ? ` ${preview.refinementRound}` : ""} · attempt ${preview.attemptNumber}`
+      : visibleResult ? "Latest eligible plan" : undefined;
   const adverse = generation.view === "failed" || generation.view === "cancelled" || generation.view === "expired" ||
     (generation.view === "completed" && !visibleResult);
   const phase: FloorPlanWorkspacePhase = resolveWorkspacePhase({
@@ -163,8 +169,11 @@ const FloorPlanWorkspacePage = () => {
         phase={phase} value={snapshot.value} onChange={handleEditorChange}
         readOnly={findingBuildable || startingGeneration || buildableResult !== null || generation.view !== "idle"}
         buildableResult={buildableResult}
-        generation={startingGeneration ? { message: "Starting the floor-plan generator…", hints: [], candidatePlan: null } : activeViews.has(generation.view) ? { message: generation.message, hints: [],
-          candidatePlan: generation.bestPlan?.floorPlan ?? null, progress: { current: generation.trialNumber ?? undefined, label: generation.stage ?? undefined } } : null}
+        generation={startingGeneration ? { message: "Starting the floor-plan generator…", hints: [], candidatePlan: null } : activeViews.has(generation.view) ? { message: generation.message,
+          hints: preview?.kind === "candidate" ? preview.hints : [],
+          candidatePlan: preview?.kind === "attempt" ? preview.floorPlan : preview?.kind === "candidate" ? null : generation.bestPlan?.floorPlan ?? null,
+          provisional: preview !== null, rejected: preview?.kind === "candidate" && preview.rejected,
+          previewTitle, progress: { current: generation.trialNumber ?? undefined, label: generation.stage ?? undefined } } : null}
         generationLimits={requirements ? { maxWidth: requirements.floorWidth, maxLength: requirements.floorLength } : undefined}
         finalPlan={visibleResult?.floorPlan ?? null} defaultShowDimensions canvasOverlay={activeTab === "generate" ? terminalOverlay : null}
         className="min-h-0 flex-1 lg:h-full" canvasClassName="h-[58dvh] min-h-[320px] max-h-[680px] border-b border-slate-200 lg:h-full lg:max-h-none lg:min-h-0 lg:border-b-0"

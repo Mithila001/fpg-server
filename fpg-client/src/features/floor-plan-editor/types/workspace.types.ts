@@ -26,6 +26,9 @@ export interface FloorPlanGenerationDisplay {
   message: string;
   hints?: CandidateHint[];
   candidatePlan?: FloorPlan | null;
+  provisional?: boolean;
+  rejected?: boolean;
+  previewTitle?: string;
   progress?: GenerationProgressDisplay;
 }
 

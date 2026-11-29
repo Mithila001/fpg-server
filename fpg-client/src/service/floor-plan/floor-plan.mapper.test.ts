@@ -15,12 +15,14 @@ describe("current generation contract", () => {
     expect(status.bestPlan?.floorPlan.rooms[0]?.role).toBe("standard");
     expect(status.outcome).toBe("best_plan_returned");
   });
-  it("accepts all fourteen event variants and validates their required payload", () => {
+  it("accepts all sixteen event variants and validates their required payload", () => {
     const variants = [
       { type: "job.queued" }, { type: "job.started" }, { type: "job.cancellation_requested" },
       { type: "stage.started", stage: "preprocessing" }, { type: "stage.finished", stage: "preprocessing" },
       { type: "candidate.started", trial_number: 1 }, { type: "candidate.evaluated", trial_number: 1, status: "completed" },
       { type: "candidate.accepted", candidate_number: 1, reason: "fallback" },
+      { type: "candidate.preview", trial_number: 1, phase: "search", points: [{ room_id: "r", room_type: "bedroom", x: 5, y: 6 }] },
+      { type: "attempt.preview", candidate_number: 1, attempt_number: 1, stage: "initial", floor_plan: geometry },
       { type: "attempt.started", candidate_number: 1, attempt_number: 1, seed: 4 },
       { type: "attempt.stage_finished", candidate_number: 1, attempt_number: 1, stage: "solve", duration_ms: 5 },
       { type: "attempt.finished", candidate_number: 1, attempt_number: 1, duration_ms: 5, score: 2, passed_critical: true },

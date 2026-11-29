@@ -10,6 +10,7 @@ from fpg_core.floor_plan_preprocessing import (
 )
 
 from app.generation.results import error_payload
+from app.generation.preview import CANDIDATE_PREVIEW_INTERVAL, candidate_preview, attempt_preview
 from app.serialization import to_json_value as to_jsonable
 from app.generation.results import score_candidate
 from app.generation.adapter import FpgCoreAdapter, FpgCoreCandidateRejected
@@ -29,10 +30,26 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
     debug = False
     current_stage = "configuration"
     stage_started = monotonic()
+    last_candidate_preview = float('-inf')
 
     def emit(kind, **data):
         converted = to_jsonable(data)
         connection.send({"kind": kind, "at": monotonic(), **converted})
+
+    def emit_preview(event):
+        if event is not None and monotonic() < deadline and not (
+            cancellation is not None and cancellation.is_set()
+        ):
+            emit("preview", event=event)
+
+    def show_candidate(candidate, trial_number, *, accepted=False):
+        nonlocal last_candidate_preview
+        if not accepted and monotonic() - last_candidate_preview < CANDIDATE_PREVIEW_INTERVAL:
+            return
+        event = candidate_preview(candidate, trial_number, "accepted" if accepted else "search")
+        if event is not None:
+            emit_preview(event)
+            last_candidate_preview = monotonic()
 
     def remaining(stage):
         nonlocal current_stage, stage_started
@@ -95,6 +112,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
             nonlocal best_score, ideal
             attempted.add(key)
             emit("accepted", candidate_no=candidate_no, reason=reason)
+            show_candidate(candidate, candidate_no, accepted=True)
             for number in range(1, settings["attempts_per_candidate"] + 1):
                 remaining("initial")
                 base_seed = initial.solver.random_seed
@@ -151,6 +169,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
                     if not execution.result.solved or execution.result.floor_plan is None:
                         raise AttemptRejected("Initial solver found no plan")
                     plan = execution.result.floor_plan
+                    emit_preview(attempt_preview(plan, candidate_no, number, "initial"))
                     for index in range(settings["refinement_rounds"]):
                         start = monotonic()
                         execution, effective = solve(refinement, plan=plan)
@@ -172,6 +191,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
                         if not execution.result.solved or execution.result.floor_plan is None:
                             raise AttemptRejected("Refinement solver found no plan")
                         plan = execution.result.floor_plan
+                        emit_preview(attempt_preview(plan, candidate_no, number, "refinement", index + 1))
                     execution, duration = timed(
                         "post_processing",
                         lambda plan=plan, effective=effective: adapter.post_process_floor_plan(
@@ -193,6 +213,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
                     ):
                         raise RuntimeError(str(execution.result.failure))
                     plan = execution.result.floor_plan
+                    emit_preview(attempt_preview(plan, candidate_no, number, "post_processing"))
                     left = remaining("openings")
                     adapter.core_config = replace(
                         adapter.core_config,
@@ -227,6 +248,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
                     ):
                         raise RuntimeError(str(execution.result.message))
                     plan = execution.result.floor_plan
+                    emit_preview(attempt_preview(plan, candidate_no, number, "openings"))
                     execution, duration = timed(
                         "scoring",
                         lambda plan=plan: adapter.score_completed_floor_plan(
@@ -270,6 +292,7 @@ def compute(connection, request, settings, snapshot, deadline, cancellation=None
             try:
                 trial = search.ask()
                 emit("candidate_start", number=trial.trial_no)
+                show_candidate(trial.candidate, trial.trial_no)
                 remaining("candidate_circulation")
                 circulation = adapter.run_circulation(
                     trial.candidate, prepared=prepared, debug=debug

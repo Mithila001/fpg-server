@@ -1,7 +1,7 @@
 import {
   GENERATION_EVENT_NAMES, JOB_STATES, OPENING_TYPES, ROOM_ROLES,
   type FloorPlan, type FloorPlanGenerationRequest, type FloorPlanJobStatus,
-  type FloorPlanResult, type GenerationJobDescriptor, type GenerationSseEvent,
+  type FloorPlanResult, type GenerationJobDescriptor, type GenerationSseEvent, type GenerationPreview,
 } from "../../types";
 import type { ApiGenerationRequest } from "./floor-plan.api.types";
 
@@ -114,8 +114,8 @@ export const parseGenerationEvent = (value: unknown): GenerationSseEvent => {
   const candidateNumber = optionalInteger(event.candidate_number, "candidate_number");
   const attemptNumber = optionalInteger(event.attempt_number, "attempt_number");
   if (["stage.started", "stage.finished", "attempt.stage_finished"].includes(eventType) && !stage) throw new Error("Missing stage");
-  if (["candidate.started", "candidate.evaluated"].includes(eventType) && !trialNumber) throw new Error("Missing trial");
-  if (["candidate.accepted", "attempt.started", "attempt.stage_finished", "attempt.finished", "attempt.failed"].includes(eventType) && !candidateNumber) throw new Error("Missing candidate");
+  if (["candidate.started", "candidate.evaluated", "candidate.preview"].includes(eventType) && !trialNumber) throw new Error("Missing trial");
+  if (["candidate.accepted", "attempt.started", "attempt.stage_finished", "attempt.preview", "attempt.finished", "attempt.failed"].includes(eventType) && !candidateNumber) throw new Error("Missing candidate");
   if (eventType.startsWith("attempt.") && !attemptNumber) throw new Error("Missing attempt");
   if (eventType === "candidate.evaluated" && !["completed", "rejected", "failed"].includes(text(event.status, "status"))) throw new Error("Invalid candidate status");
   if (eventType === "candidate.accepted" && !["threshold", "fallback"].includes(text(event.reason, "reason"))) throw new Error("Invalid candidate reason");
@@ -138,8 +138,30 @@ export const parseGenerationEvent = (value: unknown): GenerationSseEvent => {
   const durationMs = event.duration_ms == null ? null : number(event.duration_ms, "duration_ms");
   const passedCritical = eventType === "attempt.finished" ? bool(event.passed_critical, "passed_critical") : null;
   if (snapshot && snapshot.jobId !== jobId) throw new Error("Snapshot job mismatch");
+  let preview: GenerationPreview | null = null;
+  if (eventType === "candidate.preview") {
+    const phase = event.phase;
+    if (phase !== "search" && phase !== "accepted") throw new Error("Invalid preview phase");
+    if (trialNumber === null || !Array.isArray(event.points) || event.points.length < 1 || event.points.length > 64) throw new Error("Invalid candidate preview");
+    const seen = new Set<string>();
+    const hints = event.points.map((value, hintIndex) => {
+      const point = object(value, "preview point");
+      const roomId = text(point.room_id, "room_id");
+      if (!roomId || seen.has(roomId)) throw new Error("Invalid preview room identity");
+      seen.add(roomId);
+      return { roomId, roomType: nullableText(point.room_type, "room_type"), hintIndex,
+        x: number(point.x, "x"), y: number(point.y, "y") };
+    });
+    preview = { kind: "candidate", trialNumber, phase, hints, rejected: false };
+  } else if (eventType === "attempt.preview") {
+    if (candidateNumber === null || attemptNumber === null ||
+        (stage !== "initial" && stage !== "refinement" && stage !== "post_processing" && stage !== "openings")) throw new Error("Invalid attempt preview");
+    const refinementRound = optionalInteger(event.refinement_round, "refinement_round");
+    if (stage === "refinement" && refinementRound === null) throw new Error("Missing refinement round");
+    preview = { kind: "attempt", candidateNumber, attemptNumber, stage, refinementRound, floorPlan: parseFloorPlan(event.floor_plan) };
+  }
   return { jobId, sequence: integer(event.sequence, "sequence"), timestamp: text(event.timestamp, "timestamp"),
     eventType: eventType as GenerationSseEvent["eventType"], stage, trialNumber, candidateNumber, attemptNumber, error,
     result: eventType === "best_plan.updated" ? parseResult(event.result) : null,
-    snapshot, candidateStatus, acceptanceReason, score, durationMs, passedCritical };
+    snapshot, candidateStatus, acceptanceReason, score, durationMs, passedCritical, preview };
 };

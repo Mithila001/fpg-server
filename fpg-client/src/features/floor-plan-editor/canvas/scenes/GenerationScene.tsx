@@ -7,6 +7,8 @@ import { LandDimensionLayer } from "../layers/LandDimensionLayer";
 interface GenerationSceneProps {
   hints: CandidateHint[];
   candidatePlan?: FloorPlan | null;
+  provisional?: boolean;
+  rejected?: boolean;
   floorBoundary?: Point[];
   scale: number;
 }
@@ -14,6 +16,8 @@ interface GenerationSceneProps {
 export const GenerationScene = ({
   hints,
   candidatePlan,
+  provisional = false,
+  rejected = false,
   floorBoundary = [],
   scale,
 }: GenerationSceneProps) => (
@@ -33,9 +37,9 @@ export const GenerationScene = ({
       </>
     )}
     {candidatePlan ? (
-      <FloorPlanLayer plan={candidatePlan} scale={scale} opacity={0.94} />
+      <FloorPlanLayer plan={candidatePlan} scale={scale} opacity={provisional ? 0.8 : 1} />
     ) : (
-      <HintMapLayer hints={hints} scale={scale} />
+      <HintMapLayer hints={hints} scale={scale} rejected={rejected} />
     )}
   </Layer>
 );

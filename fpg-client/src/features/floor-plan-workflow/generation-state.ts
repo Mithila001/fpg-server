@@ -1,4 +1,4 @@
-import type { FloorPlanJobStatus, FloorPlanResult, GenerationConnectionState, GenerationJobDescriptor, GenerationSseEvent, GenerationTimelineEntry } from "../../types";
+import type { FloorPlanJobStatus, FloorPlanResult, GenerationConnectionState, GenerationJobDescriptor, GenerationSseEvent, GenerationPreview, GenerationTimelineEntry } from "../../types";
 
 export type GenerationViewState = "idle" | FloorPlanJobStatus["state"] | "expired";
 export interface GenerationStatistics {
@@ -23,11 +23,12 @@ export interface GenerationRunState {
   candidateNumber: number | null; attemptNumber: number | null; bestPlan: FloorPlanResult | null;
   status: FloorPlanJobStatus | null; timeline: GenerationTimelineEntry[]; warning: string | null;
   statistics: GenerationStatistics;
+  preview: GenerationPreview | null;
 }
 export const initialGenerationState: GenerationRunState = {
   view: "idle", descriptor: null, connection: "idle", lastSequence: 0, lastEventTimestamp: null, message: "", stage: null,
   trialNumber: null, candidateNumber: null, attemptNumber: null, bestPlan: null, status: null, timeline: [], warning: null,
-  statistics: initialStatistics,
+  statistics: initialStatistics, preview: null,
 };
 const terminal = new Set(["completed", "failed", "cancelled"]);
 const statusMessage = (status: FloorPlanJobStatus): string => {
@@ -54,6 +55,8 @@ const eventMessage = (event: GenerationSseEvent): string => {
     case "candidate.started": return "Exploring a new candidate.";
     case "candidate.evaluated": return event.candidateStatus === "completed" ? "Candidate evaluated." :
       event.candidateStatus === "rejected" ? "Candidate rejected. Exploring alternatives." : "Candidate evaluation failed.";
+    case "candidate.preview": return event.preview?.kind === "candidate" && event.preview.phase === "accepted" ? "Selected candidate layout." : "Exploring room positions.";
+    case "attempt.preview": return "Stage geometry available.";
     case "candidate.accepted": return event.acceptanceReason === "fallback" ? "Trying the best remaining candidate." : "Promising candidate selected.";
     case "attempt.started": return "Starting a solver attempt.";
     case "attempt.finished": return event.passedCritical ? "Attempt passed critical checks." : "Attempt did not pass critical checks.";
@@ -81,6 +84,22 @@ const updateStatistics = (stats: GenerationStatistics, event: GenerationSseEvent
     default: return stats;
   }
 };
+const nextPreview = (current: GenerationPreview | null, event: GenerationSseEvent): GenerationPreview | null => {
+  if (event.preview) return event.preview;
+  switch (event.eventType) {
+    case "candidate.started": return current?.kind === "candidate" && current.phase === "search" ? current : null;
+    case "candidate.evaluated": return current?.kind === "candidate" && current.trialNumber === event.trialNumber
+      ? { ...current, rejected: event.candidateStatus !== "completed" } : current;
+    case "candidate.accepted": return null;
+    case "attempt.started": return current?.kind === "candidate" && current.phase === "accepted" && current.trialNumber === event.candidateNumber ? current : null;
+    case "attempt.failed":
+    case "attempt.finished":
+    case "best_plan.updated":
+    case "job.finished":
+    case "job.cancellation_requested": return null;
+    default: return current;
+  }
+};
 export type GenerationAction =
   | { type: "job_created"; descriptor: GenerationJobDescriptor }
   | { type: "connection"; connection: GenerationConnectionState }
@@ -92,7 +111,7 @@ export const generationReducer = (state: GenerationRunState, action: GenerationA
   switch (action.type) {
     case "reset": return initialGenerationState;
     case "connection": return { ...state, connection: terminal.has(state.view) || state.view === "expired" ? "closed" : action.connection };
-    case "expired": return { ...state, view: "expired", connection: "closed", descriptor: null, warning: action.message, message: action.message };
+    case "expired": return { ...state, view: "expired", connection: "closed", descriptor: null, warning: action.message, message: action.message, preview: null };
     case "job_created": return { ...initialGenerationState, view: action.descriptor.state, descriptor: action.descriptor, connection: "connecting", message: "Waiting in the generation queue…" };
     case "status": {
       const status = action.status;
@@ -102,6 +121,7 @@ export const generationReducer = (state: GenerationRunState, action: GenerationA
           (state.lastEventTimestamp && status.updatedAt < state.lastEventTimestamp)) return state;
       return { ...state, status, view: status.state, bestPlan: status.bestPlan ?? state.bestPlan,
         connection: terminal.has(status.state) ? "closed" : state.connection,
+        preview: terminal.has(status.state) || status.state === "cancellation_requested" ? null : state.preview,
         message: terminal.has(status.state) || status.state !== state.view ? statusMessage(status) : state.message };
     }
     case "event": {
@@ -120,6 +140,7 @@ export const generationReducer = (state: GenerationRunState, action: GenerationA
         warning: historical ? state.warning : event.eventType === "candidate.started" || event.eventType === "attempt.started" || event.eventType === "best_plan.updated" ? null : event.error?.message ?? state.warning,
         message: terminal.has(state.view) ? state.message : eventMessage(event),
         statistics: updateStatistics(state.statistics, event),
+        preview: terminal.has(state.view) || view === "cancellation_requested" ? null : nextPreview(state.preview, event),
         timeline: [...state.timeline, { sequence: event.sequence, eventType: event.eventType, timestamp: event.timestamp }].slice(-150) };
       return event.snapshot ? generationReducer(next, { type: "status", status: event.snapshot }) : next;
     }
@@ -131,9 +152,9 @@ export const loadPersistedGeneration = (): GenerationRunState | null => {
     const value = localStorage.getItem(STORAGE_KEY); if (!value) return null;
     const parsed = JSON.parse(value) as GenerationRunState;
     if (!Number.isSafeInteger(parsed.lastSequence) || parsed.lastSequence < 0 || !parsed.descriptor?.jobId) return null;
-    if (parsed.statistics) return parsed;
+    if (parsed.statistics) return { ...parsed, preview: parsed.preview ?? null };
     // Rebuild counters by replaying the retained event history for an active pre-upgrade job.
-    return { ...parsed, statistics: initialStatistics, lastSequence: terminal.has(parsed.view) ? parsed.lastSequence : 0,
+    return { ...parsed, preview: null, statistics: initialStatistics, lastSequence: terminal.has(parsed.view) ? parsed.lastSequence : 0,
       timeline: terminal.has(parsed.view) ? parsed.timeline : [], lastEventTimestamp: null };
   } catch { return null; }
 };

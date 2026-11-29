@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 from fpg_core.domain import RoomType
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 
 class Model(BaseModel):
@@ -138,6 +138,20 @@ class CandidateEvaluated(EventBase):
     error: Error | None = None
 
 
+class CandidatePreviewPoint(Model):
+    room_id: str
+    room_type: RoomType | None = None
+    x: FiniteFloat
+    y: FiniteFloat
+
+
+class CandidatePreview(EventBase):
+    type: Literal["candidate.preview"] = "candidate.preview"
+    trial_number: int = Field(ge=1)
+    phase: Literal["search", "accepted"]
+    points: list[CandidatePreviewPoint] = Field(min_length=1, max_length=64)
+
+
 class CandidateAccepted(EventBase):
     type: Literal["candidate.accepted"] = "candidate.accepted"
     candidate_number: int
@@ -159,6 +173,15 @@ class AttemptStageFinished(EventBase):
     refinement_round: int | None = None
     duration_ms: int
     effective_config: dict | None = None
+
+
+class AttemptPreview(EventBase):
+    type: Literal["attempt.preview"] = "attempt.preview"
+    candidate_number: int = Field(ge=1)
+    attempt_number: int = Field(ge=1)
+    stage: Literal["initial", "refinement", "post_processing", "openings"]
+    refinement_round: int | None = Field(default=None, ge=1)
+    floor_plan: FloorGeometry
 
 
 class AttemptFinished(EventBase):
@@ -190,7 +213,7 @@ class JobFinished(EventBase):
 
 JobEvent = Annotated[
     JobQueued | JobStarted | CancellationRequested | StageStarted | StageFinished
-    | CandidateStarted | CandidateEvaluated | CandidateAccepted | AttemptStarted
-    | AttemptStageFinished | AttemptFinished | AttemptFailed | BestPlanUpdated | JobFinished,
+    | CandidateStarted | CandidateEvaluated | CandidatePreview | CandidateAccepted | AttemptStarted
+    | AttemptStageFinished | AttemptPreview | AttemptFinished | AttemptFailed | BestPlanUpdated | JobFinished,
     Field(discriminator="type"),
 ]

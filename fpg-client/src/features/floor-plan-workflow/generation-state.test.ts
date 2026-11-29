@@ -60,3 +60,17 @@ describe("generation statistics", () => {
     expect(generationReducer(created, { type: "event", event: event(2) })).toBe(created);
   });
 });
+
+describe("provisional spatial events", () => {
+  it("does not promote preview geometry to a result and clears on terminal", () => {
+    const created = generationReducer(initialGenerationState, { type: "job_created", descriptor });
+    const preview = parseGenerationEvent({ version: 1, job_id: "job", sequence: 1, timestamp: "a",
+      type: "attempt.preview", candidate_number: 1, attempt_number: 1, stage: "initial",
+      floor_plan: { boundary: { points: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 20 }] }, rooms: [], openings: [] } });
+    const live = generationReducer(created, { type: "event", event: preview });
+    expect(live.preview?.kind).toBe("attempt");
+    expect(live.bestPlan).toBeNull();
+    const status = parseJobStatus({ job_id: "job", state: "completed", created_at: "a", updated_at: "b", outcome: "no_floor_plan_found", best_plan: null, error: null });
+    expect(generationReducer(live, { type: "status", status }).preview).toBeNull();
+  });
+});

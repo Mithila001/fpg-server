@@ -57,8 +57,11 @@ export interface FloorPlanJobStatus {
   stopReason: string | null; bestPlan: FloorPlanResult | null; error: GenerationErrorPayload | null;
 }
 export type GenerationEventName = NonNullable<components["JobEvent"]["type"]>;
-export const GENERATION_EVENT_NAMES = ["job.queued", "job.started", "job.cancellation_requested", "stage.started", "stage.finished", "candidate.started", "candidate.evaluated", "candidate.accepted", "attempt.started", "attempt.stage_finished", "attempt.finished", "attempt.failed", "best_plan.updated", "job.finished"] as const satisfies readonly GenerationEventName[];
+export const GENERATION_EVENT_NAMES = ["job.queued", "job.started", "job.cancellation_requested", "stage.started", "stage.finished", "candidate.started", "candidate.evaluated", "candidate.preview", "candidate.accepted", "attempt.started", "attempt.stage_finished", "attempt.preview", "attempt.finished", "attempt.failed", "best_plan.updated", "job.finished"] as const satisfies readonly GenerationEventName[];
 export interface CandidateHint { roomId: string; x: ProjectLength; y: ProjectLength; roomType: string | null; hintIndex: number }
+export type GenerationPreview =
+  | { kind: "candidate"; trialNumber: number; phase: "search" | "accepted"; hints: CandidateHint[]; rejected: boolean }
+  | { kind: "attempt"; candidateNumber: number; attemptNumber: number; stage: components["AttemptPreview"]["stage"]; refinementRound: number | null; floorPlan: FloorPlan };
 export interface GenerationSseEvent {
   jobId: string; sequence: number; eventType: GenerationEventName; timestamp: string;
   stage: string | null; trialNumber: number | null; candidateNumber: number | null; attemptNumber: number | null;
@@ -66,6 +69,7 @@ export interface GenerationSseEvent {
   candidateStatus: components["CandidateEvaluated"]["status"] | null;
   score: number | null; passedCritical: boolean | null; durationMs: number | null;
   acceptanceReason: components["CandidateAccepted"]["reason"] | null;
+  preview: GenerationPreview | null;
 }
 export type GenerationConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 export interface GenerationTimelineEntry { sequence: number; eventType: GenerationEventName; timestamp: string }

@@ -8,6 +8,8 @@ from collections import deque
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from app.config.codec import CoreConfigCodec
 from app.config.profile import effective_flow
 from app.contracts import JobSnapshot, PlanResult
@@ -133,6 +135,13 @@ class JobManager:
                 elif kind == "preprocessing":
                     event = {"type": "stage.finished", "stage": "preprocessing",
                              "duration_ms": message["duration_ms"]}
+                elif kind == "preview":
+                    # Preview validation failures must not invalidate a generation run.
+                    try:
+                        self.emit(snapshot, message["event"])
+                    except ValidationError:
+                        log.warning("Invalid spatial preview omitted", extra={"job_id": job_id})
+                    return
                 elif kind == "candidate_start":
                     event = {"type": "candidate.started", "trial_number": message["number"]}
                 elif kind == "candidate":
