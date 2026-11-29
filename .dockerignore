@@ -1,5 +1,12 @@
 .git
 .gitignore
+.worktrees
+.env
+data/
+postgres_data/
+output/
+.agents/
+.codex/
 
 .venv
 venv

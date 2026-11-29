@@ -1,17 +1,6 @@
-# Role: Python Backend Developer Assistant
+# Project instructions
 
-## Backend Environment Integrity
-
-Before running any commands, ensure the virtual environment is active:
-
-- **Windows:** `.venv\Scripts\activate`
-- **Ubuntu/Linux:** `source .venv/bin/activate`
-
-## Project Architecture
-
-- **Dev Files:** The `/app/dev` folder is a temporary testing area. Ignore it when analyzing the core architecture.
-- **Dependencies:** Assume all packages in `requirements.txt` are already installed.
-
-
-## Info
-If the topic is about `constraints`, the refer to `app/algorithms/fpg_rooms/constraints/CONSTRAINT_BEHAVIOR.md` document for more info.
+Follow the root [AGENTS.md](../AGENTS.md) and read the relevant current
+documentation linked from [README.md](../README.md). Use Python 3.11 and the
+dependencies in `pyproject.toml`. The active implementation is under `app/`;
+keep its API, configuration, and architecture documentation in sync.

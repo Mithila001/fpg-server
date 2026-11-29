@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fpg-server"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi==0.135.1",
+  "uvicorn==0.35.0",
+  "fpg-core @ git+https://github.com/Mithila001/fpg-core.git@11b4616d46ebd36a6ca68c941393636f5babf907",
+]
+
+[tool.setuptools.packages.find]
+include = ["app", "app.config", "app.database", "app.generation"]
+
+[tool.setuptools.package-data]
+app = ["data/p02a_profile.json"]
