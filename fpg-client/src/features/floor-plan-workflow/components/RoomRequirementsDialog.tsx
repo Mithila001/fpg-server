@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { PROJECT_UNITS_PER_METER } from "../../../measurement";
+import { estimateRoomArea, type RoomDraft } from "../room-draft";
 import {
   ROOM_TYPES,
   type RoomType,
@@ -19,7 +20,9 @@ interface RoomRequirementsDialogProps {
   metadata: WorkspaceMetadata;
   maxWidth: number;
   maxLength: number;
-  initialValue: FloorPlanRequirements | null;
+  initialValue: RoomDraft | null;
+  initialWidth?: number;
+  initialLength?: number;
   onClose: () => void;
   onSave: (requirements: FloorPlanRequirements) => void;
 }
@@ -30,7 +33,8 @@ const toMetersInput = (projectLength: number): string =>
 const parseMeters = (value: string): number | null => {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;
-  return Math.round(parsed * PROJECT_UNITS_PER_METER);
+  const units = Math.round(parsed * PROJECT_UNITS_PER_METER);
+  return units > 0 ? units : null;
 };
 
 const roomLabel = (roomType: string): string => {
@@ -44,6 +48,8 @@ export const RoomRequirementsDialog = ({
   maxWidth,
   maxLength,
   initialValue,
+  initialWidth,
+  initialLength,
   onClose,
   onSave,
 }: RoomRequirementsDialogProps) => {
@@ -74,8 +80,8 @@ export const RoomRequirementsDialog = ({
   useEffect(() => {
     if (!open) return;
 
-    setWidthInput(toMetersInput(initialValue?.floorWidth ?? maxWidth));
-    setLengthInput(toMetersInput(initialValue?.floorLength ?? maxLength));
+    setWidthInput(toMetersInput(Math.min(initialWidth ?? maxWidth, maxWidth)));
+    setLengthInput(toMetersInput(Math.min(initialLength ?? maxLength, maxLength)));
 
     const previous = new Map(
       initialValue?.selections.map((selection) => [
@@ -99,38 +105,17 @@ export const RoomRequirementsDialog = ({
       }),
     );
     setError(null);
-  }, [initialValue, maxLength, maxWidth, open, roomCatalog]);
+  }, [initialValue, initialWidth, initialLength, maxLength, maxWidth, open, roomCatalog]);
 
   const floorWidth = parseMeters(widthInput);
   const floorLength = parseMeters(lengthInput);
 
+  const dimensionsValid = floorWidth !== null && floorLength !== null &&
+    floorWidth <= maxWidth && floorLength <= maxLength;
   const feasibility = useMemo(() => {
-    if (floorWidth === null || floorLength === null) return "unknown" as const;
-
-    const lookup = new Map(
-      metadata.roomSizes.map((constraint) => [
-        `${constraint.roomType}:${constraint.size}`,
-        constraint.minArea,
-      ]),
-    );
-    const selected = rooms.filter((room) => room.enabled && room.count > 0);
-    if (selected.length === 0) return "unknown" as const;
-
-    const minimumArea =
-      selected.reduce(
-      (sum, room) =>
-        sum +
-        (room.size
-          ? (lookup.get(`${room.roomType}:${room.size}`) ?? 0)
-          : Math.min(...metadata.roomSizes.filter((size) => size.roomType === room.roomType).map((size) => size.minArea))) * room.count,
-      0,
-      ) +
-      0;
-    const availableArea = floorWidth * floorLength;
-    if (minimumArea > availableArea) return "impossible" as const;
-    if (minimumArea > availableArea * 0.75) return "tight" as const;
-    return "good" as const;
-  }, [floorLength, floorWidth, metadata, rooms]);
+    if (floorWidth === null || floorLength === null || !dimensionsValid) return "unknown" as const;
+    return estimateRoomArea(rooms.filter(room => room.enabled && room.count > 0), floorWidth, floorLength, metadata.roomSizes);
+  }, [dimensionsValid, floorLength, floorWidth, metadata.roomSizes, rooms]);
 
   if (!open) return null;
 
@@ -150,7 +135,7 @@ export const RoomRequirementsDialog = ({
       setError("Enter valid positive floor dimensions.");
       return;
     }
-    if (floorWidth > maxWidth + 0.001 || floorLength > maxLength + 0.001) {
+    if (floorWidth > maxWidth || floorLength > maxLength) {
       setError("Floor dimensions cannot exceed the usable rectangle.");
       return;
     }
@@ -295,7 +280,7 @@ export const RoomRequirementsDialog = ({
           <div
             className={`rounded-lg border px-3 py-2 text-sm font-semibold ${feasibilityClass}`}
           >
-            Minimum-area estimate: {feasibility} (not a feasibility guarantee)
+            {!dimensionsValid ? "Enter floor dimensions within the current usable area." : `Minimum-area estimate: ${feasibility} (not a feasibility guarantee)`}
           </div>
 
           <section className="space-y-2">
