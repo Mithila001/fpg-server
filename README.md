@@ -13,7 +13,7 @@ The application is built for early-stage residential planning, rather than repla
 
 ## Preview
 
-**Site and room requirements**
+**Site requirements**
 
 ![Design workspace with site placement and room requirements](docs/images/img-1.png)
 
