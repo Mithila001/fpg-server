@@ -15,13 +15,11 @@ The application is built for early-stage residential planning, rather than repla
 
 **Site and room requirements**
 
-![Screenshot placeholder — site and room requirements](docs/images/workspace-placeholder.svg)
+![Design workspace with site placement and room requirements](docs/images/img-1.png)
 
 **Generated floor plan**
 
-![Screenshot placeholder — generated floor plan](docs/images/result-placeholder.svg)
-
-<!-- Replace the two local SVG placeholders with actual screenshots and update the image paths above. -->
+![Generated floor plan with room dimensions](docs/images/img-2.png)
 
 ## What it does
 
