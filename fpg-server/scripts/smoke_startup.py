@@ -18,12 +18,9 @@ def main() -> None:
         **os.environ,
         "FPG_CORS_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173",
     }
-    env["PYTHONPATH"] = os.pathsep.join(
-        path for path in sys.path if path
-    )
     process = subprocess.Popen(
         [
-            getattr(sys, "_base_executable", sys.executable),
+            sys.executable,
             "-m",
             "uvicorn",
             "app.main:app",
