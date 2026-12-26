@@ -227,6 +227,12 @@ def _failure(
     return ServiceResult(status, value=_output(context) if isinstance(context.request, FloorPlanGenerationInput) else None, error=error)
 
 
+def _timeout(
+    context: _GenerationContext, stage: str, message: str,
+) -> ServiceResult[GenerationResult]:
+    return _failure(context, _record_error(context, ServiceErrorCode.GENERATION_TIMEOUT, message, stage))
+
+
 def _output(
     context: _GenerationContext,
 ) -> GenerationResult:
@@ -436,28 +442,12 @@ def _prepare_generation(context: _GenerationContext) -> ServiceResult[Generation
             "Floor-plan generation configuration failed unexpectedly.", "configuration", exception=exc))
 
     if _remaining(context) <= 0:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The generation deadline expired during configuration.",
-                "configuration",
-            ),
-        )
+        _timeout(context, "configuration", "The generation deadline expired during configuration.")
 
     context.stage = "requirements_preprocessing"
     prep_started = time.monotonic()
     if context.deadline is None or prep_started >= context.deadline:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before requirements preprocessing.",
-                "requirements_preprocessing",
-            ),
-        )
+        _timeout(context, "requirements_preprocessing", "The shared generation deadline expired before requirements preprocessing.")
     try:
         preprocessing = prepare_generation_input(
             request.to_core_request(),
@@ -524,15 +514,7 @@ def _prepare_generation(context: _GenerationContext) -> ServiceResult[Generation
     )
     context.latest_completed_stage = "requirements_preprocessing"
     if _remaining(context) <= 0:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired during requirements preprocessing.",
-                "requirements_preprocessing",
-            ),
-        )
+        _timeout(context, "requirements_preprocessing", "The shared generation deadline expired during requirements preprocessing.")
 
 
 
@@ -545,38 +527,14 @@ def _solve_initial(context: _GenerationContext) -> ServiceResult[GenerationResul
     for attempt_number in range(1, effective.execution.maximum_initial_solving_attempts + 1):
         remaining = _remaining(context)
         if remaining <= 0:
-            return _failure(
-                context,
-                _record_error(
-                    context,
-                    ServiceErrorCode.GENERATION_TIMEOUT,
-                    "The shared generation deadline expired before another initial solve.",
-                    "initial_solving",
-                ),
-            )
+            _timeout(context, "initial_solving", "The shared generation deadline expired before another initial solve.")
         seed = _next_seed(context)
         remaining = _remaining(context)
         if remaining <= 0:
-            return _failure(
-                context,
-                _record_error(
-                    context,
-                    ServiceErrorCode.GENERATION_TIMEOUT,
-                    "The shared generation deadline expired before another initial solve.",
-                    "initial_solving",
-                ),
-            )
+            _timeout(context, "initial_solving", "The shared generation deadline expired before another initial solve.")
         solve_started = time.monotonic()
         if context.deadline is None or solve_started >= context.deadline:
-            return _failure(
-                context,
-                _record_error(
-                    context,
-                    ServiceErrorCode.GENERATION_TIMEOUT,
-                    "The shared generation deadline expired before another initial solve.",
-                    "initial_solving",
-                ),
-            )
+            _timeout(context, "initial_solving", "The shared generation deadline expired before another initial solve.")
         solver_config = _stage_config(
             effective.initial_solver,
             remaining_seconds=context.deadline - solve_started,
@@ -638,8 +596,7 @@ def _solve_initial(context: _GenerationContext) -> ServiceResult[GenerationResul
                 return _failure(context, _record_error(context, ServiceErrorCode.INTERNAL_ERROR,
                     "Initial inventory resolution failed.", "initial_solving", exception=exc))
             if _remaining(context) <= 0:
-                return _failure(context, _record_error(context, ServiceErrorCode.GENERATION_TIMEOUT,
-                    "The shared generation deadline expired during initial solving.", "initial_solving"))
+                _timeout(context, "initial_solving", "The shared generation deadline expired during initial solving.")
             break
         if execution.result.status is SolverStatus.INFEASIBLE:
             return _failure(
@@ -662,15 +619,7 @@ def _solve_initial(context: _GenerationContext) -> ServiceResult[GenerationResul
                 ),
             )
         if _remaining(context) <= 0:
-            return _failure(
-                context,
-                _record_error(
-                    context,
-                    ServiceErrorCode.GENERATION_TIMEOUT,
-                    "The shared generation deadline expired during initial solving.",
-                    "initial_solving",
-                ),
-            )
+            _timeout(context, "initial_solving", "The shared generation deadline expired during initial solving.")
 
     if initial_result is None:
         return _failure(
@@ -692,13 +641,7 @@ def _refine_generation(context: _GenerationContext) -> ServiceResult[GenerationR
     for round_number in range(1, effective.execution.maximum_refinement_rounds + 1):
         remaining = _remaining(context)
         if remaining <= 0:
-            error = _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before refinement.",
-                "refinement",
-            )
-            return _failure(context, error)
+            _timeout(context, "refinement", "The shared generation deadline expired before refinement.")
         try:
             request_for_refinement = prepare_refinement_request(
                 context.active_specification, context.latest_geometry
@@ -709,22 +652,10 @@ def _refine_generation(context: _GenerationContext) -> ServiceResult[GenerationR
         seed = _next_seed(context)
         remaining = _remaining(context)
         if remaining <= 0:
-            error = _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before refinement.",
-                "refinement",
-            )
-            return _failure(context, error)
+            _timeout(context, "refinement", "The shared generation deadline expired before refinement.")
         solve_started = time.monotonic()
         if context.deadline is None or solve_started >= context.deadline:
-            error = _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before refinement.",
-                "refinement",
-            )
-            return _failure(context, error)
+            _timeout(context, "refinement", "The shared generation deadline expired before refinement.")
         solver_config = _stage_config(
             effective.refinement_solver,
             remaining_seconds=context.deadline - solve_started,
@@ -793,13 +724,7 @@ def _refine_generation(context: _GenerationContext) -> ServiceResult[GenerationR
                 f"Refinement round {round_number} returned {execution.result.status.value}; the latest successful geometry was retained."
             )
         if _remaining(context) <= 0:
-            error = _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired during refinement.",
-                "refinement",
-            )
-            return _failure(context, error)
+            _timeout(context, "refinement", "The shared generation deadline expired during refinement.")
 
 
 
@@ -807,26 +732,12 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
     effective = context.effective_configuration
     assert effective is not None
     if _remaining(context) <= 0:
-        error = _record_error(
-            context,
-            ServiceErrorCode.GENERATION_TIMEOUT,
-            "The shared generation deadline expired before post-processing.",
-            "post_processing",
-        )
-        return _failure(context, error)
+        _timeout(context, "post_processing", "The shared generation deadline expired before post-processing.")
 
     context.stage = "post_processing"
     post_started = time.monotonic()
     if context.deadline is None or post_started >= context.deadline:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before post-processing.",
-                "post_processing",
-            ),
-        )
+        _timeout(context, "post_processing", "The shared generation deadline expired before post-processing.")
     try:
         post_execution = post_process_floor_plan(
             PostProcessingRequest(
@@ -900,30 +811,14 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
     context.final_available_geometry = post_result.floor_plan
     context.latest_completed_stage = "post_processing"
     if _remaining(context) <= 0:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired after post-processing.",
-                "post_processing",
-            ),
-        )
+        _timeout(context, "post_processing", "The shared generation deadline expired after post-processing.")
 
     context.stage = "opening_generation"
     opening_seed = _next_seed(context)
     opening_started = time.monotonic()
     opening_remaining = (context.deadline or opening_started) - opening_started
     if opening_remaining <= 0:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before opening generation.",
-                "opening_generation",
-            ),
-        )
+        _timeout(context, "opening_generation", "The shared generation deadline expired before opening generation.")
     opening_config = replace(
         effective.openings,
         solver=replace(
@@ -937,15 +832,7 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
     )
     opening_call_started = time.monotonic()
     if context.deadline is None or opening_call_started >= context.deadline:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before opening generation.",
-                "opening_generation",
-            ),
-        )
+        _timeout(context, "opening_generation", "The shared generation deadline expired before opening generation.")
     opening_config = replace(
         opening_config,
         solver=replace(
@@ -1028,28 +915,12 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
     context.final_available_geometry = opening_result.floor_plan
     context.latest_completed_stage = "opening_generation"
     if _remaining(context) <= 0:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired after opening generation.",
-                "opening_generation",
-            ),
-        )
+        _timeout(context, "opening_generation", "The shared generation deadline expired after opening generation.")
 
     context.stage = "architectural_evaluation"
     evaluation_started = time.monotonic()
     if context.deadline is None or evaluation_started >= context.deadline:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired before architectural evaluation.",
-                "architectural_evaluation",
-            ),
-        )
+        _timeout(context, "architectural_evaluation", "The shared generation deadline expired before architectural evaluation.")
     try:
         evaluation_execution = score_floor_plan(
             FloorPlanScoringRequest(
@@ -1119,8 +990,7 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
         )
     )
     if _remaining(context) <= 0:
-        return _failure(context, _record_error(context, ServiceErrorCode.GENERATION_TIMEOUT,
-            "The shared generation deadline expired during architectural evaluation.", "architectural_evaluation"))
+        _timeout(context, "architectural_evaluation", "The shared generation deadline expired during architectural evaluation.")
     if not score_result.passed_critical or not math.isfinite(score_result.total_score):
         error = _record_error(
             context,
@@ -1145,13 +1015,5 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
         )
     context.latest_completed_stage = "architectural_evaluation"
     if _remaining(context) <= 0:
-        return _failure(
-            context,
-            _record_error(
-                context,
-                ServiceErrorCode.GENERATION_TIMEOUT,
-                "The shared generation deadline expired during architectural evaluation.",
-                "architectural_evaluation",
-            ),
-        )
+        _timeout(context, "architectural_evaluation", "The shared generation deadline expired during architectural evaluation.")
     return ServiceResult(ServiceStatus.SUCCEEDED, value=_output(context))
