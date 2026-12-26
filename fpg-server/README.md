@@ -32,3 +32,5 @@ Call floor-plan generation directly with `app.services.floor_plan.service.prepar
 Run `docker compose up --build` to build and start the API container. No database or background worker is required at startup; service configuration and Core configuration validation occur when a Python service is called.
 
 See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current transitional state.
+
+See [Python services](docs/SERVICES.md) for direct caller contracts, configuration, execution policy, result semantics and verification commands.

@@ -9,3 +9,5 @@ The service foundation is organized under `app/services/spatial` and `app/servic
 `app/config/server.toml` owns spatial policies and execution defaults. `app/configuration.py` combines those with FPG Core's public generation defaults using Core's public decoder and validator. The aggregate may contain Core's candidate configuration fields as part of Core's own schema; the server foundation does not expose or invoke candidate functionality.
 
 The application has no database or background-service startup requirements. Deployment settings are limited to CORS origins and the Docker Compose host port and resource limits.
+
+See [Python service contracts and verification](SERVICES.md) for invocation examples, result/error semantics, generation defaults and deadline limitations.

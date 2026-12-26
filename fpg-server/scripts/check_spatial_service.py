@@ -82,7 +82,14 @@ def main() -> None:
     assert unavailable.error is not None
     assert unavailable.error.code is ServiceErrorCode.NO_BUILDABLE_SPACE
     assert unavailable.error.stage == "usable_land"
-    print("Spatial preparation caller check: OK")
+    print(
+        "Spatial preparation caller check: "
+        f"buildable_area={buildable.area:.0f} units², "
+        f"usable={usable.width}x{usable.length} units, "
+        f"origin={output.placement_origin}, "
+        f"alignment={output.floor_width_alignment.value}, "
+        f"duration={output.duration_seconds:.4f}s; failure checks=OK"
+    )
 
 
 if __name__ == "__main__":

@@ -123,7 +123,16 @@ def fake_scoring(request, *, config, include_details):
 
 
 def main() -> None:
+    invalid_input = service.prepare_and_generate(object())
+    assert invalid_input.status is ServiceStatus.INVALID_INPUT
+    assert invalid_input.error is not None
+    assert invalid_input.error.code is ServiceErrorCode.INVALID_INPUT
+
     config = load_configuration()
+    assert config.execution.total_time_budget_seconds == 120
+    assert config.execution.maximum_initial_solving_attempts == 5
+    assert config.execution.refinement_profile == "B"
+    assert config.execution.maximum_refinement_rounds == 5
     capped = service._stage_config(
         config.computational.floor_plan_solver.initial,
         remaining_seconds=0.125,
@@ -131,6 +140,16 @@ def main() -> None:
     )
     assert capped.solver.max_time_seconds == 0.125
     assert capped.solver.random_seed == 123
+
+    request = FloorPlanGenerationInput(FloorLimits(100, 80), "4:3", ())
+    with (
+        patch.object(service, "load_configuration", side_effect=ValueError("bad configuration")),
+        patch.object(service.secrets, "randbelow", return_value=100),
+    ):
+        invalid_configuration = service.prepare_and_generate(request)
+    assert invalid_configuration.status is ServiceStatus.INVALID_CONFIGURATION
+    assert invalid_configuration.error is not None
+    assert invalid_configuration.error.code is ServiceErrorCode.INVALID_CONFIGURATION
 
     calls = []
     plan = solved_plan()
