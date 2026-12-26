@@ -139,11 +139,11 @@ def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
         execution.maximum_refinement_rounds,
     )):
         raise ValueError("execution counts and time budget must be integers")
-    if not 1 <= execution.total_time_budget_seconds <= 120 or not 1 <= execution.maximum_initial_solving_attempts <= 5:
+    if execution.total_time_budget_seconds <= 0 or execution.maximum_initial_solving_attempts <= 0:
         raise ValueError("execution time budget and attempt count must be positive")
-    if not 1 <= execution.minimum_hallway_count <= execution.maximum_hallway_count <= 4:
+    if not 1 <= execution.minimum_hallway_count <= execution.maximum_hallway_count:
         raise ValueError("hallway count range is invalid")
-    if not 0 <= execution.maximum_refinement_rounds <= 5:
+    if execution.maximum_refinement_rounds < 0:
         raise ValueError("maximum_refinement_rounds must be non-negative")
     if execution.refinement_profile not in {"A", "B"}:
         raise ValueError("refinement_profile must be A or B")
