@@ -51,10 +51,23 @@ def main() -> None:
         with patch("app.services.spatial.service.load_spatial_configuration", return_value=spatial_config):
             assert prepare_spatial(request).status is ServiceStatus.SUCCEEDED
         defaults = Path("app/config/server.toml").read_text(encoding="utf-8")
-        for old, new in (("total_time_budget_seconds = 120", "total_time_budget_seconds = 121"),
-                         ("maximum_initial_solving_attempts = 5", "maximum_initial_solving_attempts = 6"),
-                         ("maximum_hallway_count = 4", "maximum_hallway_count = 5"),
-                         ("maximum_refinement_rounds = 5", "maximum_refinement_rounds = 6")):
+        for key, old, new in (
+            ("total_time_budget_seconds", 120, 180),
+            ("maximum_initial_solving_attempts", 5, 6),
+            ("maximum_hallway_count", 4, 5),
+            ("maximum_refinement_rounds", 5, 6),
+        ):
+            original = f"{key} = {old}"
+            assert original in defaults
+            invalid.write_text(defaults.replace(original, f"{key} = {new}"), encoding="utf-8")
+            assert getattr(load_configuration(invalid).execution, key) == new
+
+        for old, new in (
+            ("total_time_budget_seconds = 120", "total_time_budget_seconds = 0"),
+            ("minimum_hallway_count = 1", "minimum_hallway_count = 0"),
+            ("minimum_hallway_count = 1", "minimum_hallway_count = 5"),
+            ("maximum_refinement_rounds = 5", "maximum_refinement_rounds = -1"),
+        ):
             assert old in defaults
             invalid.write_text(defaults.replace(old, new), encoding="utf-8")
             try:
@@ -62,7 +75,7 @@ def main() -> None:
             except ValueError:
                 pass
             else:
-                raise AssertionError(f"invalid execution bound accepted: {new}")
+                raise AssertionError(f"invalid execution setting accepted: {new}")
 
     polygon = Polygon((Point(0, 0), Point(100, 0), Point(100, 100), Point(0, 100)))
     spatial = SpatialPreparationInput(
