@@ -125,7 +125,7 @@ Open the client workspace in your browser. Floor-plan computation is currently u
 
 ## Configuration and documentation
 
-The server needs no database or computational profile. Its local CORS defaults allow the client development server on port 5173.
+The server needs no database. Its local CORS defaults allow the client development server on port 5173. The service foundation owns spatial and execution defaults in TOML and uses FPG Core's public computational defaults; computation remains unavailable until later integration.
 
 - [Server architecture](fpg-server/docs/ARCHITECTURE.md)
 - [Current server HTTP API](fpg-server/docs/API.md)

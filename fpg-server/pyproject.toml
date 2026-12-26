@@ -13,4 +13,7 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["app"]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["config/*.toml"]

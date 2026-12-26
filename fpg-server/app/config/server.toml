@@ -1,0 +1,37 @@
+# Spatial values and server execution policy. Core computational defaults are
+# loaded from fpg_core.generation_defaults and validated by its public API.
+[spatial]
+project_units_per_meter = 10
+
+[spatial.setbacks]
+front = 30
+back = 15
+left = 15
+right = 15
+main_road_front_adjustment = 15
+private_road_front_adjustment = 5
+
+[spatial.usable_land]
+minimum_width = 60
+minimum_length = 60
+search_resolution = 10
+maximum_sweep_lines = 1000
+
+[spatial.validation]
+minimum_vertex_count = 4
+maximum_vertex_count = 100
+maximum_absolute_coordinate = 1000000
+
+[computational]
+# Explicit Core configuration overrides may be placed here. Omitted values
+# retain the public FPG Core generation defaults.
+
+[execution]
+total_time_budget_seconds = 120
+maximum_initial_solving_attempts = 5
+hallway_selection = "solver_selected"
+minimum_hallway_count = 1
+maximum_hallway_count = 4
+refinement_profile = "B"
+maximum_refinement_rounds = 5
+seeding = "random_per_generation_request"

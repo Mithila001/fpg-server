@@ -1,7 +1,7 @@
 FROM python:3.11-slim
 WORKDIR /app
 COPY pyproject.toml ./
-COPY app/__init__.py app/main.py ./app/
+COPY app ./app
 RUN pip install --no-cache-dir .
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

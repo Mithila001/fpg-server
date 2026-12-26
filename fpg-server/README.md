@@ -21,6 +21,10 @@ python -m scripts.smoke_startup
 
 `FPG_CORS_ORIGINS` is a comma-separated list of browser origins. Its local default allows the Vite development server on port 5173. Docker Compose also reads `FPG_HOST_PORT` (default `8001`), `FPG_CPU_LIMIT` (default `2`) and `FPG_MEMORY_LIMIT` (default `4g`).
 
+Server-owned spatial and execution defaults are in `app/config/server.toml`. Computational settings start from FPG Core's public generation defaults and are decoded and validated through Core's public configuration API; server overrides can be placed in the `[computational]` table. Core configuration is loaded for validation, but neither service pipeline is run at startup.
+
+Run `python -m scripts.check_foundation` for the lightweight configuration and service-contract self-check. Spatial inputs use Core polygon and road-attachment types. Floor-plan inputs mirror Core preprocessing and may carry optional floor placement origin and width alignment without requiring a spatial preparation result.
+
 Run `docker compose up --build` to build and start the API container. No database, profile file, Core computation, or background worker is required at startup.
 
 See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current transitional state.

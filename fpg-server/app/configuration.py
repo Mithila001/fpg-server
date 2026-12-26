@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import copy
+import tomllib
+from dataclasses import dataclass
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+from fpg_core.config import BuildableSpaceConfig, FpgCoreConfig
+from fpg_core.configuration_api import decode_fpg_core_config
+from fpg_core.domain import (
+    LandSide,
+    RoadType,
+    SetbackCalculationMode,
+    SetbackProfile,
+    UsableLandConstraints,
+    ValidationLimits,
+)
+from fpg_core.generation_defaults import default_generation_document
+
+
+@dataclass(frozen=True, slots=True)
+class SpatialConfiguration:
+    project_units_per_meter: int
+    buildable_space: BuildableSpaceConfig
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionConfiguration:
+    total_time_budget_seconds: int
+    maximum_initial_solving_attempts: int
+    hallway_selection: str
+    minimum_hallway_count: int
+    maximum_hallway_count: int
+    refinement_profile: str
+    maximum_refinement_rounds: int
+    seeding: str
+
+
+@dataclass(frozen=True, slots=True)
+class ServerConfiguration:
+    spatial: SpatialConfiguration
+    computational: FpgCoreConfig
+    execution: ExecutionConfiguration
+
+
+def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> None:
+    for key, value in overrides.items():
+        if key in base and isinstance(base[key], dict) and isinstance(value, dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+
+
+def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
+    source = Path(path) if path is not None else Path(str(files("app").joinpath("config/server.toml")))
+    with source.open("rb") as stream:
+        raw = tomllib.load(stream)
+
+    spatial_raw = raw["spatial"]
+    setbacks = spatial_raw["setbacks"]
+    integer_values = {
+        "project_units_per_meter": spatial_raw["project_units_per_meter"],
+        **setbacks,
+        **spatial_raw["usable_land"],
+        **spatial_raw["validation"],
+    }
+    if any(type(value) is not int for value in integer_values.values()):
+        raise ValueError("spatial configuration values must be integers")
+    if spatial_raw["project_units_per_meter"] != 10:
+        raise ValueError("project_units_per_meter must preserve the canonical value 10")
+    if any(value < 0 for key, value in setbacks.items()):
+        raise ValueError("setbacks must be non-negative")
+    profile = SetbackProfile(
+        name="server_default",
+        status="active",
+        description="Server-owned initial regulatory setback policy.",
+        calculation_mode=SetbackCalculationMode.BASE_PLUS_ROAD_ADJUSTMENT,
+        base_setbacks={
+            LandSide.FRONT: setbacks["front"],
+            LandSide.BACK: setbacks["back"],
+            LandSide.LEFT: setbacks["left"],
+            LandSide.RIGHT: setbacks["right"],
+        },
+        road_adjustments={
+            RoadType.MAIN_ROAD: {LandSide.FRONT: setbacks["main_road_front_adjustment"]},
+            RoadType.PRIVATE_ROAD: {LandSide.FRONT: setbacks["private_road_front_adjustment"]},
+        },
+    )
+    usable = spatial_raw["usable_land"]
+    limits = spatial_raw["validation"]
+    buildable_space = BuildableSpaceConfig(
+        active_profile=profile,
+        usable_land_constraints=UsableLandConstraints(**usable),
+        validation_limits=ValidationLimits(**limits),
+    )
+    spatial = SpatialConfiguration(spatial_raw["project_units_per_meter"], buildable_space)
+
+    core_document = copy.deepcopy(default_generation_document())
+    overrides = raw.get("computational", {})
+    if not isinstance(overrides, dict):
+        raise TypeError("computational configuration must be a TOML table")
+    allowed_overrides = {
+        "preprocessing", "floor_plan_solver", "post_processing",
+        "floor_plan_scoring", "floor_plan_quantities", "generation_policy",
+    }
+    unknown_overrides = overrides.keys() - allowed_overrides
+    if unknown_overrides:
+        raise ValueError("unsupported computational overrides: " + ", ".join(sorted(unknown_overrides)))
+    _merge(core_document, overrides)
+    core_document["project_units_per_meter"] = spatial.project_units_per_meter
+    computational = decode_fpg_core_config(core_document, buildable_space=buildable_space)
+
+    execution = ExecutionConfiguration(**raw["execution"])
+    if any(type(value) is not int for value in (
+        execution.total_time_budget_seconds,
+        execution.maximum_initial_solving_attempts,
+        execution.minimum_hallway_count,
+        execution.maximum_hallway_count,
+        execution.maximum_refinement_rounds,
+    )):
+        raise ValueError("execution counts and time budget must be integers")
+    if execution.total_time_budget_seconds <= 0 or execution.maximum_initial_solving_attempts <= 0:
+        raise ValueError("execution time budget and attempt count must be positive")
+    if not 1 <= execution.minimum_hallway_count <= execution.maximum_hallway_count:
+        raise ValueError("hallway count range is invalid")
+    if execution.maximum_refinement_rounds < 0:
+        raise ValueError("maximum_refinement_rounds must be non-negative")
+    if execution.refinement_profile not in {"A", "B"}:
+        raise ValueError("refinement_profile must be A or B")
+    if execution.hallway_selection != "solver_selected":
+        raise ValueError("hallway_selection must be solver_selected")
+    if execution.seeding != "random_per_generation_request":
+        raise ValueError("seeding must be random_per_generation_request")
+    return ServerConfiguration(spatial, computational, execution)
