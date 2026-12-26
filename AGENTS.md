@@ -4,9 +4,9 @@ The repository contains two independently runnable projects: `fpg-server/` and `
 
 - The client and server communicate exclusively over HTTP APIs and SSE. No cross-project implementation imports, direct database access, or shared runtime files.
 - FPG Core remains an independent package. Keep reusable computational algorithms and domain types in Core; do not couple it to application infrastructure.
-- The server's API and SSE documentation and active contracts are authoritative. Update client adapters and tests against those contracts rather than maintaining legacy API compatibility. Keep documentation consistent with implemented behavior.
+- The server's current API documentation and active contracts are authoritative. Update client adapters and tests against those contracts rather than maintaining legacy API compatibility. Keep documentation consistent with implemented behavior.
 - Keep Python and Node dependencies, runtime configuration, and build/test commands local to their respective projects. Deployment may coordinate both without coupling their internals.
-- The server uses Python 3.11 or newer. Keep deployment settings in environment variables and algorithm settings in the server profile. Prefer static inspection and focused verification. Run expensive parity, lifecycle, benchmark, or deployment evaluations only when explicitly authorized.
+- The server uses Python 3.11 or newer. Keep deployment settings in environment variables and computational configuration separate from deployment settings. Prefer static inspection and focused verification. Run expensive parity, lifecycle, benchmark, or deployment evaluations only when explicitly authorized.
 - The client uses React, TypeScript, Vite and Konva. Retain port 5173 and strictPort; investigate a conflict rather than terminating unrelated processes. Keep transport and API mapping separate from UI and geometry.
 - Preserve the canonical unit convention: 10 project units per meter; 100 square project units per square meter.
 - Do not commit virtual environments, Node dependencies, caches, local configuration, generated runtime data or worktrees.
