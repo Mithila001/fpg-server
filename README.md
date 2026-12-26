@@ -7,7 +7,7 @@
 [![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 ![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-FPG App is an early-stage project for residential floor-plan planning. The client workspace remains available. The FastAPI surface currently provides health and readiness only; server-owned spatial preparation and floor-plan solving/refinement are available as direct Python services while later generation stages and HTTP integration remain pending.
+FPG App is an early-stage project for residential floor-plan planning. The client workspace remains available. The FastAPI surface currently provides health and readiness only; server-owned spatial preparation and complete floor-plan generation are available as direct Python services while HTTP and client integration remain pending.
 
 The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
@@ -28,7 +28,7 @@ The application is built for early-stage residential planning, rather than repla
 
 ## How it works
 
-The former computational pipeline was removed as part of the backend reset. The current service foundation uses FPG Core 0.3.0 for spatial preparation, requirements preprocessing, direct solving and refinement. Post-processing, openings, evaluation and HTTP integration are later phases.
+The former computational pipeline was removed as part of the backend reset. The current service foundation uses FPG Core 0.3.0 for spatial preparation, requirements preprocessing, direct solving, refinement, post-processing, opening generation and architectural evaluation. These services are not yet connected to HTTP or the client.
 
 ## Project structure
 
@@ -134,7 +134,7 @@ The server needs no database. Its local CORS defaults allow the client developme
 
 ## Current limitations
 
-The server currently exposes only health, readiness and generated API documentation. Its direct Python services cover spatial preparation and solving/refinement; the client is not yet connected, and the remaining generation stages are pending.
+The server currently exposes only health, readiness and generated API documentation. Its direct Python services cover spatial preparation and the complete generation workflow; the client is not yet connected.
 
 ## License
 

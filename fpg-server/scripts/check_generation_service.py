@@ -22,6 +22,11 @@ from fpg_core.domain import (
     RoomType,
 )
 from fpg_core.floor_plan_solver.contracts import FloorPlanSolveResult, SolverStatus
+from fpg_core.floor_plan_openings.contracts import OpeningGenerationResult, OpeningGenerationStatus
+from fpg_core.floor_plan_post_processing.contracts import PipelineStatus, PostProcessingResult
+from fpg_core.floor_plan_scoring.types import FloorPlanScoringResult
+from fpg_core.floor_plan_scoring.exceptions import EvaluatorExecutionError
+from fpg_core.floor_plan_scoring.evaluators.natural_ventilation import VentilationEvaluationStatus
 
 from app.configuration import load_configuration
 from app.services.contracts import ServiceErrorCode, ServiceStatus
@@ -74,7 +79,7 @@ def execution(status: SolverStatus, plan: FloorPlan | None):
     return FeatureExecution(result, None, ExecutionMetadata(True, 0.02))
 
 
-def invoke(fake_solver, *, config=None, clock=None):
+def invoke(fake_solver, *, config=None, clock=None, post=None, openings=None, scoring=None):
     configured = config or load_configuration()
     request = FloorPlanGenerationInput(
         FloorLimits(100, 80),
@@ -86,12 +91,35 @@ def invoke(fake_solver, *, config=None, clock=None):
         patch.object(service, "load_configuration", return_value=configured),
         patch.object(service, "prepare_generation_input", return_value=fixture_preprocessing()),
         patch.object(service, "generate_floor_plan", side_effect=fake_solver),
+        patch.object(service, "post_process_floor_plan", side_effect=post or fake_post_processing),
+        patch.object(service, "generate_openings", side_effect=openings or fake_openings),
+        patch.object(service, "score_floor_plan", side_effect=scoring or fake_scoring),
         patch.object(service.secrets, "randbelow", return_value=100),
     ):
         if clock is None:
             return service.prepare_and_generate(request)
         with patch.object(service.time, "monotonic", side_effect=clock):
             return service.prepare_and_generate(request)
+
+
+def fake_post_processing(request, *, config, include_details):
+    result = PostProcessingResult(PipelineStatus.SUCCESS, request.floor_plan)
+    return FeatureExecution(result, SimpleNamespace(executions=()), ExecutionMetadata(True, 0.01))
+
+
+def fake_openings(request, *, config, include_details):
+    result = OpeningGenerationResult(
+        OpeningGenerationStatus.FEASIBLE,
+        request.floor_plan,
+        "controlled",
+        "controlled opening result",
+    )
+    return FeatureExecution(result, SimpleNamespace(raw_status="FEASIBLE"), ExecutionMetadata(True, 0.01))
+
+
+def fake_scoring(request, *, config, include_details):
+    result = FloorPlanScoringResult(80.0, True, None)
+    return FeatureExecution(result, SimpleNamespace(evaluator_results=()), ExecutionMetadata(True, 0.01))
 
 
 def main() -> None:
@@ -119,20 +147,33 @@ def main() -> None:
         return execution(SolverStatus.UNKNOWN, None)
 
     result = invoke(retry_then_refine, config=config)
-    assert result.status is ServiceStatus.PARTIAL
+    assert result.status is ServiceStatus.SUCCEEDED
     output = result.value
     assert output is not None
     assert len(output.initial_attempts) == 2
     assert len(output.refinement_rounds) == 5
     assert output.initial_successful_geometry is plan
     assert output.latest_successful_geometry is plan
+    assert output.latest_completed_stage == "architectural_evaluation"
+    assert output.post_processing is not None
+    assert output.opening_generation is not None
+    assert output.architectural_evaluation is not None
     assert sum(room.room_type is RoomType.HALLWAY for room in output.active_specification.rooms) == 1
     assert output.effective_configuration.preprocessing.max_hallway_room_count == 4
     assert output.effective_configuration.initial_solver.hallway_count_range == (1, 4)
     assert output.effective_configuration.refinement_solver.hallway_count_range is None
+    assert any(
+        str(rule.key) == "natural_ventilation" and rule.enabled
+        for rule in output.effective_configuration.architectural_evaluation.evaluators
+    )
     seeds = [item.seed for item in output.initial_attempts] + [item.seed for item in output.refinement_rounds]
     assert len(seeds) == len(set(seeds)) == 7
     assert all(1 <= seed <= 2**31 - 1 for seed in seeds)
+    opening_stage = next(item for item in output.stage_records if item.stage == "opening_generation")
+    assert opening_stage.seed is not None
+    assert opening_stage.solver_configuration.random_seed == opening_stage.seed
+    assert opening_stage.solver_configuration.max_time_seconds <= config.computational.openings.solver.max_time_seconds
+    assert len(set(seeds + [opening_stage.seed])) == 8
     assert all(item.execution.result.status is SolverStatus.UNKNOWN for item in output.refinement_rounds)
     assert output.deadline_notes
 
@@ -147,6 +188,122 @@ def main() -> None:
     assert incomplete.value.latest_successful_geometry is plan
     assert incomplete.value.completion_error is not None
     assert incomplete.value.completion_error.code is ServiceErrorCode.INTERNAL_ERROR
+
+    def initial_success(request, *, config, include_details):
+        return execution(SolverStatus.FEASIBLE, plan)
+
+    def post_failure(request, *, config, include_details):
+        return FeatureExecution(
+            PostProcessingResult(PipelineStatus.FAILED, request.floor_plan),
+            SimpleNamespace(executions=()),
+            ExecutionMetadata(True, 0.01),
+        )
+
+    post_failed = invoke(
+        initial_success,
+        config=config,
+        post=post_failure,
+        openings=lambda *a, **k: (_ for _ in ()).throw(AssertionError("openings must not run")),
+    )
+    assert post_failed.status is ServiceStatus.PARTIAL
+    assert post_failed.value is not None
+    assert post_failed.value.completion_error is not None
+    assert post_failed.value.completion_error.code is ServiceErrorCode.POST_PROCESSING_FAILED
+    assert post_failed.value.final_available_floor_plan is plan
+
+    def opening_failure(request, *, config, include_details):
+        return FeatureExecution(
+            OpeningGenerationResult(
+                OpeningGenerationStatus.INFEASIBLE,
+                None,
+                "controlled",
+                "controlled failure",
+            ),
+            SimpleNamespace(raw_status="INFEASIBLE"),
+            ExecutionMetadata(True, 0.01),
+        )
+
+    opening_failed = invoke(
+        initial_success,
+        config=config,
+        openings=opening_failure,
+        scoring=lambda *a, **k: (_ for _ in ()).throw(AssertionError("scoring must not run")),
+    )
+    assert opening_failed.status is ServiceStatus.PARTIAL
+    assert opening_failed.value is not None
+    assert opening_failed.value.completion_error is not None
+    assert opening_failed.value.completion_error.code is ServiceErrorCode.OPENING_GENERATION_FAILED
+
+    critical_failure = invoke(
+        initial_success,
+        config=config,
+        scoring=lambda *a, **k: FeatureExecution(
+            FloorPlanScoringResult(0.0, False, None),
+            SimpleNamespace(evaluator_results=()),
+            ExecutionMetadata(True, 0.01),
+        ),
+    )
+    assert critical_failure.status is ServiceStatus.INVALID_RESULT
+    assert critical_failure.value is not None
+    assert critical_failure.value.final_available_floor_plan is plan
+    assert critical_failure.error is not None
+    assert critical_failure.error.code is ServiceErrorCode.EVALUATION_FAILED
+
+    evaluation_failed = invoke(
+        initial_success,
+        config=config,
+        scoring=lambda *a, **k: (_ for _ in ()).throw(EvaluatorExecutionError("controlled failure")),
+    )
+    assert evaluation_failed.status is ServiceStatus.PARTIAL
+    assert evaluation_failed.value is not None
+    assert evaluation_failed.value.final_available_floor_plan is plan
+    assert evaluation_failed.value.completion_error is not None
+    assert evaluation_failed.value.completion_error.code is ServiceErrorCode.EVALUATION_FAILED
+
+    ventilation_incomplete = invoke(
+        initial_success,
+        config=config,
+        scoring=lambda *a, **k: FeatureExecution(
+            FloorPlanScoringResult(70.0, True, None),
+            SimpleNamespace(
+                evaluator_results=(
+                    SimpleNamespace(
+                        evaluator_key="natural_ventilation",
+                        visualization_payload=SimpleNamespace(
+                            status=VentilationEvaluationStatus.INCOMPLETE
+                        ),
+                    ),
+                )
+            ),
+            ExecutionMetadata(True, 0.01),
+        ),
+    )
+    assert ventilation_incomplete.status is ServiceStatus.PARTIAL
+    assert ventilation_incomplete.value is not None
+    assert ventilation_incomplete.value.completion_error is not None
+    assert ventilation_incomplete.value.completion_error.code is ServiceErrorCode.EVALUATION_FAILED
+
+    clock_now = [0.0]
+
+    def controlled_clock():
+        return clock_now[0]
+
+    def post_finishes_after_deadline(request, *, config, include_details):
+        clock_now[0] = 121.0
+        return fake_post_processing(request, config=config, include_details=include_details)
+
+    deadline_result = invoke(
+        initial_success,
+        config=config,
+        clock=controlled_clock,
+        post=post_finishes_after_deadline,
+        openings=lambda *a, **k: (_ for _ in ()).throw(AssertionError("openings must not start after deadline")),
+    )
+    assert deadline_result.status is ServiceStatus.PARTIAL
+    assert deadline_result.value is not None
+    assert deadline_result.value.latest_completed_stage == "post_processing"
+    assert deadline_result.value.completion_error is not None
+    assert deadline_result.value.completion_error.code is ServiceErrorCode.GENERATION_TIMEOUT
 
     infeasible = invoke(lambda *a, **k: execution(SolverStatus.INFEASIBLE, None), config=config)
     assert infeasible.status is ServiceStatus.UNSUCCESSFUL

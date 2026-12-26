@@ -6,6 +6,29 @@ from dataclasses import dataclass, field, replace
 
 from fpg_core.domain import FloorPlan, FloorPlanGenerationSpec
 
+from fpg_core.floor_plan_openings.api import generate_openings
+from fpg_core.floor_plan_openings.config import FloorPlanOpeningsConfig
+from fpg_core.floor_plan_openings.contracts import (
+    OpeningGenerationExecution,
+    OpeningGenerationRequest,
+    OpeningGenerationStatus,
+)
+from fpg_core.floor_plan_openings.exceptions import (
+    OpeningConfigurationError,
+    OpeningGenerationError,
+)
+from fpg_core.floor_plan_post_processing.api import post_process_floor_plan
+from fpg_core.floor_plan_post_processing.config import FloorPlanPostProcessingConfig
+from fpg_core.floor_plan_post_processing.contracts import (
+    PipelineStatus,
+    PostProcessingExecution,
+    PostProcessingRequest,
+)
+from fpg_core.floor_plan_post_processing.exceptions import (
+    ConfigurationError as PostProcessingConfigurationError,
+    ExecutionError as PostProcessingExecutionError,
+    PostProcessingError,
+)
 from fpg_core.floor_plan_preprocessing.api import prepare_generation_input
 from fpg_core.floor_plan_preprocessing.config import PreprocessingConfig
 from fpg_core.floor_plan_preprocessing.exceptions import (
@@ -30,6 +53,20 @@ from fpg_core.floor_plan_solver.inventory import (
     active_specification,
     prepare_refinement_request,
 )
+from fpg_core.floor_plan_scoring.api import (
+    NATURAL_VENTILATION_KEY,
+    score_floor_plan,
+)
+from fpg_core.floor_plan_scoring.config import FloorPlanScoringConfig
+from fpg_core.floor_plan_scoring.contracts import FloorPlanScoringRequest
+from fpg_core.floor_plan_scoring.contracts import FloorPlanScoringExecution
+from fpg_core.floor_plan_scoring.exceptions import (
+    ScoringConfigurationError,
+    FloorPlanScoringError,
+)
+from fpg_core.floor_plan_scoring.evaluators.natural_ventilation import (
+    VentilationEvaluationStatus,
+)
 
 from app.configuration import ExecutionConfiguration, load_configuration
 from app.services.contracts import (
@@ -42,7 +79,7 @@ from app.services.floor_plan.contracts import (
     EffectiveGenerationConfiguration,
     FloorPlanGenerationInput,
     GenerationStageRecord,
-    IntermediateGenerationResult,
+    GenerationResult,
     RefinementRoundRecord,
     SolverAttemptRecord,
 )
@@ -65,8 +102,14 @@ class _GenerationContext:
     refinement_rounds: list[RefinementRoundRecord] = field(default_factory=list)
     initial_geometry: FloorPlan | None = None
     latest_geometry: FloorPlan | None = None
+    final_available_geometry: FloorPlan | None = None
+    post_processing_execution: PostProcessingExecution | None = None
+    opening_generation_execution: OpeningGenerationExecution | None = None
+    architectural_evaluation: FloorPlanScoringExecution | None = None
+    latest_completed_stage: str = ""
     stage_records: list[GenerationStageRecord] = field(default_factory=list)
     errors: list[ServiceError] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     solver_invocations: int = 0
 
 
@@ -86,8 +129,16 @@ def _effective_configuration(
     preprocessing: PreprocessingConfig,
     initial: FloorPlanSolverConfig,
     refinement: FloorPlanSolverConfig,
+    post_processing: FloorPlanPostProcessingConfig,
+    openings: FloorPlanOpeningsConfig,
+    architectural_evaluation: FloorPlanScoringConfig,
     execution: ExecutionConfiguration,
 ) -> EffectiveGenerationConfiguration:
+    if not any(
+        str(rule.key) == str(NATURAL_VENTILATION_KEY) and rule.enabled
+        for rule in architectural_evaluation.evaluators
+    ):
+        raise ValueError("architectural evaluation must include natural ventilation")
     bounded_preprocessing = replace(
         preprocessing,
         max_hallway_room_count=execution.maximum_hallway_count,
@@ -104,6 +155,9 @@ def _effective_configuration(
         preprocessing=bounded_preprocessing,
         initial_solver=initial_solver,
         refinement_solver=replace(refinement, hallway_count_range=None),
+        post_processing=post_processing,
+        openings=openings,
+        architectural_evaluation=architectural_evaluation,
         execution=execution,
     )
 
@@ -140,6 +194,11 @@ def _diagnostic_details(context: _GenerationContext, stage: str) -> dict[str, ob
         ),
         "stage_records": tuple(context.stage_records),
         "preprocessing": context.preprocessing_execution,
+        "post_processing": context.post_processing_execution,
+        "opening_generation": context.opening_generation_execution,
+        "architectural_evaluation": context.architectural_evaluation,
+        "latest_completed_stage": context.latest_completed_stage,
+        "final_available_geometry": context.final_available_geometry,
     }
 
 
@@ -148,12 +207,23 @@ def _record_error(
     code: ServiceErrorCode,
     message: str,
     stage: str,
+    *,
+    exception: Exception | None = None,
 ) -> ServiceError:
+    details = _diagnostic_details(context, stage)
+    if exception is not None:
+        details["exception_type"] = type(exception).__name__
+        core_code = getattr(exception, "code", None)
+        if core_code is not None:
+            details["core_code"] = getattr(core_code, "value", str(core_code))
+        core_details = getattr(exception, "details", None)
+        if core_details is not None:
+            details["core_details"] = dict(core_details)
     error = ServiceError(
         code,
         message,
         stage=stage,
-        details=_diagnostic_details(context, stage),
+        details=details,
     )
     context.errors.append(error)
     return error
@@ -162,7 +232,7 @@ def _record_error(
 def _failure(
     context: _GenerationContext,
     error: ServiceError,
-) -> ServiceResult[IntermediateGenerationResult]:
+) -> ServiceResult[GenerationResult]:
     if context.latest_geometry is not None:
         return ServiceResult(
             ServiceStatus.PARTIAL,
@@ -184,22 +254,24 @@ def _output(
     context: _GenerationContext,
     *,
     completion_error: ServiceError | None = None,
-) -> IntermediateGenerationResult:
+) -> GenerationResult:
     preprocessing = context.preprocessing_execution
     effective = context.effective_configuration
     active = context.active_specification
     geometry = context.latest_geometry
     initial_geometry = context.initial_geometry
+    final_geometry = context.final_available_geometry
     if (
         preprocessing is None
         or effective is None
         or active is None
         or geometry is None
         or initial_geometry is None
+        or final_geometry is None
     ):
         raise RuntimeError("generation context is incomplete")
     prepared = preprocessing.result
-    return IntermediateGenerationResult(
+    return GenerationResult(
         request=context.request,
         preprocessing=preprocessing,
         prepared_requirements=prepared,
@@ -209,6 +281,11 @@ def _output(
         initial_successful_geometry=initial_geometry,
         refinement_rounds=tuple(context.refinement_rounds),
         latest_successful_geometry=geometry,
+        post_processing=context.post_processing_execution,
+        opening_generation=context.opening_generation_execution,
+        architectural_evaluation=context.architectural_evaluation,
+        final_available_floor_plan=final_geometry,
+        latest_completed_stage=context.latest_completed_stage,
         effective_configuration=effective,
         base_seed=context.base_seed,
         stage_records=tuple(context.stage_records),
@@ -216,8 +293,9 @@ def _output(
         deadline_monotonic=context.deadline or context.started_at,
         structured_errors=tuple(context.errors or ()),
         deadline_notes=(
-            "Core configuration validation, requirements preprocessing, solver model preparation, and result extraction are synchronous and cannot be interrupted; CP-SAT search time is capped by the remaining shared budget.",
+            "Core configuration validation, requirements preprocessing, post-processing, solver model preparation/result extraction, and architectural evaluation are synchronous and cannot be interrupted. Solver search time limits, including opening generation, are capped by the remaining shared budget where Core exposes a limit.",
         ),
+        warnings=tuple(context.warnings),
         completion_error=completion_error,
     )
 
@@ -242,20 +320,36 @@ def _solver_failure(
     context: _GenerationContext,
     exc: Exception,
     stage: str,
-) -> ServiceResult[IntermediateGenerationResult]:
+    *,
+    seed: int,
+    config: FloorPlanSolverConfig,
+    started_at: float,
+) -> ServiceResult[GenerationResult]:
+    context.stage_records.append(
+        GenerationStageRecord(
+            stage,
+            time.monotonic() - started_at,
+            "unexpected_failure",
+            seed,
+            config,
+        )
+    )
     if isinstance(exc, SolverConfigurationError):
         code, message = ServiceErrorCode.INVALID_CONFIGURATION, "Floor-plan solver configuration is invalid."
     elif isinstance(exc, SolverInputError):
         code, message = ServiceErrorCode.INVALID_INPUT, "The prepared floor-plan specification is invalid."
     else:
         code, message = ServiceErrorCode.INTERNAL_ERROR, "Floor-plan solver execution failed unexpectedly."
-    return _failure(context, _record_error(context, code, message, stage))
+    return _failure(
+        context,
+        _record_error(context, code, message, stage, exception=exc),
+    )
 
 
 def _invalid_solver_result(
     context: _GenerationContext,
     stage: str,
-) -> ServiceResult[IntermediateGenerationResult]:
+) -> ServiceResult[GenerationResult]:
     error = _record_error(
         context,
         ServiceErrorCode.INTERNAL_ERROR,
@@ -270,9 +364,21 @@ def _invalid_solver_result(
     return ServiceResult(ServiceStatus.INVALID_RESULT, error=error)
 
 
+def _natural_ventilation_incomplete(execution: FloorPlanScoringExecution) -> bool:
+    details = execution.details
+    if details is None:
+        return False
+    return any(
+        str(item.evaluator_key) == str(NATURAL_VENTILATION_KEY)
+        and getattr(item.visualization_payload, "status", None)
+        is VentilationEvaluationStatus.INCOMPLETE
+        for item in details.evaluator_results
+    )
+
+
 def prepare_and_generate(
     request: FloorPlanGenerationInput,
-) -> ServiceResult[IntermediateGenerationResult]:
+) -> ServiceResult[GenerationResult]:
     """Preprocess, solve directly, and refine under one cooperative deadline.
 
     Seed records help reproduce request setup; parallel CP-SAT execution may
@@ -302,6 +408,9 @@ def prepare_and_generate(
             server_config.computational.preprocessing,
             server_config.computational.floor_plan_solver.initial,
             server_config.computational.floor_plan_solver.refinement_b,
+            server_config.computational.post_processing,
+            server_config.computational.openings,
+            server_config.computational.floor_plan_scoring,
             server_config.execution,
         )
         context.effective_configuration = effective
@@ -328,13 +437,23 @@ def prepare_and_generate(
         )
 
     prep_started = time.monotonic()
+    if context.deadline is None or prep_started >= context.deadline:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired before requirements preprocessing.",
+                "requirements_preprocessing",
+            ),
+        )
     try:
         preprocessing = prepare_generation_input(
             request.to_core_request(),
             config=effective.preprocessing,
             include_details=True,
         )
-    except PreprocessingConfigurationError:
+    except PreprocessingConfigurationError as exc:
         return _failure(
             context,
             _record_error(
@@ -342,6 +461,7 @@ def prepare_and_generate(
                 ServiceErrorCode.INVALID_CONFIGURATION,
                 "Requirements preprocessing configuration is invalid.",
                 "requirements_preprocessing",
+                exception=exc,
             ),
         )
     except PreprocessingInputError as exc:
@@ -359,7 +479,7 @@ def prepare_and_generate(
                 "requirements_preprocessing",
             ),
         )
-    except FloorPlanPreprocessingError:
+    except FloorPlanPreprocessingError as exc:
         return _failure(
             context,
             _record_error(
@@ -367,9 +487,10 @@ def prepare_and_generate(
                 ServiceErrorCode.INTERNAL_ERROR,
                 "Requirements preprocessing failed unexpectedly.",
                 "requirements_preprocessing",
+                exception=exc,
             ),
         )
-    except Exception:
+    except Exception as exc:
         return _failure(
             context,
             _record_error(
@@ -377,6 +498,7 @@ def prepare_and_generate(
                 ServiceErrorCode.INTERNAL_ERROR,
                 "Requirements preprocessing failed unexpectedly.",
                 "requirements_preprocessing",
+                exception=exc,
             ),
         )
     context.preprocessing_execution = preprocessing
@@ -451,9 +573,23 @@ def prepare_and_generate(
                 include_details=True,
             )
         except FloorPlanSolverError as exc:
-            return _solver_failure(context, exc, "initial_solving")
+            return _solver_failure(
+                context,
+                exc,
+                "initial_solving",
+                seed=seed,
+                config=solver_config,
+                started_at=solve_started,
+            )
         except Exception as exc:
-            return _solver_failure(context, exc, "initial_solving")
+            return _solver_failure(
+                context,
+                exc,
+                "initial_solving",
+                seed=seed,
+                config=solver_config,
+                started_at=solve_started,
+            )
         context.initial_attempts.append(
             SolverAttemptRecord(attempt_number, seed, solver_config, execution)
         )
@@ -464,6 +600,7 @@ def prepare_and_generate(
                 duration,
                 execution.result.status.value,
                 seed,
+                solver_config,
             )
         )
         if execution.result.status.has_solution != (execution.result.floor_plan is not None):
@@ -472,6 +609,8 @@ def prepare_and_generate(
             initial_result = execution.result
             context.initial_geometry = execution.result.floor_plan
             context.latest_geometry = execution.result.floor_plan
+            context.final_available_geometry = execution.result.floor_plan
+            context.latest_completed_stage = "initial_solving"
             context.active_specification = active_specification(
                 preprocessing.result.generation_spec,
                 execution.result.floor_plan,
@@ -569,9 +708,23 @@ def prepare_and_generate(
                 include_details=True,
             )
         except FloorPlanSolverError as exc:
-            return _solver_failure(context, exc, "refinement")
+            return _solver_failure(
+                context,
+                exc,
+                "refinement",
+                seed=seed,
+                config=solver_config,
+                started_at=solve_started,
+            )
         except Exception as exc:
-            return _solver_failure(context, exc, "refinement")
+            return _solver_failure(
+                context,
+                exc,
+                "refinement",
+                seed=seed,
+                config=solver_config,
+                started_at=solve_started,
+            )
         duration = time.monotonic() - solve_started
         accepted = execution.result.solved
         context.refinement_rounds.append(
@@ -585,24 +738,28 @@ def prepare_and_generate(
             )
         )
         context.stage_records.append(
-            GenerationStageRecord("refinement", duration, execution.result.status.value, seed)
+            GenerationStageRecord(
+                "refinement",
+                duration,
+                execution.result.status.value,
+                seed,
+                solver_config,
+            )
         )
         if execution.result.status.has_solution != (execution.result.floor_plan is not None):
             return _invalid_solver_result(context, "refinement")
         if accepted:
             context.latest_geometry = execution.result.floor_plan
+            context.final_available_geometry = execution.result.floor_plan
+            context.latest_completed_stage = "refinement"
             context.active_specification = active_specification(
                 context.active_specification,
                 execution.result.floor_plan,
             )
-        elif execution.result.floor_plan is not None:
-            error = _record_error(
-                context,
-                ServiceErrorCode.INTERNAL_ERROR,
-                "The solver returned geometry without a successful status; the previous geometry was retained.",
-                "refinement",
+        else:
+            context.warnings.append(
+                f"Refinement round {round_number} returned {execution.result.status.value}; the latest successful geometry was retained."
             )
-            return ServiceResult(ServiceStatus.PARTIAL, value=_output(context, completion_error=error))
         if _remaining(context) <= 0:
             error = _record_error(
                 context,
@@ -612,8 +769,347 @@ def prepare_and_generate(
             )
             return ServiceResult(ServiceStatus.PARTIAL, value=_output(context, completion_error=error))
 
-    has_unsuccessful_refinement = any(not item.accepted for item in context.refinement_rounds)
-    return ServiceResult(
-        ServiceStatus.PARTIAL if has_unsuccessful_refinement else ServiceStatus.SUCCEEDED,
-        value=_output(context),
+    if _remaining(context) <= 0:
+        error = _record_error(
+            context,
+            ServiceErrorCode.GENERATION_TIMEOUT,
+            "The shared generation deadline expired before post-processing.",
+            "post_processing",
+        )
+        return _failure(context, error)
+
+    post_started = time.monotonic()
+    if context.deadline is None or post_started >= context.deadline:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired before post-processing.",
+                "post_processing",
+            ),
+        )
+    try:
+        post_execution = post_process_floor_plan(
+            PostProcessingRequest(
+                context.latest_geometry,
+                context.active_specification,
+            ),
+            config=effective.post_processing,
+            include_details=True,
+        )
+    except PostProcessingConfigurationError as exc:
+        context.stage_records.append(
+            GenerationStageRecord("post_processing", time.monotonic() - post_started, "invalid_configuration")
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.INVALID_CONFIGURATION,
+                "Post-processing configuration is invalid.",
+                "post_processing",
+                exception=exc,
+            ),
+        )
+    except (PostProcessingError, PostProcessingExecutionError) as exc:
+        context.stage_records.append(
+            GenerationStageRecord("post_processing", time.monotonic() - post_started, "failed")
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.POST_PROCESSING_FAILED,
+                "Geometric post-processing failed.",
+                "post_processing",
+                exception=exc,
+            ),
+        )
+    except Exception as exc:
+        context.stage_records.append(
+            GenerationStageRecord("post_processing", time.monotonic() - post_started, "unexpected_failure")
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.INTERNAL_ERROR,
+                "Geometric post-processing failed unexpectedly.",
+                "post_processing",
+                exception=exc,
+            ),
+        )
+    context.post_processing_execution = post_execution
+    post_result = post_execution.result
+    context.stage_records.append(
+        GenerationStageRecord(
+            "post_processing",
+            time.monotonic() - post_started,
+            post_result.status.value,
+        )
     )
+    if post_result.status is not PipelineStatus.SUCCESS:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.POST_PROCESSING_FAILED,
+                "Geometric post-processing did not produce a successful result.",
+                "post_processing",
+            ),
+        )
+    context.final_available_geometry = post_result.floor_plan
+    context.latest_completed_stage = "post_processing"
+    if _remaining(context) <= 0:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired after post-processing.",
+                "opening_generation",
+            ),
+        )
+
+    opening_seed = _next_seed(context)
+    opening_started = time.monotonic()
+    opening_remaining = (context.deadline or opening_started) - opening_started
+    if opening_remaining <= 0:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired before opening generation.",
+                "opening_generation",
+            ),
+        )
+    opening_config = replace(
+        effective.openings,
+        solver=replace(
+            effective.openings.solver,
+            max_time_seconds=min(
+                effective.openings.solver.max_time_seconds,
+                opening_remaining,
+            ),
+            random_seed=opening_seed,
+        ),
+    )
+    opening_call_started = time.monotonic()
+    if context.deadline is None or opening_call_started >= context.deadline:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired before opening generation.",
+                "opening_generation",
+            ),
+        )
+    opening_config = replace(
+        opening_config,
+        solver=replace(
+            opening_config.solver,
+            max_time_seconds=min(
+                opening_config.solver.max_time_seconds,
+                context.deadline - opening_call_started,
+            ),
+        ),
+    )
+    try:
+        opening_execution = generate_openings(
+            OpeningGenerationRequest(context.final_available_geometry),
+            config=opening_config,
+            include_details=True,
+        )
+    except OpeningConfigurationError as exc:
+        context.stage_records.append(
+            GenerationStageRecord("opening_generation", time.monotonic() - opening_started, "invalid_configuration", opening_seed, opening_config.solver)
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.INVALID_CONFIGURATION,
+                "Opening-generation configuration is invalid.",
+                "opening_generation",
+                exception=exc,
+            ),
+        )
+    except OpeningGenerationError as exc:
+        context.stage_records.append(
+            GenerationStageRecord("opening_generation", time.monotonic() - opening_started, "failed", opening_seed, opening_config.solver)
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.OPENING_GENERATION_FAILED,
+                "Opening generation failed.",
+                "opening_generation",
+                exception=exc,
+            ),
+        )
+    except Exception as exc:
+        context.stage_records.append(
+            GenerationStageRecord("opening_generation", time.monotonic() - opening_started, "unexpected_failure", opening_seed, opening_config.solver)
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.INTERNAL_ERROR,
+                "Opening generation failed unexpectedly.",
+                "opening_generation",
+                exception=exc,
+            ),
+        )
+    context.opening_generation_execution = opening_execution
+    opening_result = opening_execution.result
+    context.stage_records.append(
+        GenerationStageRecord(
+            "opening_generation",
+            time.monotonic() - opening_started,
+            opening_result.status.value,
+            opening_seed,
+            opening_config.solver,
+        )
+    )
+    if opening_result.status.has_solution != (opening_result.floor_plan is not None) or not opening_result.solved:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.OPENING_GENERATION_FAILED,
+                "Opening generation did not produce a complete floor plan.",
+                "opening_generation",
+            ),
+        )
+    context.final_available_geometry = opening_result.floor_plan
+    context.latest_completed_stage = "opening_generation"
+    if _remaining(context) <= 0:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired after opening generation.",
+                "architectural_evaluation",
+            ),
+        )
+
+    evaluation_started = time.monotonic()
+    if context.deadline is None or evaluation_started >= context.deadline:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired before architectural evaluation.",
+                "architectural_evaluation",
+            ),
+        )
+    try:
+        evaluation_execution = score_floor_plan(
+            FloorPlanScoringRequest(
+                context.final_available_geometry,
+                context.active_specification,
+            ),
+            config=effective.architectural_evaluation,
+            include_details=True,
+        )
+    except ScoringConfigurationError as exc:
+        context.stage_records.append(
+            GenerationStageRecord("architectural_evaluation", time.monotonic() - evaluation_started, "invalid_configuration")
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.INVALID_CONFIGURATION,
+                "Architectural-evaluation configuration is invalid.",
+                "architectural_evaluation",
+                exception=exc,
+            ),
+        )
+    except FloorPlanScoringError as exc:
+        context.stage_records.append(
+            GenerationStageRecord("architectural_evaluation", time.monotonic() - evaluation_started, "failed")
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.EVALUATION_FAILED,
+                "Architectural evaluation could not complete.",
+                "architectural_evaluation",
+                exception=exc,
+            ),
+        )
+    except Exception as exc:
+        context.stage_records.append(
+            GenerationStageRecord("architectural_evaluation", time.monotonic() - evaluation_started, "unexpected_failure")
+        )
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.INTERNAL_ERROR,
+                "Architectural evaluation failed unexpectedly.",
+                "architectural_evaluation",
+                exception=exc,
+            ),
+        )
+    context.architectural_evaluation = evaluation_execution
+    score_result = evaluation_execution.result
+    ventilation_incomplete = _natural_ventilation_incomplete(evaluation_execution)
+    evaluation_outcome = (
+        "critical_validation_failed"
+        if not score_result.passed_critical
+        else "incomplete"
+        if ventilation_incomplete
+        else "completed"
+    )
+    context.stage_records.append(
+        GenerationStageRecord(
+            "architectural_evaluation",
+            time.monotonic() - evaluation_started,
+            evaluation_outcome,
+        )
+    )
+    if not score_result.passed_critical:
+        context.latest_completed_stage = "architectural_evaluation"
+        error = _record_error(
+            context,
+            ServiceErrorCode.EVALUATION_FAILED,
+            "Critical architectural validation failed.",
+            "architectural_evaluation",
+        )
+        return ServiceResult(
+            ServiceStatus.INVALID_RESULT,
+            value=_output(context, completion_error=error),
+            error=error,
+        )
+    if ventilation_incomplete:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.EVALUATION_FAILED,
+                "Natural-ventilation evaluation did not complete.",
+                "architectural_evaluation",
+            ),
+        )
+    context.latest_completed_stage = "architectural_evaluation"
+    if _remaining(context) <= 0:
+        return _failure(
+            context,
+            _record_error(
+                context,
+                ServiceErrorCode.GENERATION_TIMEOUT,
+                "The shared generation deadline expired during architectural evaluation.",
+                "architectural_evaluation",
+            ),
+        )
+    return ServiceResult(ServiceStatus.SUCCEEDED, value=_output(context))

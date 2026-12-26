@@ -46,8 +46,14 @@ class ServiceResult(Generic[T]):
     error: ServiceError | None = None
 
     def __post_init__(self) -> None:
-        if self.status in {ServiceStatus.SUCCEEDED, ServiceStatus.PARTIAL}:
+        if self.status is ServiceStatus.SUCCEEDED:
             if self.value is None or self.error is not None:
-                raise ValueError("completed service results require a value and no error")
+                raise ValueError("successful service results require a value and no error")
+        elif self.status is ServiceStatus.PARTIAL:
+            if self.value is None:
+                raise ValueError("partial service results require an available value")
+        elif self.status is ServiceStatus.INVALID_RESULT:
+            if self.error is None:
+                raise ValueError("invalid results require a structured error")
         elif self.error is None or self.value is not None:
-            raise ValueError("non-completed service results require an error and no value")
+            raise ValueError("failed service results require an error and no value")

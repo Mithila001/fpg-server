@@ -17,6 +17,12 @@ from fpg_core.floor_plan_preprocessing.contracts import (
     PreparedGenerationInput,
     RequestedRoom,
 )
+from fpg_core.floor_plan_openings.config import FloorPlanOpeningsConfig
+from fpg_core.floor_plan_openings.contracts import OpeningGenerationExecution
+from fpg_core.floor_plan_post_processing.config import FloorPlanPostProcessingConfig
+from fpg_core.floor_plan_post_processing.contracts import PostProcessingExecution
+from fpg_core.floor_plan_scoring.config import FloorPlanScoringConfig
+from fpg_core.floor_plan_scoring.contracts import FloorPlanScoringExecution
 from fpg_core.floor_plan_solver.config import FloorPlanSolverConfig
 from fpg_core.floor_plan_solver.contracts import FloorPlanSolveExecution
 
@@ -41,6 +47,9 @@ class EffectiveGenerationConfiguration:
     preprocessing: PreprocessingConfig
     initial_solver: FloorPlanSolverConfig
     refinement_solver: FloorPlanSolverConfig
+    post_processing: FloorPlanPostProcessingConfig
+    openings: FloorPlanOpeningsConfig
+    architectural_evaluation: FloorPlanScoringConfig
     execution: ExecutionConfiguration
 
 
@@ -50,6 +59,7 @@ class GenerationStageRecord:
     duration_seconds: float
     outcome: str
     seed: int | None = None
+    solver_configuration: object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,8 +81,8 @@ class RefinementRoundRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class IntermediateGenerationResult:
-    """Generation-stage output, not a fully evaluated architectural result."""
+class GenerationResult:
+    """Complete internal generation result, including all Core stage details."""
 
     request: FloorPlanGenerationInput
     preprocessing: PreprocessingExecution
@@ -83,6 +93,11 @@ class IntermediateGenerationResult:
     initial_successful_geometry: FloorPlan
     refinement_rounds: tuple[RefinementRoundRecord, ...]
     latest_successful_geometry: FloorPlan
+    post_processing: PostProcessingExecution | None
+    opening_generation: OpeningGenerationExecution | None
+    architectural_evaluation: FloorPlanScoringExecution | None
+    final_available_floor_plan: FloorPlan
+    latest_completed_stage: str
     effective_configuration: EffectiveGenerationConfiguration
     base_seed: int
     stage_records: tuple[GenerationStageRecord, ...]
@@ -90,7 +105,11 @@ class IntermediateGenerationResult:
     deadline_monotonic: float
     structured_errors: tuple[ServiceError, ...]
     deadline_notes: tuple[str, ...]
+    warnings: tuple[str, ...]
     completion_error: ServiceError | None = None
+
+
+IntermediateGenerationResult = GenerationResult
 
 
 __all__ = [
@@ -98,6 +117,7 @@ __all__ = [
     "FloorLimits",
     "FloorPlanGenerationInput",
     "GenerationStageRecord",
+    "GenerationResult",
     "IntermediateGenerationResult",
     "RefinementRoundRecord",
     "RequestedRoom",

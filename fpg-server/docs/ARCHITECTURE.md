@@ -4,7 +4,7 @@ The server is currently a small FastAPI application. `app/main.py` configures CO
 
 FPG Core 0.3.0 remains a declared package dependency and is imported by the direct Python service modules. The previous generation job manager, worker processes, SQLite store, generation HTTP API and SSE contract were removed. The current services do not require startup initialization.
 
-The service foundation is organized under `app/services/spatial` and `app/services/floor_plan`; shared result and error types are in `app/services/contracts.py`. Spatial preparation uses Core's buildable-land and usable-land APIs. Floor-plan generation preprocesses requirements, solves directly and iteratively refines with profile B. Post-processing, opening generation and architectural evaluation are not yet connected.
+The service foundation is organized under `app/services/spatial` and `app/services/floor_plan`; shared result and error types are in `app/services/contracts.py`. Spatial preparation uses Core's buildable-land and usable-land APIs. Floor-plan generation preprocesses requirements, solves directly, iteratively refines with profile B, post-processes geometry, generates openings and runs Core's configured architectural evaluation. The direct Python services are not exposed as HTTP routes.
 
 `app/config/server.toml` owns spatial policies and execution defaults. `app/configuration.py` combines those with FPG Core's public generation defaults using Core's public decoder and validator. The aggregate may contain Core's candidate configuration fields as part of Core's own schema; the server foundation does not expose or invoke candidate functionality.
 
