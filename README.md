@@ -53,7 +53,7 @@ No separate database service or Docker installation is required for local develo
 Clone the repository:
 
 ```sh
-git clone -b main https://github.com/Mithila001/fpg-server.git
+git clone -b v0-1-0 https://github.com/Mithila001/fpg-server.git
 cd fpg-server
 ```
 
