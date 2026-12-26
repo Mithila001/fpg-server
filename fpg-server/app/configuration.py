@@ -53,11 +53,13 @@ def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> None:
             base[key] = value
 
 
-def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
+def _read_configuration(path: str | Path | None) -> dict[str, Any]:
     source = Path(path) if path is not None else Path(str(files("app").joinpath("config/server.toml")))
     with source.open("rb") as stream:
-        raw = tomllib.load(stream)
+        return tomllib.load(stream)
 
+
+def _spatial_configuration(raw: dict[str, Any]) -> SpatialConfiguration:
     spatial_raw = raw["spatial"]
     setbacks = spatial_raw["setbacks"]
     integer_values = {
@@ -95,8 +97,24 @@ def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
         usable_land_constraints=UsableLandConstraints(**usable),
         validation_limits=ValidationLimits(**limits),
     )
-    spatial = SpatialConfiguration(spatial_raw["project_units_per_meter"], buildable_space)
+    from fpg_core.buildable_land.api import BuildableLandConfig
+    from fpg_core.usable_land.api import UsableLandConfig
 
+    if limits["minimum_vertex_count"] < 4:
+        raise ValueError("minimum_vertex_count must be at least 4")
+    BuildableLandConfig(profile, buildable_space.validation_limits)
+    UsableLandConfig.from_constraints(buildable_space.usable_land_constraints)
+    return SpatialConfiguration(spatial_raw["project_units_per_meter"], buildable_space)
+
+
+def load_spatial_configuration(path: str | Path | None = None) -> SpatialConfiguration:
+    return _spatial_configuration(_read_configuration(path))
+
+
+def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
+    raw = _read_configuration(path)
+    spatial = _spatial_configuration(raw)
+    buildable_space = spatial.buildable_space
     core_document = copy.deepcopy(default_generation_document())
     overrides = raw.get("computational", {})
     if not isinstance(overrides, dict):
@@ -121,11 +139,11 @@ def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
         execution.maximum_refinement_rounds,
     )):
         raise ValueError("execution counts and time budget must be integers")
-    if execution.total_time_budget_seconds <= 0 or execution.maximum_initial_solving_attempts <= 0:
+    if not 1 <= execution.total_time_budget_seconds <= 120 or not 1 <= execution.maximum_initial_solving_attempts <= 5:
         raise ValueError("execution time budget and attempt count must be positive")
-    if not 1 <= execution.minimum_hallway_count <= execution.maximum_hallway_count:
+    if not 1 <= execution.minimum_hallway_count <= execution.maximum_hallway_count <= 4:
         raise ValueError("hallway count range is invalid")
-    if execution.maximum_refinement_rounds < 0:
+    if not 0 <= execution.maximum_refinement_rounds <= 5:
         raise ValueError("maximum_refinement_rounds must be non-negative")
     if execution.refinement_profile not in {"A", "B"}:
         raise ValueError("refinement_profile must be A or B")

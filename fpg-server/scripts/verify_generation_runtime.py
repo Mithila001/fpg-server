@@ -40,6 +40,10 @@ def main() -> None:
     seeds.append(opening_stage.seed)
     assert len(seeds) == len(set(seeds))
     assert all(1 <= seed <= 2**31 - 1 for seed in seeds)
+    assert all(item.config.solver.random_seed == item.seed for item in output.initial_attempts)
+    assert all(item.config.solver.random_seed == item.seed for item in output.refinement_rounds)
+    assert opening_stage.solver_configuration.random_seed == opening_stage.seed
+    assert output.elapsed_seconds < config.total_time_budget_seconds
     assert all(item.duration_seconds >= 0 for item in output.stage_records)
 
     print(

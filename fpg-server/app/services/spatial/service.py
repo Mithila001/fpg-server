@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import tomllib
+
 from fpg_core.buildable_land.api import (
     BuildableLandConfig,
     BuildableLandConfigurationError,
@@ -20,7 +23,7 @@ from fpg_core.usable_land.api import (
     find_usable_land,
 )
 
-from app.configuration import load_configuration
+from app.configuration import load_spatial_configuration
 from app.services.contracts import (
     ServiceError,
     ServiceErrorCode,
@@ -29,6 +32,7 @@ from app.services.contracts import (
 )
 from app.services.spatial.contracts import SpatialPreparationInput, SpatialPreparationOutput
 
+logger = logging.getLogger(__name__)
 
 _INVALID_GEOMETRY_CODES = {
     BuildableSpaceErrorCode.INVALID_REQUEST,
@@ -56,6 +60,17 @@ def prepare_spatial(
     request: SpatialPreparationInput,
 ) -> ServiceResult[SpatialPreparationOutput]:
     """Calculate buildable land and its best road-aligned usable rectangle."""
+    try:
+        return _prepare_spatial(request)
+    except Exception:
+        logger.exception("Spatial preparation failed unexpectedly")
+        return ServiceResult(
+            ServiceStatus.FAILED,
+            error=ServiceError(ServiceErrorCode.INTERNAL_ERROR, "Spatial preparation failed unexpectedly.", stage="spatial"),
+        )
+
+
+def _prepare_spatial(request: SpatialPreparationInput) -> ServiceResult[SpatialPreparationOutput]:
     if not isinstance(request, SpatialPreparationInput):
         return ServiceResult(
             ServiceStatus.INVALID_INPUT,
@@ -67,8 +82,8 @@ def prepare_spatial(
         )
 
     try:
-        configuration = load_configuration()
-    except Exception:
+        spatial = load_spatial_configuration()
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError, ValueError, BuildableLandConfigurationError, UsableLandConfigurationError):
         return ServiceResult(
             ServiceStatus.INVALID_CONFIGURATION,
             error=ServiceError(
@@ -78,7 +93,6 @@ def prepare_spatial(
             ),
         )
 
-    spatial = configuration.spatial
     buildable_config = BuildableLandConfig(
         setback_profile=spatial.buildable_space.active_profile,
         validation_limits=spatial.buildable_space.validation_limits,
@@ -137,6 +151,7 @@ def prepare_spatial(
             ),
         )
     except Exception:
+        logger.exception("Buildable-land calculation failed unexpectedly")
         return ServiceResult(
             ServiceStatus.FAILED,
             error=ServiceError(
@@ -191,6 +206,16 @@ def prepare_spatial(
             ),
         )
     except UsableLandError as exc:
+        if exc.code is BuildableSpaceErrorCode.SEARCH_LIMIT_EXCEEDED:
+            return ServiceResult(
+                ServiceStatus.UNSUCCESSFUL,
+                error=ServiceError(
+                    ServiceErrorCode.SPATIAL_SEARCH_LIMIT_EXCEEDED,
+                    "Usable-land search exceeds the configured limit.",
+                    stage="usable_land",
+                    details=_diagnostic(exc, buildable_duration, "usable_land"),
+                ),
+            )
         return ServiceResult(
             ServiceStatus.FAILED,
             error=ServiceError(
@@ -201,6 +226,7 @@ def prepare_spatial(
             ),
         )
     except Exception:
+        logger.exception("Usable-land calculation failed unexpectedly")
         return ServiceResult(
             ServiceStatus.FAILED,
             error=ServiceError(

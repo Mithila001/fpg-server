@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from fpg_core.config import FpgCoreConfig
-from fpg_core.domain import FloorWidthAlignment, Point, Polygon, RoomType, RoadAttachment, RoadRole, RoadType
+from fpg_core.domain import Point, Polygon, RoomType, RoadAttachment, RoadRole, RoadType
+from fpg_core.usable_land.transform import RoadAlignedTransform
 from fpg_core.floor_plan_preprocessing.contracts import RequestedRoom
 
-from app.configuration import load_configuration
+from app.configuration import load_configuration, load_spatial_configuration
+from app.services.contracts import ServiceStatus
+from app.services.spatial.service import prepare_spatial
 from app.services.floor_plan.contracts import FloorLimits, FloorPlanGenerationInput
 from app.services.spatial.contracts import SpatialPreparationInput
 
@@ -41,6 +45,24 @@ def main() -> None:
             pass
         else:
             raise AssertionError("invalid execution configuration was accepted")
+        spatial_config = load_spatial_configuration(invalid)
+        land = Polygon((Point(0, 0), Point(300, 0), Point(300, 240), Point(0, 240)))
+        request = SpatialPreparationInput(land, (RoadAttachment(0, RoadRole.MAIN_ENTRY, RoadType.MAIN_ROAD),))
+        with patch("app.services.spatial.service.load_spatial_configuration", return_value=spatial_config):
+            assert prepare_spatial(request).status is ServiceStatus.SUCCEEDED
+        defaults = Path("app/config/server.toml").read_text(encoding="utf-8")
+        for old, new in (("total_time_budget_seconds = 120", "total_time_budget_seconds = 121"),
+                         ("maximum_initial_solving_attempts = 5", "maximum_initial_solving_attempts = 6"),
+                         ("maximum_hallway_count = 4", "maximum_hallway_count = 5"),
+                         ("maximum_refinement_rounds = 5", "maximum_refinement_rounds = 6")):
+            assert old in defaults
+            invalid.write_text(defaults.replace(old, new), encoding="utf-8")
+            try:
+                load_configuration(invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"invalid execution bound accepted: {new}")
 
     polygon = Polygon((Point(0, 0), Point(100, 0), Point(100, 100), Point(0, 100)))
     spatial = SpatialPreparationInput(
@@ -51,13 +73,12 @@ def main() -> None:
         FloorLimits(70, 90),
         "4:3",
         (RequestedRoom(RoomType.BEDROOM, requested_size="medium"),),
-        Point(10, 20),
-        FloorWidthAlignment.PARALLEL_TO_ENTRY_ROAD,
+        RoadAlignedTransform(Point(10, 20), (1, 0), (0, 1)),
     )
     request = generation.to_core_request()
     assert request.floor_limits.max_width == 70
     assert request.floor_limits.max_length == 90
-    assert generation.placement_origin == Point(10, 20)
+    assert generation.placement.origin == Point(10, 20)
     print("Configuration and service-contract checks: OK")
 
 

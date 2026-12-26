@@ -19,6 +19,7 @@ class ServiceErrorCode(StrEnum):
     INVALID_INPUT = "INVALID_INPUT"
     INVALID_CONFIGURATION = "INVALID_CONFIGURATION"
     NO_BUILDABLE_SPACE = "NO_BUILDABLE_SPACE"
+    SPATIAL_SEARCH_LIMIT_EXCEEDED = "SPATIAL_SEARCH_LIMIT_EXCEEDED"
     INFEASIBLE_REQUIREMENTS = "INFEASIBLE_REQUIREMENTS"
     ATTEMPTS_EXHAUSTED = "ATTEMPTS_EXHAUSTED"
     GENERATION_TIMEOUT = "GENERATION_TIMEOUT"
@@ -49,11 +50,7 @@ class ServiceResult(Generic[T]):
         if self.status is ServiceStatus.SUCCEEDED:
             if self.value is None or self.error is not None:
                 raise ValueError("successful service results require a value and no error")
-        elif self.status is ServiceStatus.PARTIAL:
-            if self.value is None:
-                raise ValueError("partial service results require an available value")
-        elif self.status is ServiceStatus.INVALID_RESULT:
-            if self.error is None:
-                raise ValueError("invalid results require a structured error")
-        elif self.error is None or self.value is not None:
-            raise ValueError("failed service results require an error and no value")
+        elif self.error is None:
+            raise ValueError("non-successful service results require a structured error")
+        elif self.status is ServiceStatus.PARTIAL and self.value is None:
+            raise ValueError("partial service results require an available value")

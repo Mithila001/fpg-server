@@ -23,7 +23,7 @@ python -m scripts.smoke_startup
 
 Server-owned spatial and execution defaults are in `app/config/server.toml`. Computational settings start from FPG Core's public generation defaults and are decoded and validated through Core's public configuration API; server overrides can be placed in the `[computational]` table. Core configuration is loaded for validation, but neither service pipeline is run at startup.
 
-Run `python -m scripts.check_foundation` for the lightweight configuration and service-contract self-check. Spatial inputs use Core polygon and road-attachment types. Floor-plan inputs mirror Core preprocessing and may carry optional floor placement origin and width alignment without requiring a spatial preparation result.
+Run `python -m scripts.check_foundation` for the lightweight configuration and service-contract self-check. Spatial inputs use Core polygon and road-attachment types. Floor-plan inputs mirror Core preprocessing and may carry an optional floor-local-to-world placement transform without requiring a spatial preparation result.
 
 Call the spatial service directly with `app.services.spatial.service.prepare_spatial(SpatialPreparationInput(...))`. It returns Core's buildable and usable results, geometric details, placement transform and duration in the shared service result contract. Run `python -m scripts.check_spatial_service` to verify the service independently.
 

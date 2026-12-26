@@ -10,9 +10,9 @@ def representative_spatial_input() -> SpatialPreparationInput:
     boundary = Polygon(
         (
             Point(0, 0),
-            Point(320, 0),
-            Point(320, 240),
-            Point(0, 240),
+            Point(192, 256),
+            Point(0, 400),
+            Point(-192, 144),
         )
     )
     return SpatialPreparationInput(
@@ -26,15 +26,13 @@ def representative_generation_input(
 ) -> FloorPlanGenerationInput:
     if spatial is None:
         floor_limits = FloorLimits(max_width=160, max_length=120)
-        placement_origin = Point(0, 0)
-        alignment = None
+        placement = None
     else:
         floor_limits = FloorLimits(
             max_width=spatial.floor_width,
             max_length=spatial.floor_length,
         )
-        placement_origin = spatial.placement_origin
-        alignment = spatial.floor_width_alignment
+        placement = spatial.placement
 
     rooms = tuple(
         RequestedRoom(room_type, id=room_id, requested_size="medium")
@@ -49,6 +47,5 @@ def representative_generation_input(
         floor_limits,
         "4:3",
         rooms,
-        placement_origin,
-        alignment,
+        placement,
     )

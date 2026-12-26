@@ -1,5 +1,7 @@
 """Simulate a caller coordinating the independent spatial and generation services."""
 
+import math
+from fpg_core.domain import Point
 from app.services.contracts import ServiceStatus
 from app.services.floor_plan.service import prepare_and_generate
 from app.services.spatial.service import prepare_spatial
@@ -23,8 +25,7 @@ def main() -> None:
 
     assert generation_request.floor_limits.max_width == spatial.floor_width
     assert generation_request.floor_limits.max_length == spatial.floor_length
-    assert generation_request.placement_origin == spatial.placement_origin
-    assert generation_request.floor_width_alignment is spatial.floor_width_alignment
+    assert generation_request.placement == spatial.placement
     assert generated.request is generation_request
     assert generated.post_processing is not None
     assert generated.post_processing.result.status.value == "success"
@@ -32,12 +33,24 @@ def main() -> None:
     assert generated.opening_generation.result.solved
     assert generated.architectural_evaluation is not None
     assert generated.architectural_evaluation.result.passed_critical
+    transform = generation_request.placement
+    assert math.isclose(transform.x_axis[0] * transform.y_axis[1] - transform.x_axis[1] * transform.y_axis[0], 1.0, abs_tol=1e-7)
+    for point in generated.final_available_floor_plan.boundary.points:
+        world = transform.to_world_point(point)
+        local = transform.to_local_point(world)
+        assert -1e-6 <= local.x <= spatial.floor_width + 1e-6
+        assert -1e-6 <= local.y <= spatial.floor_length + 1e-6
+    assert transform.to_world_point(Point(0, 0)) == transform.origin
     hallway_count = sum(
         room.room_type.value == "hallway"
         for room in generated.initial_successful_geometry.rooms
     )
     execution = generated.effective_configuration.execution
     assert execution.minimum_hallway_count <= hallway_count <= execution.maximum_hallway_count
+    assert generated.elapsed_seconds < execution.total_time_budget_seconds
+    assert all(item.config.solver.random_seed == item.seed for item in generated.initial_attempts)
+    assert all(item.config.solver.random_seed == item.seed for item in generated.refinement_rounds)
+    assert next(item for item in generated.stage_records if item.stage == "opening_generation").seed is not None
     print(
         "Combined services: "
         f"usable={spatial.floor_width}x{spatial.floor_length} units, "
