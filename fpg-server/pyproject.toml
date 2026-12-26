@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 dependencies = [
   "fastapi==0.135.1",
   "uvicorn==0.35.0",
-  "fpg-core @ git+https://github.com/Mithila001/fpg-core.git@11b4616d46ebd36a6ca68c941393636f5babf907",
+  "fpg-core @ https://github.com/Mithila001/fpg-core/releases/download/v0.3.0/fpg_core-0.3.0-py3-none-any.whl",
 ]
 
 [tool.setuptools.packages.find]
