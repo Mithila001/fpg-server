@@ -7,7 +7,7 @@
 [![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 ![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-FPG App is an early-stage project for residential floor-plan planning. The client workspace remains available, while the server is in a transitional reset before its FPG Core 0.3.0 integration. Computational backend functionality is currently unavailable.
+FPG App is an early-stage project for residential floor-plan planning. The client workspace remains available. The FastAPI surface currently provides health and readiness only; server-owned spatial preparation and floor-plan solving/refinement are available as direct Python services while later generation stages and HTTP integration remain pending.
 
 The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
@@ -24,11 +24,11 @@ The application is built for early-stage residential planning, rather than repla
 ## What it does
 
 - Explore the browser workspace for land and room planning.
-- The backend currently provides application health and readiness endpoints only.
+- The HTTP backend provides health and readiness endpoints. The server also has independently callable Python services for spatial preparation and initial floor-plan solving/refinement.
 
 ## How it works
 
-The former computational pipeline was removed as part of the backend reset. FPG Core 0.3.0 remains a dependency, and its direct integration will be developed in a later phase.
+The former computational pipeline was removed as part of the backend reset. The current service foundation uses FPG Core 0.3.0 for spatial preparation, requirements preprocessing, direct solving and refinement. Post-processing, openings, evaluation and HTTP integration are later phases.
 
 ## Project structure
 
@@ -121,11 +121,11 @@ npm run dev
 | Interactive API documentation | [http://localhost:8000/docs](http://localhost:8000/docs) |
 | Server readiness | [http://localhost:8000/ready](http://localhost:8000/ready) |
 
-Open the client workspace in your browser. Floor-plan computation is currently unavailable while the server is prepared for the Core 0.3.0 integration.
+Open the client workspace in your browser. The client workflow is not yet connected to the in-process server services.
 
 ## Configuration and documentation
 
-The server needs no database. Its local CORS defaults allow the client development server on port 5173. The service foundation owns spatial and execution defaults in TOML and uses FPG Core's public computational defaults; computation remains unavailable until later integration.
+The server needs no database. Its local CORS defaults allow the client development server on port 5173. The service foundation owns spatial and execution defaults in TOML and uses FPG Core's public computational defaults; complete architectural generation remains under development.
 
 - [Server architecture](fpg-server/docs/ARCHITECTURE.md)
 - [Current server HTTP API](fpg-server/docs/API.md)
@@ -134,7 +134,7 @@ The server needs no database. Its local CORS defaults allow the client developme
 
 ## Current limitations
 
-The server currently exposes only health, readiness and generated API documentation. The client and server are temporarily incompatible for computational workflows. The Core 0.3.0 backend integration will restore computational functionality in a later phase.
+The server currently exposes only health, readiness and generated API documentation. Its direct Python services cover spatial preparation and solving/refinement; the client is not yet connected, and the remaining generation stages are pending.
 
 ## License
 

@@ -10,4 +10,4 @@ The transitional server exposes only:
 
 Request validation errors use `{ "code": "invalid_request", "message": "The request is invalid." }`. HTTP errors use the same shape; unexpected server errors return a generic message without exposing internal details.
 
-No floor-plan generation or buildable-space computation endpoints are available until the Core 0.3.0 integration phase.
+No floor-plan generation or buildable-space computation HTTP endpoints are currently available. Those capabilities can be called directly through the server's Python service modules.

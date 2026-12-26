@@ -1,0 +1,177 @@
+"""Controlled checks for retries, inventory, seeds, deadlines and refinement."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fpg_core.domain import (
+    ExecutionMetadata,
+    FeatureExecution,
+    FloorPlan,
+    FloorPlanGenerationSpec,
+    FloorPlanRoom,
+    FloorSpec,
+    HallwayRoomCountRange,
+    Point,
+    Polygon,
+    RoomId,
+    RoomSizeSpec,
+    RoomSpec,
+    RoomType,
+)
+from fpg_core.floor_plan_solver.contracts import FloorPlanSolveResult, SolverStatus
+
+from app.configuration import load_configuration
+from app.services.contracts import ServiceErrorCode, ServiceStatus
+from app.services.floor_plan.contracts import (
+    FloorLimits,
+    FloorPlanGenerationInput,
+)
+from app.services.floor_plan import service
+
+
+def fixture_preprocessing():
+    boundary = Polygon((Point(0, 0), Point(100, 0), Point(100, 80), Point(0, 80)))
+    room_types = (
+        ("bedroom_1", RoomType.BEDROOM),
+        ("hallway_1", RoomType.HALLWAY),
+        ("hallway_2", RoomType.HALLWAY),
+        ("hallway_3", RoomType.HALLWAY),
+        ("hallway_4", RoomType.HALLWAY),
+    )
+    rooms = tuple(
+        RoomSpec(
+            RoomId(room_id),
+            room_type,
+            room_id,
+            RoomSizeSpec(10, 30, 100, 900),
+        )
+        for room_id, room_type in room_types
+    )
+    specification = FloorPlanGenerationSpec(FloorSpec(100, 80), rooms, ())
+    prepared = SimpleNamespace(
+        generation_spec=specification,
+        candidate_grid=None,
+        hallway_room_count_range=HallwayRoomCountRange(maximum=4, minimum=1),
+    )
+    return SimpleNamespace(result=prepared, details=SimpleNamespace(normalizations=()), metadata=ExecutionMetadata(True, 0.01))
+
+
+def solved_plan() -> FloorPlan:
+    boundary = Polygon((Point(0, 0), Point(100, 0), Point(100, 80), Point(0, 80)))
+    room_boundary = Polygon((Point(0, 0), Point(10, 0), Point(10, 10), Point(0, 10)))
+    rooms = [
+        FloorPlanRoom(RoomId("bedroom_1"), RoomType.BEDROOM, "Bedroom", room_boundary),
+        FloorPlanRoom(RoomId("hallway_2"), RoomType.HALLWAY, "Hallway 2", room_boundary),
+    ]
+    return FloorPlan(boundary, rooms)
+
+
+def execution(status: SolverStatus, plan: FloorPlan | None):
+    result = FloorPlanSolveResult(status, plan, "test", status.value)
+    return FeatureExecution(result, None, ExecutionMetadata(True, 0.02))
+
+
+def invoke(fake_solver, *, config=None, clock=None):
+    configured = config or load_configuration()
+    request = FloorPlanGenerationInput(
+        FloorLimits(100, 80),
+        "4:3",
+        (),
+        Point(20, 30),
+    )
+    with (
+        patch.object(service, "load_configuration", return_value=configured),
+        patch.object(service, "prepare_generation_input", return_value=fixture_preprocessing()),
+        patch.object(service, "generate_floor_plan", side_effect=fake_solver),
+        patch.object(service.secrets, "randbelow", return_value=100),
+    ):
+        if clock is None:
+            return service.prepare_and_generate(request)
+        with patch.object(service.time, "monotonic", side_effect=clock):
+            return service.prepare_and_generate(request)
+
+
+def main() -> None:
+    config = load_configuration()
+    capped = service._stage_config(
+        config.computational.floor_plan_solver.initial,
+        remaining_seconds=0.125,
+        seed=123,
+    )
+    assert capped.solver.max_time_seconds == 0.125
+    assert capped.solver.random_seed == 123
+
+    calls = []
+    plan = solved_plan()
+
+    def retry_then_refine(request, *, config, include_details):
+        calls.append((request, config, include_details))
+        if config.name == "initial_generation" and len([x for x in calls if x[1].name == config.name]) == 1:
+            return execution(SolverStatus.UNKNOWN, None)
+        if config.name == "initial_generation":
+            return execution(SolverStatus.FEASIBLE, plan)
+        assert config.name == "refinement_b"
+        assert request.existing_floor_plan is plan
+        assert sum(room.room_type is RoomType.HALLWAY for room in request.specification.rooms) == 1
+        return execution(SolverStatus.UNKNOWN, None)
+
+    result = invoke(retry_then_refine, config=config)
+    assert result.status is ServiceStatus.PARTIAL
+    output = result.value
+    assert output is not None
+    assert len(output.initial_attempts) == 2
+    assert len(output.refinement_rounds) == 5
+    assert output.initial_successful_geometry is plan
+    assert output.latest_successful_geometry is plan
+    assert sum(room.room_type is RoomType.HALLWAY for room in output.active_specification.rooms) == 1
+    assert output.effective_configuration.preprocessing.max_hallway_room_count == 4
+    assert output.effective_configuration.initial_solver.hallway_count_range == (1, 4)
+    assert output.effective_configuration.refinement_solver.hallway_count_range is None
+    seeds = [item.seed for item in output.initial_attempts] + [item.seed for item in output.refinement_rounds]
+    assert len(seeds) == len(set(seeds)) == 7
+    assert all(1 <= seed <= 2**31 - 1 for seed in seeds)
+    assert all(item.execution.result.status is SolverStatus.UNKNOWN for item in output.refinement_rounds)
+    assert output.deadline_notes
+
+    def incomplete_refinement(request, *, config, include_details):
+        if config.name == "initial_generation":
+            return execution(SolverStatus.FEASIBLE, plan)
+        return execution(SolverStatus.FEASIBLE, None)
+
+    incomplete = invoke(incomplete_refinement, config=config)
+    assert incomplete.status is ServiceStatus.PARTIAL
+    assert incomplete.value is not None
+    assert incomplete.value.latest_successful_geometry is plan
+    assert incomplete.value.completion_error is not None
+    assert incomplete.value.completion_error.code is ServiceErrorCode.INTERNAL_ERROR
+
+    infeasible = invoke(lambda *a, **k: execution(SolverStatus.INFEASIBLE, None), config=config)
+    assert infeasible.status is ServiceStatus.UNSUCCESSFUL
+    assert infeasible.error is not None
+    assert infeasible.error.code is ServiceErrorCode.INFEASIBLE_REQUIREMENTS
+    assert len(infeasible.error.details["attempts"]) == 1
+
+    exhausted = invoke(lambda *a, **k: execution(SolverStatus.UNKNOWN, None), config=config)
+    assert exhausted.status is ServiceStatus.UNSUCCESSFUL
+    assert exhausted.error is not None
+    assert exhausted.error.code is ServiceErrorCode.ATTEMPTS_EXHAUSTED
+    assert len(exhausted.error.details["attempts"]) == 5
+
+    short_execution = replace(config.execution, total_time_budget_seconds=1)
+    short_config = replace(config, execution=short_execution)
+    timed_out = invoke(
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("solver must not run")),
+        config=short_config,
+        clock=[0, 0, 0, 2, 2, 2],
+    )
+    assert timed_out.status is ServiceStatus.UNSUCCESSFUL
+    assert timed_out.error is not None
+    assert timed_out.error.code is ServiceErrorCode.GENERATION_TIMEOUT
+    print("Controlled generation-service checks: OK")
+
+
+if __name__ == "__main__":
+    main()

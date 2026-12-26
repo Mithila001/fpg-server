@@ -1,6 +1,6 @@
 # FPG Server
 
-FPG Server is a minimal FastAPI foundation for the upcoming FPG Core 0.3.0 integration. Floor-plan computation and related APIs are intentionally unavailable during this transition. The Core dependency remains declared but is not imported or initialized by the application.
+FPG Server keeps a minimal FastAPI host with health and readiness endpoints. Spatial preparation and floor-plan preprocessing, direct solving and refinement are also available as independent Python services; they are not yet exposed over HTTP. Post-processing, opening generation and architectural evaluation are later phases.
 
 ## Run locally
 
@@ -27,6 +27,8 @@ Run `python -m scripts.check_foundation` for the lightweight configuration and s
 
 Call the spatial service directly with `app.services.spatial.service.prepare_spatial(SpatialPreparationInput(...))`. It returns Core's buildable and usable results, geometric details, placement transform and duration in the shared service result contract. Run `python -m scripts.check_spatial_service` to verify the service independently.
 
-Run `docker compose up --build` to build and start the API container. No database, profile file, Core computation, or background worker is required at startup.
+Call floor-plan generation directly with `app.services.floor_plan.service.prepare_and_generate(FloorPlanGenerationInput(...))`. The service uses one cooperative deadline for preprocessing, initial solving and profile B refinement, and returns an intermediate result for later Phase 4 stages. Core configuration validation, preprocessing, solver model preparation and result extraction are synchronous and cannot be interrupted; each CP-SAT search limit is capped by the remaining deadline. Run `python -m scripts.check_generation_service` for controlled retry, hallway, seed, deadline and refinement checks.
+
+Run `docker compose up --build` to build and start the API container. No database or background worker is required at startup; service configuration and Core configuration validation occur when a Python service is called.
 
 See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current transitional state.
