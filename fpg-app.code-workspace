@@ -1,0 +1,45 @@
+{
+  "folders": [
+    {
+      "name": "FPG App",
+      "path": "."
+    },
+    {
+      "name": "FPG Server",
+      "path": "fpg-server"
+    },
+    {
+      "name": "FPG Client",
+      "path": "fpg-client"
+    }
+  ],
+  "settings": {
+    "python.terminal.activateEnvironment": false,
+    "python.terminal.activateEnvInCurrentTerminal": false,
+    "python-envs.terminal.autoActivationType": "off",
+    "terminal.integrated.profiles.windows": {
+      "FPG PowerShell": {
+        "source": "PowerShell",
+        "args": [
+          "-NoExit",
+          "-Command",
+          "if ((Get-Location).Path -eq '${workspaceFolder:FPG Server}') { & './.venv/Scripts/Activate.ps1' }"
+        ]
+      }
+    },
+    "terminal.integrated.defaultProfile.windows": "FPG PowerShell",
+    "search.exclude": {
+      "**/.venv": true,
+      "**/node_modules": true,
+      "**/dist": true
+    }
+  },
+  "extensions": {
+    "recommendations": [
+      "ms-python.python",
+      "ms-python.vscode-pylance",
+      "dbaeumer.vscode-eslint",
+      "bradlc.vscode-tailwindcss"
+    ]
+  }
+}
