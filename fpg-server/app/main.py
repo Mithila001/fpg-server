@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 def error_response(status: int, code: str, message: str):
     return JSONResponse(
         status_code=status,
-        content={"code": code, "message": message, "stage": None},
+        content={"code": code, "message": message},
     )
 
 
