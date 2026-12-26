@@ -25,6 +25,8 @@ Server-owned spatial and execution defaults are in `app/config/server.toml`. Com
 
 Run `python -m scripts.check_foundation` for the lightweight configuration and service-contract self-check. Spatial inputs use Core polygon and road-attachment types. Floor-plan inputs mirror Core preprocessing and may carry optional floor placement origin and width alignment without requiring a spatial preparation result.
 
+Call the spatial service directly with `app.services.spatial.service.prepare_spatial(SpatialPreparationInput(...))`. It returns Core's buildable and usable results, geometric details, placement transform and duration in the shared service result contract. Run `python -m scripts.check_spatial_service` to verify the service independently.
+
 Run `docker compose up --build` to build and start the API container. No database, profile file, Core computation, or background worker is required at startup.
 
 See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current transitional state.
