@@ -13,7 +13,4 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["app", "app.config", "app.database", "app.generation"]
-
-[tool.setuptools.package-data]
-app = ["data/p02a_profile.json"]
+include = ["app"]

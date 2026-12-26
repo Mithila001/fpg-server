@@ -1,21 +1,26 @@
 # FPG Server
 
-FPG Server calculates buildable land and asynchronously generates residential floor plans with FPG Core. All coordinates and lengths use project units: 10 units equal one meter.
+FPG Server is a minimal FastAPI foundation for the upcoming FPG Core 0.3.0 integration. Floor-plan computation and related APIs are intentionally unavailable during this transition. The Core dependency remains declared but is not imported or initialized by the application.
 
-## Run
+## Run locally
 
-Use Python 3.11 and Git, then install the project and start a single Uvicorn process:
+Use Python 3.11 or newer from the `fpg-server/` directory:
 
 ```sh
 python -m pip install .
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+The application exposes `/health`, `/ready`, and FastAPI's generated `/docs` and `/openapi.json`. Check startup with:
+
+```sh
 python -m scripts.smoke_startup
 ```
 
-The retained `scripts.verify_phase2` tool checks research parity and lifecycle behavior; run it only when Phase 2 evaluation is authorized.
+## Configuration and deployment
 
-Alternatively run `docker compose up --build`. Compose stores the fresh SQLite database in a named volume and exposes port 8001 by default. `/health` checks process liveness; `/ready` checks startup, worker tasks, and SQLite. Do not run multiple Uvicorn processes against the same queue.
+`FPG_CORS_ORIGINS` is a comma-separated list of browser origins. Its local default allows the Vite development server on port 5173. Docker Compose also reads `FPG_HOST_PORT` (default `8001`), `FPG_CPU_LIMIT` (default `2`) and `FPG_MEMORY_LIMIT` (default `4g`).
 
-Set deployment variables from [.env.example](.env.example) in the environment or Compose. Algorithm settings are held separately in [the research profile](app/data/p02a_profile.json).
+Run `docker compose up --build` to build and start the API container. No database, profile file, Core computation, or background worker is required at startup.
 
-See [architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [SSE](docs/SSE.md), and [configuration](docs/CONFIGURATION.md). Docker Compose configuration can be validated with `docker compose config`; image build and runtime checks require an available Docker daemon.
+See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current transitional state.
