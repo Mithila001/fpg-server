@@ -60,7 +60,7 @@ No separate database service or Docker installation is required for local develo
 Clone the repository:
 
 ```sh
-git clone -b architecture-update https://github.com/Mithila001/fpg-server.git
+git clone -b main https://github.com/Mithila001/fpg-server.git
 cd fpg-server
 ```
 
