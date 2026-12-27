@@ -7,7 +7,7 @@
 [![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 ![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-FPG App is an early-stage project for residential floor-plan planning. The client workspace remains available. The FastAPI surface currently provides health and readiness only; server-owned spatial preparation and complete floor-plan generation are available as direct Python services while HTTP and client integration remain pending.
+FPG App is an early-stage project for residential floor-plan planning. The client workspace remains available. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; client integration remains pending.
 
 The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
@@ -24,21 +24,21 @@ The application is built for early-stage residential planning, rather than repla
 ## What it does
 
 - Explore the browser workspace for land and room planning.
-- The HTTP backend provides health and readiness endpoints. The server also has independently callable Python services for spatial preparation and initial floor-plan solving/refinement.
+- The HTTP backend provides spatial preparation, generation jobs, configuration discovery, health and readiness.
 
 ## How it works
 
-The former computational pipeline was removed as part of the backend reset. The current service foundation uses FPG Core 0.3.0 for spatial preparation, requirements preprocessing, direct solving, refinement, post-processing, opening generation and architectural evaluation. These services are not yet connected to HTTP or the client.
+The former computational pipeline was removed as part of the backend reset. The current service foundation uses FPG Core 0.3.0 for spatial preparation, requirements preprocessing, direct solving, refinement, post-processing, opening generation and architectural evaluation. These services are exposed over HTTP; the client is not yet connected.
 
 ## Project structure
 
 | Component | Responsibility |
 | --- | --- |
 | [FPG Client](fpg-client/README.md) | Browser workspace, land editing, generation visualization and floor-plan display. React, TypeScript, Vite, Tailwind CSS and Konva. |
-| [FPG Server](fpg-server/README.md) | Minimal FastAPI host with health and readiness endpoints. Core 0.3.0 computation is not yet connected. |
-| [FPG Core](https://github.com/Mithila001/fpg-core) | Independent Python package; its 0.3.0 integration with the server is a later development phase. |
+| [FPG Server](fpg-server/README.md) | FastAPI host with spatial preparation and background generation APIs backed by Core 0.3.0. |
+| [FPG Core](https://github.com/Mithila001/fpg-core) | Independent Python package providing computational algorithms and domain contracts. |
 
-The client and server are separate projects. The server currently exposes health and readiness over HTTP; generation and related APIs are intentionally unavailable during the Core 0.3.0 integration transition.
+The client and server are separate projects. The server exposes spatial and generation APIs over HTTP; the client integration is pending.
 
 ## Quick start
 
@@ -125,7 +125,7 @@ Open the client workspace in your browser. The client workflow is not yet connec
 
 ## Configuration and documentation
 
-The server needs no database. Its local CORS defaults allow the client development server on port 5173. The service foundation owns spatial and execution defaults in TOML and uses FPG Core's public computational defaults; complete architectural generation remains under development.
+The server needs no database. Its local CORS defaults allow the client development server on port 5173. The server owns spatial and execution defaults in TOML and uses FPG Core's public computational defaults.
 
 - [Server architecture](fpg-server/docs/ARCHITECTURE.md)
 - [Current server HTTP API](fpg-server/docs/API.md)
@@ -134,7 +134,7 @@ The server needs no database. Its local CORS defaults allow the client developme
 
 ## Current limitations
 
-The server currently exposes only health, readiness and generated API documentation. Its direct Python services cover spatial preparation and the complete generation workflow; the client is not yet connected.
+Generation jobs and results are stored in memory on one server instance and are lost on restart. The client is not yet connected.
 
 ## License
 

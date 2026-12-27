@@ -1,6 +1,6 @@
 # FPG Server
 
-FPG Server keeps a minimal FastAPI host with health and readiness endpoints. Spatial preparation and the complete in-process floor-plan generation workflow are available as independent Python services; they are not yet exposed over HTTP.
+FPG Server exposes spatial preparation and background generation jobs through a typed FastAPI HTTP API, as well as direct Python services.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ python -m pip install .
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-The application exposes `/health`, `/ready`, and FastAPI's generated `/docs` and `/openapi.json`. Check startup with:
+The application exposes spatial preparation, generation jobs, `/configuration`, `/health`, `/ready`, and FastAPI's generated `/docs` and `/openapi.json`. Check startup with:
 
 ```sh
 python -m scripts.smoke_startup
@@ -31,7 +31,7 @@ Call floor-plan generation directly with `app.services.floor_plan.service.prepar
 
 Run `docker compose up --build` to build and start the API container. No database or external worker service is required. The FastAPI lifespan initializes the in-memory job manager and validates server configuration.
 
-See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current transitional state.
+See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current contracts and execution model.
 
 See [Python services](docs/SERVICES.md) for direct caller contracts, configuration, execution policy, result semantics and verification commands.
 

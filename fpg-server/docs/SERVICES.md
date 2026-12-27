@@ -49,4 +49,4 @@ The `check_` scripts use focused inputs or controlled test doubles. `verify_gene
 
 ## Scope
 
-FastAPI continues to expose only health/readiness and generated documentation routes. There are no computation HTTP endpoints, frontend adapters, background workers, persistence formats or process supervisors. Those require a separate future phase.
+FastAPI exposes spatial preparation, background generation jobs and configuration discovery through separate HTTP models. See [HTTP API](API.md) and [architecture](ARCHITECTURE.md). The client is not yet integrated, and persistent storage and SSE remain future work.

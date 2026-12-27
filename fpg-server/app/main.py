@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.application.jobs import GenerationJobManager
+from app.configuration import load_configuration
+from app.api.routes import ApiError, router
 
 
 def configured_origins() -> list[str]:
@@ -24,7 +26,8 @@ def configured_origins() -> list[str]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.generation_jobs = await asyncio.to_thread(GenerationJobManager)
+    app.state.server_configuration = await asyncio.to_thread(load_configuration)
+    app.state.generation_jobs = GenerationJobManager(settings=app.state.server_configuration.jobs, policy=app.state.server_configuration.generation_policy)
     try:
         yield
     finally:
@@ -36,10 +39,16 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=configured_origins(),
     allow_credentials=True,
-    allow_methods=["GET", "OPTIONS"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Accept", "Authorization", "Content-Type"],
 )
 log = logging.getLogger(__name__)
+app.include_router(router)
+
+
+@app.exception_handler(ApiError)
+async def api_error(request: Request, exc: ApiError):
+    return error_response(exc.status, exc.code, exc.message)
 
 
 def error_response(status: int, code: str, message: str):
