@@ -13,7 +13,7 @@ try {
   if (url.origin !== origin) throw Error('Only local frontend routes are allowed');
   const require = createRequire(fileURLToPath(new URL('../../../../fpg-client/package.json', import.meta.url)));
   const { chromium } = require('playwright');
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
   await page.route('**/*', r => {

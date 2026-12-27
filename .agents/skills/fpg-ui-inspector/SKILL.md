@@ -17,8 +17,8 @@ node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs inspect / "aside"
 
 - Prefer source inspection for implementation details. Capture only the relevant route, normally once before and once after a visual change. Open the returned PNG with the agent's image-viewing tool; do not infer visuals from its path.
 - Use `elements` only if a screenshot is insufficient; use `inspect` for a specific CSS selector. Never dump HTML, run arbitrary browser scripts, click, submit, or explore unrelated routes.
-- Use a fresh headless browser at 1440x900. It cannot see the user's existing browser state. Report inaccessible interactive states rather than trying to recreate them.
-- If Playwright is missing, ask the user to install it in `fpg-client` (for local-only use: `npm install --no-save --package-lock=false playwright`, then `npx playwright install chromium`). Do not install automatically or change dependency manifests. If the server or image viewer is unavailable, report the blocker and stop visual inspection.
+- Use the installed Google Chrome in a fresh headless browser at 1440x900. It cannot see the user's existing browser state. Report inaccessible interactive states rather than trying to recreate them.
+- If Playwright is missing, ask the user to install it in `fpg-client` (for local-only use: `npm install --no-save --package-lock=false playwright`). Do not install automatically or change dependency manifests. Use the installed Google Chrome (`channel: 'chrome'`); no Playwright browser download is needed. If Chrome cannot launch, report the blocker and stop visual inspection. If the server or image viewer is unavailable, report the blocker and stop visual inspection.
 - Do not commit screenshots or temporary files. Keep output concise and distinguish observed visuals from source-based conclusions.
 
 ## Optional design guidance
