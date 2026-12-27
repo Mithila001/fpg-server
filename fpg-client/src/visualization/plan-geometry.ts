@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import type { FloorPlan, Point, Wall } from "./floor-plan";
 import { openingsOnWall } from "./wall-openings";
+import { visualizationColor } from "./colors";
 
-const colors = [0xe1eae4, 0xf1e7d7, 0xe8ece8, 0xe0e8eb, 0xede4df];
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, p.y);
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
@@ -11,13 +11,13 @@ export function label(text: string, x: number, z: number, y: number, size = 4.5)
   const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 96;
   const context = canvas.getContext("2d")!;
   context.font = "600 34px system-ui, sans-serif"; context.textAlign = "center"; context.textBaseline = "middle";
-  context.fillStyle = "#425651"; context.fillText(text, 256, 48);
+  context.fillStyle = visualizationColor("label"); context.fillText(text, 256, 48);
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
   sprite.position.set(x, y, z); sprite.scale.set(size * 5.33, size, 1); sprite.renderOrder = 10;
   return sprite;
 }
-export function line(points: THREE.Vector3[], color = 0x60746f) {
+export function line(points: THREE.Vector3[], color: THREE.ColorRepresentation = visualizationColor("dimension")) {
   return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color }));
 }
 function roomCenter(points: Point[]) {
@@ -57,7 +57,8 @@ function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, 
   mesh.rotation.y = -Math.atan2(dz, dx); group.add(mesh);
 }
 
-export function buildPlan(plan: FloorPlan, wallHeight: number) {
+export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false) {
+  const colors = ["room-1","room-2","room-3","room-4","room-5"].map(visualizationColor);
   const two = new THREE.Group(), three = new THREE.Group(), labels2 = new THREE.Group(), labels3 = new THREE.Group(), dimensions = new THREE.Group();
   plan.rooms.forEach((room) => {
     const colorIndex=Array.from(room.id).reduce((hash,char)=>(hash*31+char.charCodeAt(0))>>>0,0)%colors.length;
@@ -68,7 +69,8 @@ export function buildPlan(plan: FloorPlan, wallHeight: number) {
     }
     if (!plan.walls.length) {
       const outline=[...room.boundary.map(p=>world(p,.15)),world(room.boundary[0],.15)];
-      two.add(line(outline,0x6d8278)); three.add(line(outline,0x6d8278));
+      const outlineColor=visualizationColor(provisional?"plan-provisional":"room-outline");
+      two.add(line(outline,outlineColor)); three.add(line(outline,outlineColor));
     }
     const center = roomCenter(room.boundary); labels2.add(label(room.name, center.x, center.y, 0.5, 3)); labels3.add(label(room.name, center.x, center.y, 0.5, 2.4));
     const width = interiorSpan(room.boundary, center, true), length = interiorSpan(room.boundary, center, false);
@@ -76,11 +78,12 @@ export function buildPlan(plan: FloorPlan, wallHeight: number) {
   });
   if (!plan.walls.length) for(const opening of plan.openings) {
     const points=[world(opening.start,.25),world(opening.end,.25)];
-    two.add(line(points,opening.opening_type === "window" ? 0x548999 : 0xa56f49));
-    three.add(line(points,opening.opening_type === "window" ? 0x548999 : 0xa56f49));
+    const openingColor=visualizationColor(opening.opening_type === "window" ? "window" : "door");
+    two.add(line(points,openingColor));
+    three.add(line(points,openingColor));
   }
-  const exterior = new THREE.MeshStandardMaterial({ color: 0x445852, roughness: 1 });
-  const interior = new THREE.MeshStandardMaterial({ color: 0x7a8a82, roughness: 1 });
+  const exterior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior"), roughness: 1 });
+  const interior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-interior"), roughness: 1 });
   for (const wall of plan.walls) {
     const length = distance(wall.start, wall.end); if (length < 0.001) continue;
     const thickness = wall.kind === "exterior" ? 1.8 : 1.05, material = wall.kind === "exterior" ? exterior : interior;
@@ -99,7 +102,7 @@ export function buildPlan(plan: FloorPlan, wallHeight: number) {
         const hinge = new THREE.Vector3(wall.start.x + dx * start, 0.3, wall.start.y + dz * start);
         const arc: THREE.Vector3[] = [];
         for (let i = 0; i <= 16; i++) { const angle = i * Math.PI / 32; arc.push(hinge.clone().add(new THREE.Vector3((dx * Math.cos(angle) - dz * Math.sin(angle)) * radius, 0, (dz * Math.cos(angle) + dx * Math.sin(angle)) * radius))); }
-        two.add(line(arc, 0x82948e)); two.add(line([hinge, arc[arc.length - 1]], 0x71857d));
+        two.add(line(arc, visualizationColor("dimension"))); two.add(line([hinge, arc[arc.length - 1]], visualizationColor("dimension")));
       }
       cursor = Math.max(cursor, end);
     }

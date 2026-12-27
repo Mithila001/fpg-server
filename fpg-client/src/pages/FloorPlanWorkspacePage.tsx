@@ -105,7 +105,7 @@ export default function FloorPlanWorkspacePage() {
   useEffect(()=>{
     const final=job.result?.floor_plan;
     if(final) viewport.current?.setPlan(final);
-    else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview));
+    else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview),null,true);
     else viewport.current?.setPlan(null);
   },[job.preview,job.result]);
   useEffect(()=>{

@@ -33,3 +33,9 @@ Run `node --experimental-strip-types scripts/check-generation-config.mjs` for th
 Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Analytical result payloads are retained for later use and are not visualized.
 
 Run `node --experimental-strip-types scripts/check-generation-events.mjs` for the focused event and result checks. The simulated lifecycle check can be bundled with the installed esbuild dependency and executed without a backend or browser.
+
+## Colour system
+
+Application colours are defined once as foundation and semantic CSS custom properties in `src/index.css`. Use semantic roles such as `--surface-panel`, `--text-primary`, `--action-primary`, and `--state-error` in UI styles. Midnight Navy frames the navigation and viewport tools; Cloud Grey is the canvas; Cool Slate is the property panel; Porcelain is used for elevated content and controls. Cobalt owns primary interaction and focus, while Tangerine is a restrained highlight and provisional-geometry accent. Status tokens stay independent of the brand accents.
+
+Three.js colours use the separate `--viz-*` token group in the same file. Read them through `src/visualization/colors.ts` so rendering code does not maintain duplicate hex values. Add new colours only when they serve a distinct UI semantic or visualization role.

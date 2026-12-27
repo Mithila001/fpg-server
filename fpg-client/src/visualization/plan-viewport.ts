@@ -5,6 +5,7 @@ import { buildPlan, disposeTree } from "./plan-geometry";
 import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
 import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
+import { visualizationColor } from "./colors";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number }
 
@@ -24,6 +25,7 @@ export class PlanViewport {
   private center: THREE.Vector3;
   private span: number;
   private plan: FloorPlan;
+  private provisional = false;
   private land: THREE.Group | null = null;
   private envelope: THREE.Group | null = null;
   private envelopeBoundary: Point[] | null = null;
@@ -40,14 +42,14 @@ export class PlanViewport {
     const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y);
     this.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...ys) + Math.max(...ys)) / 2);
     this.span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 10);
-    this.scene.background = new THREE.Color(0xf2f5f3);
+    this.scene.background = new THREE.Color(visualizationColor("canvas"));
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "low-power" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb6c6bd, 2));
-    const light = new THREE.DirectionalLight(0xffffff, 1.2); light.position.set(-60, 140, -80); this.scene.add(light);
-    this.grid = new THREE.GridHelper(400, 40, 0xc7d4ce, 0xe0e8e3); this.grid.position.y = -0.15; this.scene.add(this.grid);
+    this.scene.add(new THREE.HemisphereLight(visualizationColor("light-key"), visualizationColor("light-fill"), 2));
+    const light = new THREE.DirectionalLight(visualizationColor("light-key"), 1.2); light.position.set(-60, 140, -80); this.scene.add(light);
+    this.grid = new THREE.GridHelper(400, 40, visualizationColor("grid-major"), visualizationColor("grid-minor")); this.grid.position.y = -0.15; this.scene.add(this.grid);
     this.camera = this.makeCamera(); this.controls = this.makeControls();
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container);
     this.renderer.domElement.addEventListener("pointerdown", this.pointerDown, true);
@@ -162,11 +164,12 @@ export class PlanViewport {
     if(this.renderer.domElement.hasPointerCapture(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
   };
   private pointerLeave = () => { if(this.dragging===null && this.roadPicking) this.callbacks?.edge(null,false); };
-  setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null) {
+  setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null, provisional=false) {
     if(this.model) { this.scene.remove(this.model.two,this.model.three); disposeTree(this.model.two); disposeTree(this.model.three); }
     this.model=null;
+    this.provisional=!!plan&&provisional;
     if(plan) {
-      this.plan=plan; this.model=buildPlan(plan,this.settings.wallHeight);
+      this.plan=plan; this.model=buildPlan(plan,this.settings.wallHeight,this.provisional);
       if(placement) for(const group of [this.model.two,this.model.three]) { group.position.set(placement.origin.x,0,placement.origin.y); group.rotation.y=-Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
       this.scene.add(this.model.two,this.model.three);
     }
@@ -182,7 +185,7 @@ export class PlanViewport {
     if (rebuild && this.model) {
       const old=this.model, position=old.two.position.clone(), rotation=old.two.rotation.y;
       this.scene.remove(old.two,old.three); disposeTree(old.two); disposeTree(old.three);
-      this.model=buildPlan(this.plan,next.wallHeight);
+      this.model=buildPlan(this.plan,next.wallHeight,this.provisional);
       for(const group of [this.model.two,this.model.three]) {group.position.copy(position);group.rotation.y=rotation;}
       this.scene.add(this.model.two,this.model.three);
     }
