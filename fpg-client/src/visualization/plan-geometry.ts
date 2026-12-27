@@ -112,8 +112,8 @@ export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false
   const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y), minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   dimensions.add(line([world({x:minX,y:maxY+7}, .3), world({x:maxX,y:maxY+7}, .3)]));
   dimensions.add(line([world({x:maxX+7,y:minY}, .3), world({x:maxX+7,y:maxY}, .3)]));
-  dimensions.add(label(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, maxY+10, .5, 2.5));
-  dimensions.add(label(`${((maxY-minY)/10).toFixed(1)} m`, maxX+9, (minY+maxY)/2, .5, 2.5));
+  dimensions.add(label(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, maxY+10, .5, 3.4));
+  dimensions.add(label(`${((maxY-minY)/10).toFixed(1)} m`, maxX+9, (minY+maxY)/2, .5, 3.4));
   two.add(labels2, dimensions); three.add(labels3);
   return { two, three, labels2, labels3, dimensions };
 }
