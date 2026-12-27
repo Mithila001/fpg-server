@@ -41,3 +41,14 @@ Inspection is a verification aid, not an implementation gate. Continue all indep
 ## Optional design guidance
 
 For UI design, refinement, redesign, or visual evaluation, if `.agents/skills/impeccable/SKILL.md` exists, read and apply its relevant instructions. Load only resources needed for the current task. Preserve the inspection limits above and the user's requested scope. If Impeccable is unavailable, continue normally without installing it. Skip it for purely technical inspection or capability smoke tests.
+
+## Saved-result fixtures
+
+The user's IndexedDB is not shared with the inspector. Ask the user to export a saved plan from the navbar dialog if no local fixture exists. Place the exported JSON unchanged in `fpg-client/dev/fixtures/floor-plans/standard-house.json` (or another simple filename). Use the existing running Vite server:
+
+```sh
+node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs screenshot "/workspace?fixture=standard-house"
+node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs scene "/workspace?fixture=standard-house"
+```
+
+Wait for the Floor plan ready panel before evaluating result geometry; use bounded interaction tools if needed. Do not generate a new plan or access the user's browser profile. Fixture JSON is local and must not be committed.
