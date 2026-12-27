@@ -131,16 +131,24 @@ export class PlanViewport {
         const radius = (this.camera.top - this.camera.bottom) / this.camera.zoom / this.height * 6;
         this.land.traverse(object => { if (object.userData.handle) object.scale.setScalar(radius); });
       }
+      this.updateCameraDepthRange();
       this.renderer.render(this.scene, this.camera);
     });
   };
+  private updateCameraDepthRange() {
+    if (!(this.camera instanceof THREE.PerspectiveCamera)) return;
+    const distance = this.camera.position.distanceTo(this.controls.target);
+    this.camera.near = Math.max(0.1, Math.min(distance * 0.01, this.span * 0.02));
+    this.camera.far = this.controls.maxDistance + this.span * 2;
+    this.camera.updateProjectionMatrix();
+  }
   private resize() {
     this.width = Math.max(1, this.container.clientWidth); this.height = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(this.width, this.height, false);
     if (this.camera instanceof THREE.PerspectiveCamera) this.camera.aspect = this.width / this.height;
     else { const h = this.span * .8; this.camera.left = -h * this.width / this.height; this.camera.right = h * this.width / this.height; this.camera.top = h; this.camera.bottom = -h; }
-    this.camera.far = Math.max(3000, this.span * 10);
-    this.camera.updateProjectionMatrix(); this.updateGrid(); this.render();
+    if (!(this.camera instanceof THREE.PerspectiveCamera)) this.camera.updateProjectionMatrix();
+    this.updateCameraDepthRange(); this.updateGrid(); this.render();
   }
   private applyVisibility() {
     if(this.model) {
