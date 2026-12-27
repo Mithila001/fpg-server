@@ -7,28 +7,28 @@
 [![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 ![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-FPG App is an early-stage project for residential floor-plan planning. The client provides an overview and a workspace for inspecting a sample floor plan in 2D and 3D; editing and generation are pending. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; client integration remains pending.
+FPG App is an early-stage project for residential floor-plan planning. The client supports land editing and spatial preparation, plus a sample floor plan in 2D and 3D; floor-plan generation is pending. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; generation integration remains pending.
 
 The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
 ## What it does
 
-- Inspect a sample floor plan in the 2D and 3D workspace; land and room planning are planned.
+- Edit a land parcel, prepare its buildable space, and inspect a sample floor plan in 2D or 3D.
 - The HTTP backend provides spatial preparation, generation jobs, configuration discovery, health and readiness.
 
 ## How it works
 
-The former computational pipeline was removed as part of the backend reset. The current service foundation uses FPG Core 0.3.0 for spatial preparation, requirements preprocessing, direct solving, refinement, post-processing, opening generation and architectural evaluation. These services are exposed over HTTP; the client is not yet connected.
+The former computational pipeline was removed as part of the backend reset. The current service foundation uses FPG Core 0.3.0 for spatial preparation, requirements preprocessing, direct solving, refinement, post-processing, opening generation and architectural evaluation. These services are exposed over HTTP; the client currently integrates spatial preparation.
 
 ## Project structure
 
 | Component | Responsibility |
 | --- | --- |
-| [FPG Client](fpg-client/README.md) | Browser overview and sample-plan visualization. React, TypeScript, Vite, Tailwind CSS and Three.js. |
+| [FPG Client](fpg-client/README.md) | Browser land editing, spatial preparation and sample-plan visualization. React, TypeScript, Vite, Tailwind CSS and Three.js. |
 | [FPG Server](fpg-server/README.md) | FastAPI host with spatial preparation and background generation APIs backed by Core 0.3.0. |
 | [FPG Core](https://github.com/Mithila001/fpg-core) | Independent Python package providing computational algorithms and domain contracts. |
 
-The client and server are separate projects. The server exposes spatial and generation APIs over HTTP; the client integration is pending.
+The client and server are separate projects. The server exposes spatial and generation APIs over HTTP; the client integrates spatial preparation; generation integration is pending.
 
 ## Quick start
 
@@ -111,7 +111,7 @@ npm run dev
 | Interactive API documentation | [http://localhost:8000/docs](http://localhost:8000/docs) |
 | Server readiness | [http://localhost:8000/ready](http://localhost:8000/ready) |
 
-Open the client workspace in your browser. Editing, generation and server integration are pending.
+Open the client workspace in your browser to edit land and request spatial preparation. Generation integration is pending.
 
 ## Configuration and documentation
 
@@ -124,7 +124,7 @@ The server needs no database. Its local CORS defaults allow the client developme
 
 ## Current limitations
 
-Generation jobs and results are stored in memory on one server instance and are lost on restart. The client is not yet connected.
+Generation jobs and results are stored in memory on one server instance and are lost on restart. The client is connected for spatial preparation; generation integration is pending.
 
 ## License
 

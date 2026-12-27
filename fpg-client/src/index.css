@@ -60,3 +60,23 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .setting-field span { float: right; color: #7c9087; }
 .setting-field select, .setting-field input { display: block; width: 100%; margin-top: 10px; }
 .setting-field select { border: 1px solid #dce6e1; border-radius: 5px; padding: 9px; background: white; color: #425a51; font: inherit; }
+.land-form { border: 0; margin: 0; padding: 0; min-width: 0; }
+.land-form:disabled { opacity: .65; }
+.group-title { margin: 0; color: #7c9087; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.land-stat { margin: 12px 0 0; color: #244f4b; font-size: 23px; font-weight: 650; }
+.land-stat small { color: #83948d; font-size: 12px; font-weight: 400; }
+.land-hint { color: #7a8d84; font-size: 12px; line-height: 1.5; margin: 12px 0; }
+.land-message { color: #87594b; background: #fbf4ef; border-radius: 5px; padding: 11px; font-size: 12px; line-height: 1.5; }
+.setting-field input:not([type="range"]), .coordinate-row input { width: 100%; border: 1px solid #dce6e1; border-radius: 5px; padding: 9px; background: white; color: #263e36; font: inherit; }
+.button-row, .coordinate-row { display: flex; gap: 8px; margin: 12px 0; }
+.coordinate-row label { flex: 1; min-width: 0; color: #6c8076; font-size: 12px; }
+.coordinate-row input { margin-top: 5px; }
+.secondary-button, .primary-button { border: 1px solid #d6e3dc; border-radius: 5px; background: white; color: #28564a; padding: 9px 11px; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.secondary-button:hover { background: #edf4f0; }
+.secondary-button:disabled, .primary-button:disabled { opacity: .5; cursor: not-allowed; }
+.primary-button { width: 100%; margin: 18px 0 6px; color: white; background: #24594d; border-color: #24594d; }
+.primary-button:not(:disabled):hover { background: #19493f; }
+.summary-list { margin: 22px 0; }
+.summary-list div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #edf1ef; padding: 10px 0; font-size: 12px; }
+.summary-list dt { color: #788b81; } .summary-list dd { text-align: right; margin: 0; color: #294b40; font-weight: 600; }
+@media (max-width: 700px) { .viewport-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } }

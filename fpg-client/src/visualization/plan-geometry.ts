@@ -7,7 +7,7 @@ const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, p.y);
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
 
-function label(text: string, x: number, z: number, y: number, size = 4.5) {
+export function label(text: string, x: number, z: number, y: number, size = 4.5) {
   const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 96;
   const context = canvas.getContext("2d")!;
   context.font = "600 34px system-ui, sans-serif"; context.textAlign = "center"; context.textBaseline = "middle";
@@ -17,7 +17,7 @@ function label(text: string, x: number, z: number, y: number, size = 4.5) {
   sprite.position.set(x, y, z); sprite.scale.set(size * 5.33, size, 1); sprite.renderOrder = 10;
   return sprite;
 }
-function line(points: THREE.Vector3[], color = 0x60746f) {
+export function line(points: THREE.Vector3[], color = 0x60746f) {
   return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color }));
 }
 function roomCenter(points: Point[]) {
