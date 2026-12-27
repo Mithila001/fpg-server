@@ -1,10 +1,10 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const [mode, route, selector] = process.argv.slice(2);
+const [mode, route, selector, fixturePath] = process.argv.slice(2);
 const origin = 'http://localhost:5173';
 let browser;
 try {
@@ -25,6 +25,24 @@ try {
   if (!response?.ok()) throw Error('Frontend HTTP status: ' + response?.status());
   await page.locator('#root > *').first().waitFor({ state: 'visible' });
   await page.waitForTimeout(500);
+  if (fixturePath) {
+    if (mode !== 'actions' || route !== '/workspace') throw Error('Fixture requires actions /workspace');
+    if ((await stat(fixturePath)).size > 10 * 1024 * 1024) throw Error('Fixture exceeds 10 MiB');
+    const record = JSON.parse(await readFile(fixturePath, 'utf8'));
+    if (!record || record.schemaVersion !== 1 || typeof record.id !== 'string' || typeof record.result?.job_id !== 'string') throw Error('Expected a schemaVersion 1 saved-plan record');
+    await page.evaluate(record => new Promise((resolve,reject) => {
+      const request = indexedDB.open('fpg-saved-floor-plans',1);
+      request.onupgradeneeded = () => request.result.createObjectStore('plans',{keyPath:'id'});
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db=request.result;
+        const tx=db.transaction('plans','readwrite');
+        tx.objectStore('plans').put(record);
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onabort=()=>{db.close();reject(tx.error);};
+      };
+    }),record);
+  }
   const scene = async group => page.locator('.viewport-surface canvas').evaluate((canvas, group) => {
     if (typeof canvas.__fpgInspect !== 'function') throw Error('Scene diagnostics unavailable (requires development viewport)');
     return canvas.__fpgInspect(group);
@@ -39,24 +57,34 @@ try {
   } else if (mode === 'actions') {
     const actions = JSON.parse(selector);
     if (!Array.isArray(actions) || !actions.length || actions.length > 8) throw Error('Provide 1-8 actions');
-    const allowed = ['click','drag','scroll','screenshot','scene','fill'];
+    const allowed = ['click','drag','scroll','screenshot','scene','fill','select','check','openSaved'];
     const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && p[0]>=0 && p[0]<1440 && p[1]>=0 && p[1]<900;
     for (const a of actions) {
       if (!a || !allowed.includes(a.op)) throw Error('Unsupported action');
-      if (['click','fill','scroll'].includes(a.op) && (typeof a.selector !== 'string' || !a.selector || a.selector.length > 200)) throw Error('Invalid selector');
+      if (['click','fill','scroll','select','check'].includes(a.op) && (typeof a.selector !== 'string' || !a.selector || a.selector.length > 200)) throw Error('Invalid selector');
       if (a.op==='drag' && (!point(a.from)||!point(a.to))) throw Error('Invalid drag coordinates');
-      if (a.op==='fill' && (typeof a.value !== 'string'||a.value.length>200)) throw Error('Invalid fill value');
+      if (['fill','select'].includes(a.op) && (typeof a.value !== 'string'||a.value.length>200)) throw Error('Invalid fill value');
+      if (a.op==='check' && typeof a.checked!=='boolean') throw Error('Expected checked boolean');
+      if (a.op==='openSaved' && !fixturePath) throw Error('openSaved requires fixture');
       if (a.op==='scroll' && (!Number.isFinite(a.dy)||Math.abs(a.dy)>2000)) throw Error('Invalid scroll distance');
       if (a.op==='scene' && a.group!==undefined && !['land','envelope','floor2d','floor3d','grid'].includes(a.group)) throw Error('Invalid group');
     }
-    // Interaction is frontend-only: block every subsequent HTTP request, including GET mutations.
+    // Permit local frontend assets (including lazy modules); block API and other origins.
     await page.unroute('**/*');
-    await page.route('**/*', r => r.abort());
+    await page.route('**/*', r => { const u=new URL(r.request().url()); return u.origin===origin && ['GET','HEAD'].includes(r.request().method()) && !u.pathname.startsWith('/api/') ? r.continue() : r.abort(); });
     const results = [];
     for (const a of actions) {
-      if (a.op==='click') {
+      if (a.op==='openSaved') {
+        await page.getByRole('button',{name:'Saved floor plans',exact:true}).click();
+        await page.locator('.saved-plans-dialog .saved-plan-open').click();
+        await page.locator('.viewport-caption').filter({hasText:'Selected floor plan'}).waitFor();
+      } else if (a.op==='select' || a.op==='check') {
         const target=page.locator(a.selector);
-        if (!await target.evaluate(el=>!!el.closest('.workspace-controls,.viewport-controls') && el instanceof HTMLButtonElement && el.type==='button')) throw Error('Only workspace/canvas toolbar buttons may be clicked');
+        if (!await target.evaluate((el,op)=>!!el.closest('.workspace-panel') && (op==='select' ? el instanceof HTMLSelectElement : el instanceof HTMLInputElement && ['checkbox','radio'].includes(el.type)),a.op)) throw Error('Expected workspace panel select or checkbox/radio');
+        if (a.op==='select') await target.selectOption(a.value); else await target.setChecked(a.checked);
+      } else if (a.op==='click') {
+        const target=page.locator(a.selector);
+        if (!await target.evaluate(el=>!!el.closest('.workspace-controls,.viewport-controls,.workspace-panel,dialog,nav') && el instanceof HTMLButtonElement && el.type==='button' && !el.matches('.destructive-button') && !/delete|remove|generate|save|cancel generation|retry/i.test((el.getAttribute('aria-label')||'')+' '+(el.title||'')+' '+el.textContent))) throw Error('Button is outside permitted non-destructive UI scope');
         await target.click();
       } else if (a.op==='fill') {
         const target=page.locator(a.selector);
