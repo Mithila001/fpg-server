@@ -1,13 +1,13 @@
 ﻿import { isTerminal, type GenerationResult, type GeometryPayload, type Job, type JobState, type StreamEvent, type SubmittedSnapshot, type Termination } from "./job-types.ts";
 export type Phase="idle"|"submitting"|"queued"|"running"|"cancelling"|"retrieving"|"completed"|"unsuccessful"|"failed"|"cancelled"|"result_error"|"unavailable";
-export interface GenerationState { phase:Phase; jobId:string|null; snapshot:SubmittedSnapshot|null; connection:"idle"|"connecting"|"connected"|"disconnected"; stage:string|null; run:number|null; elapsed:number|null; assessment:{score:number;run:number|null}|null; preview:GeometryPayload|null; result:GenerationResult|null; termination:Termination|null; message:string|null; error:string|null; cancelPending:boolean }
-export const initialGeneration:GenerationState={phase:"idle",jobId:null,snapshot:null,connection:"idle",stage:null,run:null,elapsed:null,assessment:null,preview:null,result:null,termination:null,message:null,error:null,cancelPending:false};
+export interface GenerationState { phase:Phase; jobId:string|null; snapshot:SubmittedSnapshot|null; connection:"idle"|"connecting"|"connected"|"disconnected"; stage:string|null; run:number|null; previewRun:number|null; elapsed:number|null; assessment:{score:number;run:number|null}|null; preview:GeometryPayload|null; result:GenerationResult|null; termination:Termination|null; message:string|null; error:string|null; cancelPending:boolean }
+export const initialGeneration:GenerationState={phase:"idle",jobId:null,snapshot:null,connection:"idle",stage:null,run:null,previewRun:null,elapsed:null,assessment:null,preview:null,result:null,termination:null,message:null,error:null,cancelPending:false};
 export function applyEvent(state:GenerationState,event:StreamEvent):GenerationState {
   if(event.job_id!==state.jobId || ["retrieving","completed","result_error","unsuccessful","failed","cancelled","unavailable"].includes(state.phase)) return state;
   const newRun=event.run!==null&&event.run>(state.run??0)&&(event.stage==="additional_run"||event.stage==="run_started");
-  let next={...state,stage:event.stage,run:event.run!==null&&state.run!==null?Math.max(state.run,event.run):event.run ?? state.run,elapsed:state.elapsed===null?event.elapsed_seconds:Math.max(state.elapsed,event.elapsed_seconds),message:event.message ?? state.message,preview:newRun?null:state.preview};
+  let next={...state,stage:event.stage,run:event.run!==null&&state.run!==null?Math.max(state.run,event.run):event.run ?? state.run,previewRun:newRun?null:state.previewRun,elapsed:state.elapsed===null?event.elapsed_seconds:Math.max(state.elapsed,event.elapsed_seconds),message:event.message ?? state.message,preview:newRun?null:state.preview};
   if(event.payload.kind==="progress" && !isTerminal(event.payload.state)) next={...next,phase:state.cancelPending?"cancelling":event.payload.state};
-  else if(event.payload.kind==="geometry"&&(event.payload.selected||event.run===null||state.run===null||event.run>=state.run)) next={...next,preview:event.payload};
+  else if(event.payload.kind==="geometry"&&(event.payload.selected||event.run===null||state.run===null||event.run>=state.run)) next={...next,preview:event.payload,previewRun:event.run??state.run};
   else if(event.payload.kind==="assessment" && event.payload.score!==null) next={...next,assessment:{score:event.payload.score,run:event.run}};
   return next;
 }

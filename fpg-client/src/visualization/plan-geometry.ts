@@ -220,11 +220,13 @@ function dimensionLabel(text: string, x: number, z: number, appearance: CanvasAp
   mesh.position.set(x,.3,z); mesh.userData.vizLabel = "dimension"; mesh.userData.vizText = text; return mesh;
 }
 
+export interface RoomVisual { id:string; type:string; boundary:Point[]; mesh:THREE.Mesh; outline:THREE.Line|null; label:THREE.Mesh|null }
 export function buildPlan(plan: FloorPlan, provisional=false, appearance: CanvasAppearance = "light") {
   const constructionHeight = 40;
   const roomTokens = ["room-1","room-2","room-3","room-4","room-5"];
   const colors = roomTokens.map(token => visualizationColor(token, appearance));
   const root = new THREE.Group(), foundation = new THREE.Group(), walls = new THREE.Group(), details = new THREE.Group(), symbols = new THREE.Group(), outlines = new THREE.Group(), labels = new THREE.Group(), dimensions = new THREE.Group();
+  const roomVisuals = new Map<string,RoomVisual>();
   const foundationMaterial = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior", appearance), roughness: 1 });
   foundationMaterial.userData.vizColor = "wall-exterior";
   plan.rooms.forEach((room) => {
@@ -237,17 +239,23 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const material = new THREE.MeshBasicMaterial({ color: colors[colorIndex], side: THREE.DoubleSide });
     material.userData.vizColor = roomTokens[colorIndex];
     const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), material);
-    mesh.rotation.x = -Math.PI / 2; root.add(mesh);
+    mesh.rotation.x = -Math.PI / 2; mesh.userData.roomId=room.id; mesh.userData.roomType=room.room_type;
+    const positions=mesh.geometry.getAttribute("position"), vertexMap:number[]=[];
+    // ponytail: vertex mapping is quadratic in contour size; current room boundaries are small, replace with indexed coordinate lookup if high-vertex imports appear.
+    for(let vertex=0;vertex<positions.count;vertex++){let match=0,best=Infinity;for(let i=0;i<room.boundary.length;i++){const error=Math.hypot(positions.getX(vertex)-room.boundary[i].x,positions.getY(vertex)-room.boundary[i].y);if(error<best){best=error;match=i;}}vertexMap.push(best<.001?match:-1);}
+    mesh.userData.vertexMap=vertexMap; root.add(mesh);
+    let roomOutline:THREE.Line|null=null;
     if (!plan.walls.length) {
       const outline=[...room.boundary.map(p=>world(p,.15)),world(room.boundary[0],.15)];
       const outlineToken=provisional?"plan-provisional":"room-outline";
-      outlines.add(line(outline,outlineToken,appearance));
+      roomOutline=line(outline,outlineToken,appearance);roomOutline.userData.roomId=room.id;outlines.add(roomOutline);
     }
     const xs = room.boundary.map(p => p.x), ys = room.boundary.map(p => p.y);
     const rectangular = room.boundary.length === 4 && new Set(xs).size === 2 && new Set(ys).size === 2;
     const dimensions = rectangular ? `${((Math.max(...xs)-Math.min(...xs)) / 10).toFixed(1)} x ${((Math.max(...ys)-Math.min(...ys)) / 10).toFixed(1)} m` : "";
     const annotation = roomLabel(room.id, room.name, dimensions, room.boundary, appearance);
     if (annotation) labels.add(annotation);
+    roomVisuals.set(room.id,{id:room.id,type:room.room_type,boundary:room.boundary.map(point=>({...point})),mesh,outline:roomOutline,label:annotation});
   });
   if (!plan.walls.length) for(const opening of plan.openings) {
     const points=[world(opening.start,.25),world(opening.end,.25)];
@@ -476,7 +484,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   dimensions.add(dimensionLabel(`${((maxY-minY)/10).toFixed(1)} m`, maxX+16, -(minY+maxY)/2, appearance, true));
 
   root.add(apron, foundation, walls, details, symbols, outlines, labels, dimensions);
-  return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, constructionHeight, provisionalSymbols: !plan.walls.length };
+  return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, constructionHeight, provisionalSymbols: !plan.walls.length };
 }
 
 export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3d", height: number, labels: boolean, dimensions: boolean, progress = mode === "2d" ? 0 : 1) {

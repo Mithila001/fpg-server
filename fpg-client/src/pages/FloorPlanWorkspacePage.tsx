@@ -123,14 +123,15 @@ export default function FloorPlanWorkspacePage() {
   },[approach,envelopeValid,width,length,prepared,preparedValid,submitted,savedResult]);
   useEffect(()=>{
     const final=(savedResult ?? job.result)?.floor_plan;
-    if(final) { viewport.current?.setPlan(final); if(savedResult) viewport.current?.frameContent(); }
-    else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview),null,true);
-    else viewport.current?.setPlan(null);
-  },[job.preview,job.result,savedResult]);
+    const generation=job.jobId?{jobId:job.jobId,run:job.previewRun??job.run,stage:job.stage,selected:!!job.result||!!job.preview?.selected}:undefined;
+    if(final) { viewport.current?.setPlan(final,final.placement,false,generation); if(savedResult) viewport.current?.frameContent(); }
+    else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview),job.preview.placement,true,generation);
+    else viewport.current?.setPlan(null,undefined,false,generation);
+  },[job.preview,job.previewRun,job.run,job.stage,job.jobId,job.result,savedResult]);
   useEffect(()=>{
     const active=["submitting","queued","running","cancelling"].includes(job.phase);
     const workerStarted=job.phase==="running"||(job.phase==="cancelling"&&job.stage!==null);
-    viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,run:job.run,stage:job.stage,elapsed:workerStarted?job.elapsed:null,budget:job.snapshot?.request.budget_seconds??1,alternative:job.run!==null&&job.run>1});
+    viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,selected:!!job.result||!!job.preview?.selected,run:job.preview?.selected?job.previewRun:job.run,stage:job.stage,elapsed:workerStarted?job.elapsed:null,budget:job.snapshot?.request.budget_seconds??1,alternative:!job.preview?.selected&&job.run!==null&&job.run>1});
   },[job]);
   const fixtureName=import.meta.env.DEV?new URLSearchParams(location.search).get("fixture"):null;
   useEffect(()=>{

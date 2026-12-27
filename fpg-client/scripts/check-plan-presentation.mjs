@@ -24,6 +24,8 @@ assert.equal(model.foundation.children[0].material.color.getHexString(), "303030
 const root = model.root, wallMeshes = [...model.walls.children], wallGeometries = wallMeshes.map(mesh => mesh.geometry);
 const roomLabels = [...model.labels.children];
 assert.equal(roomLabels.length, sampleFloorPlan.rooms.length);
+assert.equal(model.roomVisuals.size, sampleFloorPlan.rooms.length, "provisional morph references cover each room");
+assert.ok([...model.roomVisuals.values()].every(room => room.mesh.userData.vertexMap.length === room.mesh.geometry.getAttribute("position").count && room.mesh.userData.vertexMap.every(index => index >= 0)), "shape vertices map back to source polygon vertices");
 assert.ok(roomLabels.every(label => label.isMesh && label.material.depthTest && !label.material.depthWrite && label.userData.roomLabel.name));
 assert.equal(roomLabels.find(label => label.userData.roomLabel.id === "kitchen").userData.roomLabel.dimensions, "", "irregular rooms do not claim rectangular dimensions");
 assert.ok(model.root.children.some(object => object.isMesh && object.material.isMeshBasicMaterial), "floors use unlit colors shared across modes");
