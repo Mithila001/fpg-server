@@ -1,0 +1,3 @@
+interface:
+  display_name: "FPG UI Inspector"
+  short_description: "Inspect FPG screenshots and targeted UI layout"
