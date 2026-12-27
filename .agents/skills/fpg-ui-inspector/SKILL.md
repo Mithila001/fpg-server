@@ -20,3 +20,7 @@ node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs inspect / "aside"
 - Use a fresh headless browser at 1440x900. It cannot see the user's existing browser state. Report inaccessible interactive states rather than trying to recreate them.
 - If Playwright is missing, ask the user to install it in `fpg-client` (for local-only use: `npm install --no-save --package-lock=false playwright`, then `npx playwright install chromium`). Do not install automatically or change dependency manifests. If the server or image viewer is unavailable, report the blocker and stop visual inspection.
 - Do not commit screenshots or temporary files. Keep output concise and distinguish observed visuals from source-based conclusions.
+
+## Optional design guidance
+
+For UI design, refinement, redesign, or visual evaluation, if `.agents/skills/impeccable/SKILL.md` exists, read and apply its relevant instructions. Load only resources needed for the current task. Preserve the inspection limits above and the user's requested scope. If Impeccable is unavailable, continue normally without installing it. Skip it for purely technical inspection or capability smoke tests.
