@@ -98,7 +98,8 @@ export class PlanViewport {
       previous.dispose();
       this.grid.userData.size = size;
     }
-    this.grid.position.set(this.controls.target.x, -0.15, this.controls.target.z);
+    // The 2D camera is below the ground plane, so keep the grid behind plan and land linework.
+    this.grid.position.set(this.controls.target.x, this.settings.mode === "2d" ? 1 : -0.15, this.controls.target.z);
   };
   private render = () => {
     if (this.frame !== null) return;
