@@ -10,10 +10,10 @@ import { SearchVisualization, type SearchPresentation } from "../generation/sear
 import { alignCompatibleBoundary } from "./provisional-boundaries";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
-interface GenerationPlanContext {jobId:string;run:number|null;stage:string|null;selected:boolean}
+interface GenerationPlanContext {jobId:string;run:number|null;stage:string|null;selected:boolean;final:boolean}
 type PlanModel=ReturnType<typeof buildPlan>;
 interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];labelFrom:THREE.Vector3|null;labelTo:THREE.Vector3|null;labelTarget:THREE.Mesh|null;accent:THREE.Color;normal:THREE.Color;changed:boolean}
-type PlanTransition={kind:"reveal";model:PlanModel;plan:FloorPlan;start:number;duration:number}|{kind:"morph";old:PlanModel;next:PlanModel;plan:FloorPlan;rooms:RoomMorph[];start:number;duration:number}|{kind:"crossfade";old:PlanModel|null;next:PlanModel|null;plan:FloorPlan|null;oldOpacity:number;start:number;duration:number};
+type PlanTransition={kind:"reveal";model:PlanModel;plan:FloorPlan;start:number;duration:number}|{kind:"morph";old:PlanModel;next:PlanModel;plan:FloorPlan;rooms:RoomMorph[];start:number;duration:number}|{kind:"crossfade";old:PlanModel|null;next:PlanModel|null;plan:FloorPlan|null;oldOpacity:number;start:number;duration:number}|{kind:"final";old:PlanModel|null;model:PlanModel;plan:FloorPlan;oldOpacity:number;start:number;duration:number};
 function geometryKey(plan:FloorPlan){return JSON.stringify(plan);}
 function materialList(object:THREE.Object3D){return object instanceof THREE.Mesh||object instanceof THREE.Line||object instanceof THREE.Sprite?(Array.isArray(object.material)?object.material:[object.material]):[];}
 
@@ -78,7 +78,10 @@ export class PlanViewport {
     this.renderer.domElement.addEventListener("pointercancel", this.pointerUp, true);
     this.renderer.domElement.addEventListener("pointerleave", this.pointerLeave);
     this.applyVisibility(); this.resize(); this.fit();
-    if (import.meta.env.DEV) Object.defineProperty(this.renderer.domElement, '__fpgInspect', { configurable: true, value: (group?: string) => this.inspectScene(group) });
+    if (import.meta.env.DEV) {
+      Object.defineProperty(this.renderer.domElement, '__fpgInspect', { configurable: true, value: (group?: string) => this.inspectScene(group) });
+      Object.defineProperty(this.renderer.domElement, '__fpgCapture', { configurable: true, value: () => { this.renderer.render(this.scene,this.camera); return this.renderer.domElement.toDataURL("image/png"); } });
+    }
   }
   private makeCamera() {
     const camera = this.settings.mode === "3d" && this.settings.projection === "perspective"
@@ -142,13 +145,22 @@ export class PlanViewport {
   private applyVisibility() {
     if(this.model) {
       this.model.root.visible = this.workspace === "floor";
-      presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, this.settings.dimensions, this.presentation);
+      presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, this.settings.dimensions, this.planPresentationProgress());
     }
     if (this.envelope) { this.envelope.visible = this.workspace === "floor" && (!this.model || this.provisional); this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model || this.provisional; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.search?.group.visible ? .08 : this.model ? .12 : .32; }); }
     if(this.search) this.search.group.visible=this.workspace==="floor"&&this.search.group.userData.active===true;
     if(this.planTransition?.kind==="crossfade"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
+    if(this.planTransition?.kind==="final"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if (this.land) this.land.visible = this.workspace === "land";
     this.grid.visible = this.settings.grid;
+  }
+  private planPresentationProgress(){
+    const transition=this.planTransition;
+    if(transition?.kind!=="final")return this.presentation;
+    if(this.settings.mode!=="3d")return 0;
+    const rise=Math.max(0,Math.min(1,(performance.now()-transition.start-200)/850));
+    const wallRise=1-(1-rise)**3;
+    return wallRise;
   }
   setEnvelope(view: EnvelopeView | null) {
     if (this.envelope) { this.scene.remove(this.envelope); disposeTree(this.envelope); }
@@ -219,11 +231,11 @@ export class PlanViewport {
     if(this.renderer.domElement.hasPointerCapture(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
   };
   private pointerLeave = () => { if(this.dragging===null && this.roadPicking) this.callbacks?.edge(null,false); };
-  private setObjectOpacity(object:THREE.Object3D,opacity:number){for(const material of materialList(object)){if(material.userData.planBaseOpacity===undefined){material.userData.planBaseOpacity=material.opacity;material.userData.planBaseTransparent=material.transparent;}material.transparent=true;material.opacity=(material.userData.planBaseOpacity as number)*opacity;material.needsUpdate=true;}}
+  private setObjectOpacity(object:THREE.Object3D,opacity:number){for(const material of materialList(object)){if(material.userData.planBaseOpacity===undefined){material.userData.planBaseOpacity=material.opacity;material.userData.planBaseTransparent=material.transparent;}if(!material.transparent){material.transparent=true;material.needsUpdate=true;}material.opacity=(material.userData.planBaseOpacity as number)*opacity;}}
   private setModelOpacity(model:PlanModel,opacity:number){model.root.traverse(object=>this.setObjectOpacity(object,opacity));this.modelOpacity.set(model.root,opacity);}
   private currentModelOpacity(model:PlanModel){return this.modelOpacity.get(model.root)??1;}
-  private restoreModelOpacity(model:PlanModel){model.root.traverse(object=>{for(const material of materialList(object)){if(material.userData.planBaseOpacity!==undefined){material.opacity=material.userData.planBaseOpacity as number;material.transparent=material.userData.planBaseTransparent as boolean;delete material.userData.planBaseOpacity;delete material.userData.planBaseTransparent;material.needsUpdate=true;}}});this.modelOpacity.set(model.root,1);}
-  private restoreObjectOpacity(object:THREE.Object3D){for(const material of materialList(object)){if(material.userData.planBaseOpacity!==undefined){material.opacity=material.userData.planBaseOpacity as number;material.transparent=material.userData.planBaseTransparent as boolean;delete material.userData.planBaseOpacity;delete material.userData.planBaseTransparent;material.needsUpdate=true;}}}
+  private restoreModelOpacity(model:PlanModel){model.root.traverse(object=>{for(const material of materialList(object)){if(material.userData.planBaseOpacity!==undefined){material.opacity=material.userData.planBaseOpacity as number;const transparent=material.userData.planBaseTransparent as boolean;if(material.transparent!==transparent){material.transparent=transparent;material.needsUpdate=true;}delete material.userData.planBaseOpacity;delete material.userData.planBaseTransparent;}}});this.modelOpacity.set(model.root,1);}
+  private restoreObjectOpacity(object:THREE.Object3D){for(const material of materialList(object)){if(material.userData.planBaseOpacity!==undefined){material.opacity=material.userData.planBaseOpacity as number;const transparent=material.userData.planBaseTransparent as boolean;if(material.transparent!==transparent){material.transparent=transparent;material.needsUpdate=true;}delete material.userData.planBaseOpacity;delete material.userData.planBaseTransparent;}}}
   private setRoomBoundary(visual:RoomVisual,boundary:Point[]){
     visual.boundary=boundary;
     const position=visual.mesh.geometry.getAttribute("position"),map=visual.mesh.userData.vertexMap as number[];
@@ -240,6 +252,9 @@ export class PlanViewport {
     }else if(transition.kind==="crossfade"){
       if(transition.old){this.scene.remove(transition.old.root);disposeTree(transition.old.root);}
       if(transition.next){this.scene.add(transition.next.root);this.restoreModelOpacity(transition.next);this.model=transition.next;this.plan=transition.plan!;}else this.model=null;
+    }else if(transition.kind==="final"){
+      if(transition.old){this.scene.remove(transition.old.root);disposeTree(transition.old.root);}
+      this.restoreModelOpacity(transition.model);this.model=transition.model;this.plan=transition.plan;this.presentation=this.settings.mode==="3d"?1:0;
     }else {this.restoreModelOpacity(transition.model);this.model=transition.model;this.plan=transition.plan;}
     this.applyVisibility();this.render();
   }
@@ -261,6 +276,12 @@ export class PlanViewport {
         let order=0;transition.model.roomVisuals.forEach(room=>{const delay=Math.min(order++*18,90),fill=Math.max(0,Math.min(1,(now-transition.start-delay)/285)),label=Math.max(0,Math.min(1,(now-transition.start-delay-65)/220)),fillEase=1-(1-fill)**3,labelEase=1-(1-label)**3;this.setObjectOpacity(room.mesh,fillEase);if(room.outline)this.setObjectOpacity(room.outline,fillEase);if(room.label)this.setObjectOpacity(room.label,labelEase);});
       }else if(transition.kind==="crossfade"){
         if(transition.old)this.setModelOpacity(transition.old,transition.oldOpacity*(1-eased));if(transition.next)this.setModelOpacity(transition.next,eased);
+      }else if(transition.kind==="final"){
+        const elapsed=now-transition.start,fade=Math.max(0,Math.min(1,(elapsed-100)/300)),fadeEase=1-(1-fade)**3;
+        const oldFade=Math.max(0,Math.min(1,elapsed/260));
+        if(transition.old)this.setModelOpacity(transition.old,transition.oldOpacity*(1-oldFade)**3);
+        this.setObjectOpacity(transition.model.apron,fadeEase);this.setObjectOpacity(transition.model.foundation,fadeEase);
+        this.applyVisibility();
       }else {
         const morphT=Math.min(1,(now-transition.start)/300),morphEase=1-(1-morphT)**3;
         for(const room of transition.rooms){for(let i=0;i<room.current.length;i++){room.current[i].x=room.from[i].x+(room.to[i].x-room.from[i].x)*morphEase;room.current[i].y=room.from[i].y+(room.to[i].y-room.from[i].y)*morphEase;}this.setRoomBoundary(room.visual,room.current);if(room.labelFrom&&room.labelTo){if(room.labelTarget){const labelEase=1-(1-Math.min(1,(now-transition.start)/250))**3;if(room.visual.label)this.setObjectOpacity(room.visual.label,1-labelEase);this.setObjectOpacity(room.labelTarget,labelEase);room.labelTarget.position.lerpVectors(room.labelFrom,room.labelTo,morphEase);}else if(room.visual.label)room.visual.label.position.lerpVectors(room.labelFrom,room.labelTo,morphEase);}if(room.changed&&room.visual.outline){const material=room.visual.outline.material as THREE.LineBasicMaterial;material.color.copy(room.accent).lerp(room.normal,eased);}}
@@ -271,7 +292,7 @@ export class PlanViewport {
   }
   setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null, provisional=false, generation?:GenerationPlanContext) {
     const key=plan?geometryKey(plan):null, sameIdentity=!!generation&&this.modelJobId===generation.jobId&&this.modelRun===generation.run;
-    if(key===this.planKey&&sameIdentity)return;
+    if(key===this.planKey&&sameIdentity&&!generation?.final){if(generation?.selected&&this.model){this.model.outlines.visible=false;this.render();}return;}
     this.interruptPlanTransition();
     if(!generation){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=null;this.modelRun=null;this.provisional=!!plan&&provisional;
@@ -289,13 +310,19 @@ export class PlanViewport {
       this.applyVisibility();this.render();return;
     }
     const next=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(next,placement??null);
+    if(generation.selected&&!generation.final)next.outlines.visible=false;
     const sameRun=!!this.model&&sameIdentity&&!generation.selected&&this.provisional===provisional;
     const openingsMatch=!!this.plan&&JSON.stringify(this.plan.openings)===JSON.stringify(plan.openings);
     const sameRooms=!!this.model&&this.model.roomVisuals.size===next.roomVisuals.size&&[...this.model.roomVisuals.keys()].every(id=>next.roomVisuals.has(id));
     let roomMorphs:RoomMorph[]=[];let compatible=sameRun&&sameRooms&&openingsMatch;
     if(compatible&&this.model){const limit=Math.hypot(...(this.envelopeBoundary?.length?[Math.max(...this.envelopeBoundary.map(p=>p.x))-Math.min(...this.envelopeBoundary.map(p=>p.x)),Math.max(...this.envelopeBoundary.map(p=>p.y))-Math.min(...this.envelopeBoundary.map(p=>p.y))]:[this.span,this.span]));for(const [id,current] of this.model.roomVisuals){const target=next.roomVisuals.get(id)!;const aligned=target.type===current.type&&!!target.label===!!current.label?alignCompatibleBoundary(current.boundary,target.boundary,limit):null;if(!aligned){compatible=false;break;}const from=current.boundary.map(point=>({...point})),labelFrom=current.label?.position.clone()??null,labelTo=target.label?.position.clone()??null;roomMorphs.push({visual:current,from,current:from.map(point=>({...point})),to:aligned,labelFrom,labelTo,labelTarget:null,accent:new THREE.Color(visualizationColor("generation-strong",this.settings.appearance)),normal:new THREE.Color(visualizationColor("plan-provisional",this.settings.appearance)),changed:current.boundary.some((point,i)=>point.x!==aligned[i].x||point.y!==aligned[i].y)});}}
     this.planKey=key;this.modelJobId=generation.jobId;this.modelRun=generation.run;this.provisional=provisional;
-    if(compatible&&this.model&&roomMorphs.some(room=>room.changed)){
+    if(generation.final){
+      const old=this.model,oldOpacity=old?this.currentModelOpacity(old):1;this.model=next;this.plan=plan;this.scene.add(next.root);
+      if(old?.provisionalSymbols)old.symbols.visible=false;
+      this.setObjectOpacity(next.apron,0);this.setObjectOpacity(next.foundation,0);
+      this.animatePlan({kind:"final",old,model:next,plan,oldOpacity,start:performance.now(),duration:this.settings.mode==="3d"?1100:380});
+    }else if(compatible&&this.model&&roomMorphs.some(room=>room.changed)){
       for(const room of roomMorphs)if(room.changed&&room.visual.label){const targetLabel=next.roomVisuals.get(room.visual.id)?.label;if(targetLabel){room.labelTarget=targetLabel;next.labels.remove(targetLabel);this.model.labels.add(targetLabel);targetLabel.position.copy(room.labelFrom!);this.setObjectOpacity(targetLabel,0);}}
       this.plan=plan;
       const old=this.model;this.animatePlan({kind:"morph",old,next,plan,rooms:roomMorphs,start:performance.now(),duration:520});
@@ -443,6 +470,7 @@ export class PlanViewport {
     if(this.search)this.search.setAppearance(appearance);
     if(this.planTransition?.kind==="morph")for(const room of this.planTransition.rooms){room.accent.set(visualizationColor("generation-strong",appearance));room.normal.set(visualizationColor("plan-provisional",appearance));}
     if(this.planTransition?.kind==="crossfade"&&this.planTransition.old)applyVisualizationAppearance(this.planTransition.old.root,appearance);
+    if(this.planTransition?.kind==="final"&&this.planTransition.old)applyVisualizationAppearance(this.planTransition.old.root,appearance);
     if(this.planTransition?.kind==="morph")applyVisualizationAppearance(this.planTransition.next.root,appearance);
     if (this.model) applyVisualizationAppearance(this.model.root,appearance);
   }
@@ -472,7 +500,8 @@ export class PlanViewport {
       object.traverse(o => { objects++; if (o instanceof THREE.Mesh) meshes++; });
       object.traverseVisible(o => { if (o instanceof THREE.Mesh) visibleMeshes++; });
       const bounds = new THREE.Box3().setFromObject(object);
-      return { id: object.uuid, visible: object.visible, objects, meshes, visibleMeshes, position: vector(object.position), scale: vector(object.scale), bounds: bounds.isEmpty() ? null : { min: vector(bounds.min), max: vector(bounds.max) } };
+      const transition=this.planTransition, opacity=(target:THREE.Object3D|undefined|null)=>{const material=target?materialList(target)[0]:null;return material?round(material.opacity):null;};
+      return { id: object.uuid, visible: object.visible, objects, meshes, visibleMeshes, position: vector(object.position), scale: vector(object.scale), bounds: bounds.isEmpty() ? null : { min: vector(bounds.min), max: vector(bounds.max) }, ...(object===this.model?.root?{visibleWallHeight:round(this.model.walls.scale.y*this.model.constructionHeight),provisionalOutlinesVisible:this.model.provisionalSymbols&&this.model.outlines.visible,transition:transition?.kind??null,transitionElapsedMs:transition?.kind==="final"?round(performance.now()-transition.start):null,transitionDurationMs:transition?.kind==="final"?transition.duration:null,oldModelOpacity:transition?.kind==="final"&&transition.old?this.currentModelOpacity(transition.old):null,newModelOpacity:this.currentModelOpacity(this.model),apronOpacity:opacity(this.model.apron),foundationOpacity:opacity(this.model.foundation)}:{}) };
     };
     if (group) {
       if (!Object.prototype.hasOwnProperty.call(groups, group)) throw new Error("Unknown scene group");
@@ -482,7 +511,7 @@ export class PlanViewport {
     return { workspace: this.workspace, settings: { ...this.settings }, camera: { type: this.camera.type, position: vector(this.camera.position), target: vector(this.controls.target), zoom: round(this.camera.zoom), near: this.camera.near, far: this.camera.far }, viewport: { rendererId: this.rendererId, sceneId: this.scene.uuid, width: this.width, height: this.height, pixelRatio: this.renderer.getPixelRatio() }, groups: Object.fromEntries(Object.entries(groups).map(([name, object]) => [name, summarize(object)])), rendering: { calls: render.calls, triangles: render.triangles, lines: render.lines, geometries: memory.geometries, textures: memory.textures } };
   }
   dispose() {
-    if (import.meta.env.DEV) Reflect.deleteProperty(this.renderer.domElement, '__fpgInspect');
+    if (import.meta.env.DEV) { Reflect.deleteProperty(this.renderer.domElement, '__fpgInspect'); Reflect.deleteProperty(this.renderer.domElement, '__fpgCapture'); }
     this.finishTransition();this.finishPlanTransition(); this.observer.disconnect(); if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.renderer.domElement.removeEventListener("pointerdown", this.pointerDown, true);
     this.renderer.domElement.removeEventListener("pointermove", this.pointerMove, true);
