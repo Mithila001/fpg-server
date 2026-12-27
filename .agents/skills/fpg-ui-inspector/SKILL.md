@@ -17,7 +17,7 @@ node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs inspect / "aside"
 
 - Prefer source inspection for implementation details. Capture only the relevant route, normally once before and once after a visual change. Open the returned PNG with the agent's image-viewing tool; do not infer visuals from its path.
 - Use `elements` only if a screenshot is insufficient; use `inspect` for a specific CSS selector. Avoid full HTML dumps, unrelated routes and arbitrary scripts; use targeted browser evaluation when needed. Do not trigger backend mutations or destructive actions without authorization. Use the bounded actions mode only when interaction is necessary.
-- Use the installed Google Chrome in a fresh headless browser at 1440x900. It cannot see the user's existing browser state. Use a supplied local saved-plan fixture for saved-result inspection. If the bundled utility cannot express a legitimate task, use focused Playwright/MCP interactions in an isolated session with the same local-only, non-destructive scope; avoid full DOM dumps and unrelated exploration.
+- Use the installed Google Chrome in a fresh headless browser at 1440x900. It cannot see the user's existing browser state. Use a supplied local saved-plan fixture for saved-result inspection. Use the bundled inspector exclusively for browser inspection unless the user explicitly authorizes another tool. Do not substitute a port probe or MCP browser result for inspector evidence.
 - If Playwright is missing, ask the user to install it in `fpg-client` (for local-only use: `npm install --no-save --package-lock=false playwright`). Do not install automatically or change dependency manifests. Use the installed Google Chrome (`channel: 'chrome'`); no Playwright browser download is needed. If Chrome cannot launch, report the blocker and stop visual inspection. If the server or image viewer is unavailable, report the blocker and stop visual inspection.
 - Do not commit screenshots or temporary files. Keep output concise and distinguish observed visuals from source-based conclusions.
 
@@ -32,7 +32,7 @@ node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs scene /workspace land
 
 Groups: land, envelope, floor2d, floor3d, grid. Scene diagnostics require Vite development mode; bounds are world-space geometry bounds, not screen bounds. Renderer counters describe the last render, not FPS.
 
-For interaction, read [actions reference](references/actions.md). Use the utility first, not as an exclusive tool.
+For interaction, read [actions reference](references/actions.md). On Windows use an action JSON file with the @path argument to avoid shell quoting failures.
 
 ## Completion and blockers
 
@@ -44,11 +44,11 @@ For UI design, refinement, redesign, or visual evaluation, if `.agents/skills/im
 
 ## Saved-result fixtures
 
-The user's IndexedDB is not shared with the inspector. Ask the user to export a saved plan from the navbar dialog if no local fixture exists. Place the exported JSON unchanged in `fpg-client/dev/fixtures/floor-plans/standard-house.json` (or another simple filename). Use the existing running Vite server:
+For any generated-floor-plan visual task, first run `node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs fixtures` to list existing local fixture names and routes. Use an available relevant fixture (prefer standard-house if present), not the empty default workspace. The user's IndexedDB is not shared with the inspector. Ask the user to export a saved plan from the navbar dialog only if no suitable local fixture exists. Place the exported JSON unchanged in `fpg-client/dev/fixtures/floor-plans/standard-house.json` (or another simple filename). Use the existing running Vite server:
 
 ```sh
 node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs screenshot "/workspace?fixture=standard-house"
 node .agents/skills/fpg-ui-inspector/scripts/inspect.mjs scene "/workspace?fixture=standard-house"
 ```
 
-Wait for the Floor plan ready panel before evaluating result geometry; use bounded interaction tools if needed. Do not generate a new plan or access the user's browser profile. Fixture JSON is local and must not be committed.
+Use the actual discovered fixture name in these examples. Wait for the Floor plan ready panel before evaluating result geometry; use bounded interaction tools if needed. Do not generate a new plan or access the user's browser profile. Fixture JSON is local and must not be committed.
