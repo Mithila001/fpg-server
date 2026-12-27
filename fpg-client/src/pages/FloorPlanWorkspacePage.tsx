@@ -15,6 +15,12 @@ import { buildGenerationRequest, fromMeters, isPreparedCurrent, type GenerationR
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28 };
 const setupKey="fpg:generation-setup:v1";
 const label = (value: string) => value.replaceAll("_", " ").replace(/^./, s => s.toUpperCase());
+const defaultRooms=(config:Configuration):RoomSelection[]=>config.room_types.map(type=>{
+  const requestedDefault=["dining_room","veranda","garage"].includes(type.room_type);
+  const count=requestedDefault&&type.minimum<=1&&type.maximum>=1?1:type.minimum;
+  const size=type.sizes.find(item=>item.size.toLowerCase()==="medium")?.size ?? type.sizes.find(item=>item.size.toLowerCase()===config.default_room_size.toLowerCase())?.size ?? type.sizes[0]?.size ?? null;
+  return {room_type:type.room_type,count,size};
+});
 
 export default function FloorPlanWorkspacePage() {
   const container=useRef<HTMLDivElement>(null), viewport=useRef<PlanViewport|null>(null), request=useRef<AbortController|null>(null);
@@ -76,7 +82,7 @@ export default function FloorPlanWorkspacePage() {
         }
       } catch { try {sessionStorage.removeItem(setupKey);} catch { /* Session storage may be unavailable. */ } }
     }
-    setRooms(current=>current ?? config.room_types.map(type=>({room_type:type.room_type,count:type.minimum,size:null})));
+    setRooms(current=>current ?? defaultRooms(config));
     setRatio(current=>current || config.aspect_ratios[0]);
     setBudget(current=>current || String(config.default_budget_seconds));
     setSetupReady(true);

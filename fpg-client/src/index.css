@@ -41,7 +41,7 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .workspace-panel.workspace-panel-fixed { padding: 0; }
 .generation-panel { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .generation-panel .panel-heading { flex: none; padding: 20px 20px 14px; }
-.generation-panel .generation-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 12px; }
+.generation-panel .generation-scroll { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 16px; overflow-y: auto; padding: 12px 20px 16px; }
 .generation-footer { flex: none; padding: 12px 20px 16px; border-top: 1px solid #e8eeeb; background: #fff; }
 .generation-footer .primary-button { margin: 0; }
 .panel-heading { padding-bottom: 22px; border-bottom: 1px solid #e8eeeb; }
@@ -60,7 +60,7 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .viewport-error { position: absolute; inset: 45% 20px auto; text-align: center; color: #8b4d45; font-size: 13px; }
 .panel-heading > p:last-child { color: #82928c; font-size: 12px; line-height: 1.5; margin: 9px 0 0; }
 .settings-group { border: 0; margin: 0; padding: 15px 0 4px; }
-.settings-group legend { color: #7c9087; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 0; }
+.settings-group legend { color: #486257; font-size: 12px; font-weight: 650; padding: 0; }
 .setting-row { display: flex; justify-content: space-between; align-items: center; padding: 11px 0; color: #425a51; font-size: 13px; }
 .setting-row input, .setting-field input { accent-color: #356d5f; }
 .setting-field { display: block; margin: 14px 0 20px; color: #425a51; font-size: 13px; }
@@ -72,11 +72,27 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .approach-tabs button[aria-pressed="true"] { background: #fff; color: #24594d; box-shadow: 0 1px 3px #1c3c301a; }
 .approach-tabs button:focus-visible, .inline-button:focus-visible { outline: 2px solid #477f7a; outline-offset: 2px; }
 .inline-button { border: 0; padding: 0; background: none; color: #24594d; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
-.room-summary { margin: 4px 0 8px; }
-.room-summary > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #edf1ef; color: #425a51; font-size: 12px; }
-.room-summary strong { color: #24594d; }
+.generation-scroll > .settings-group { padding: 0; }
+.generation-scroll .coordinate-row { margin: 8px 0 0; }
+.generation-scroll .coordinate-row input { margin-top: 4px; padding: 8px; }
+.generation-scroll .land-hint { margin: 7px 0 0; }
+.ratio-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; color: #425a51; font-size: 12px; }
+.compact-select { width: 110px; margin: 0; padding: 7px 9px; }
+.room-settings legend { display: flex; width: 100%; align-items: center; justify-content: space-between; }
+.configure-rooms { border: 0; padding: 3px 0 3px 8px; background: transparent; color: #24594d; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.configure-rooms:hover { text-decoration: underline; text-underline-offset: 3px; }
+.configure-rooms:focus-visible { outline: 2px solid #477f7a; outline-offset: 2px; }
+.room-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0 0; }
+.room-tag { display: inline-flex; align-items: center; min-height: 26px; padding: 4px 8px; border-radius: 5px; background: #edf4f0; color: #365c4d; font-size: 11px; line-height: 1.25; }
+.room-settings .land-hint, .room-settings .land-message { margin-top: 8px; }
 .room-summary p { margin: 6px 0; color: #71817d; font-size: 12px; }
-.display-settings .setting-row { padding: 3px 0; }
+.time-settings { padding-top: 1px !important; }
+.time-settings > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #425a51; font-size: 12px; }
+.time-settings > label > span { display: flex; align-items: baseline; gap: 5px; }
+.time-settings small { color: #7a8d84; font-size: 11px; }
+.time-settings input { width: 104px; margin: 0; padding: 7px 9px; border: 1px solid #dce6e1; border-radius: 5px; background: white; color: #263e36; font: inherit; }
+.time-settings .land-message { margin: 8px 0 0; }
+.display-settings .setting-row { min-height: 30px; padding: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .setting-field select { border: 1px solid #dce6e1; border-radius: 5px; padding: 9px; background: white; color: #425a51; font: inherit; }
 .land-form { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -99,20 +115,34 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .summary-list div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #edf1ef; padding: 10px 0; font-size: 12px; }
 .summary-list dt { color: #788b81; } .summary-list dd { text-align: right; margin: 0; color: #294b40; font-weight: 600; }
 @media (max-width: 700px) { .viewport-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } }
-.room-dialog { width: min(720px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 32px)); padding: 0; border: 1px solid #dce6e1; border-radius: 10px; color: #192831; background: #fff; box-shadow: 0 20px 70px #142e2540; }
+.room-dialog { position: fixed; inset: 0; width: min(640px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); margin: auto; overflow: hidden; padding: 0; border: 1px solid #dce6e1; border-radius: 10px; color: #192831; background: #fff; box-shadow: 0 20px 70px #142e2540; }
+.room-dialog[open] { display: flex; flex-direction: column; }
 .room-dialog::backdrop { background: #203a34a0; }
-.room-dialog form { padding: 26px; }
-.dialog-header { display: flex; justify-content: space-between; gap: 20px; border-bottom: 1px solid #e4ece8; padding-bottom: 18px; }
-.dialog-header h2 { margin: 7px 0 0; font-size: 21px; letter-spacing: -.03em; }
-.dialog-header p:last-child, .dialog-hint { color: #71857b; font-size: 12px; line-height: 1.5; margin: 8px 0 0; }
-.dialog-close { align-self: start; border: 0; background: transparent; color: #587267; font-size: 24px; cursor: pointer; }
-.room-list { margin-top: 8px; }
-.room-row { display: grid; grid-template-columns: minmax(120px,1fr) 90px 140px; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid #edf1ef; }
-.room-row strong, .room-row small { display: block; }
-.room-row strong { font-size: 13px; } .room-row small { color: #84948d; font-size: 11px; margin-top: 4px; }
-.room-row label { color: #6c8076; font-size: 11px; }
-.room-row input, .room-row select { display: block; width: 100%; margin-top: 5px; border: 1px solid #dce6e1; border-radius: 5px; padding: 8px; background: white; color: #263e36; font: inherit; font-size: 12px; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.dialog-actions .primary-button { width: auto; margin: 0; }
+.room-dialog form { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.dialog-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 22px; border-bottom: 1px solid #e4ece8; }
+.dialog-header h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+.dialog-close { display: grid; width: 32px; height: 32px; place-items: center; border: 0; border-radius: 5px; background: transparent; color: #587267; cursor: pointer; }
+.dialog-close:hover { background: #edf4f0; }
+.dialog-close:focus-visible { outline: 2px solid #477f7a; outline-offset: 2px; }
+.dialog-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.dialog-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 22px; }
+.room-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.room-name-column { width: auto; }
+.room-quantity-column { width: 100px; }
+.room-size-column { width: 142px; }
+.room-table thead { position: sticky; top: 0; z-index: 1; background: #fff; }
+.room-table th, .room-table td { padding: 9px 8px; border-bottom: 1px solid #edf1ef; text-align: left; }
+.room-table th:first-child, .room-table td:first-child { padding-left: 0; }
+.room-table th:last-child, .room-table td:last-child { padding-right: 0; }
+.room-table thead th { padding-top: 13px; color: #72847b; font-size: 11px; font-weight: 650; }
+.room-table tbody th { color: #304b3e; font-size: 12px; font-weight: 600; }
+.room-table tbody td input, .room-table tbody td select { display: block; width: 100%; height: 34px; margin: 0; border: 1px solid #dce6e1; border-radius: 5px; padding: 6px 8px; background: #fff; color: #263e36; font: inherit; font-size: 12px; }
+.room-table tbody td select:disabled { background: #f3f6f4; color: #8a9891; }
+.room-name { display: inline; overflow-wrap: anywhere; }
+.room-table tbody th small { display: inline-block; margin-left: 7px; color: #71857b; font-size: 10px; font-weight: 500; white-space: nowrap; }
+.required-dot { display: inline-block; width: 6px; height: 6px; margin: 0 7px 1px 0; border-radius: 50%; background: #bd5148; }
+.dialog-error { margin: 12px 0; }
+.dialog-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; margin: 0; padding: 12px 22px 16px; border-top: 1px solid #e4ece8; background: #fff; }
+.dialog-actions .primary-button { width: auto; min-width: 112px; margin: 0; }
 .ready-message { color: #315e4f; background: #eef6f1; border-radius: 5px; padding: 11px; font-size: 12px; line-height: 1.5; }
-@media (max-width: 540px) { .room-dialog form { padding: 18px; } .room-row { grid-template-columns: 1fr 72px 112px; gap: 8px; } }
+@media (max-width: 540px) { .dialog-header { padding: 14px 16px; } .dialog-body { padding: 0 16px; } .room-quantity-column { width: 76px; } .room-size-column { width: 108px; } .room-table th, .room-table td { padding-right: 5px; padding-left: 5px; } .room-table tbody th small { display: block; margin: 3px 0 0 13px; } .room-table tbody td input, .room-table tbody td select { padding: 5px; font-size: 11px; } .dialog-actions { padding: 10px 16px 14px; } }
