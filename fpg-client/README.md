@@ -42,9 +42,11 @@ Floor Plan mode displays the configured floor envelope; choose **Use prepared sp
 
 Run `node --experimental-strip-types scripts/check-generation-config.mjs` for the focused generation configuration check.
 
-Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Final result panels show the movement efficiency evaluation and expose route and heatmap visibility settings when their data is available. The viewport receives the authoritative traffic payload and presentation settings; overlay rendering is deferred to later phases. Analytical payloads remain part of saved and exported results.
+Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Final result panels show the movement efficiency evaluation and expose route and heatmap visibility settings when their data is available. Walking routes use the authoritative traffic payload in both canvas modes, with hover highlighting and wall occlusion; heatmap rendering remains for a later phase. Analytical payloads remain part of saved and exported results.
 
 Run `node --experimental-strip-types scripts/check-generation-events.mjs` for the focused event and result checks. The simulated lifecycle check can be bundled with the installed esbuild dependency and executed without a backend or browser.
+
+Walking-route geometry, wall and door clearance, corner smoothing and shared-lane checks are covered by `node --experimental-strip-types scripts/check-walking-routes.mjs`.
 
 ## Colour system
 
