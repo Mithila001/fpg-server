@@ -8,7 +8,7 @@ const [mode, route, selector] = process.argv.slice(2);
 const origin = 'http://localhost:5173';
 let browser;
 try {
-  if (!['screenshot', 'elements', 'inspect'].includes(mode) || !route?.startsWith('/') || (mode === 'inspect' && !selector)) throw Error('Usage: inspect.mjs screenshot|elements|inspect /route [CSS selector]');
+  if (!['screenshot', 'elements', 'inspect', 'scene', 'actions'].includes(mode) || !route?.startsWith('/') || (['inspect','actions'].includes(mode) && !selector)) throw Error('Usage: inspect.mjs screenshot|elements|inspect|scene|actions /route [selector/group/JSON]');
   const url = new URL(route, origin);
   if (url.origin !== origin) throw Error('Only local frontend routes are allowed');
   const require = createRequire(fileURLToPath(new URL('../../../../fpg-client/package.json', import.meta.url)));
@@ -25,10 +25,57 @@ try {
   if (!response?.ok()) throw Error('Frontend HTTP status: ' + response?.status());
   await page.locator('#root > *').first().waitFor({ state: 'visible' });
   await page.waitForTimeout(500);
-  if (mode === 'screenshot') {
+  const scene = async group => page.locator('.viewport-surface canvas').evaluate((canvas, group) => {
+    if (typeof canvas.__fpgInspect !== 'function') throw Error('Scene diagnostics unavailable (requires development viewport)');
+    return canvas.__fpgInspect(group);
+  }, group);
+  const screenshot = async () => {
     const path = join(await mkdtemp(join(tmpdir(), 'fpg-ui-')), 'viewport.png');
     await page.screenshot({ path, timeout: 5000 });
-    console.log(path);
+    return path;
+  };
+  if (mode === 'scene') {
+    console.log(JSON.stringify(await scene(selector)));
+  } else if (mode === 'actions') {
+    const actions = JSON.parse(selector);
+    if (!Array.isArray(actions) || !actions.length || actions.length > 8) throw Error('Provide 1-8 actions');
+    const allowed = ['click','drag','scroll','screenshot','scene','fill'];
+    const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && p[0]>=0 && p[0]<1440 && p[1]>=0 && p[1]<900;
+    for (const a of actions) {
+      if (!a || !allowed.includes(a.op)) throw Error('Unsupported action');
+      if (['click','fill','scroll'].includes(a.op) && (typeof a.selector !== 'string' || !a.selector || a.selector.length > 200)) throw Error('Invalid selector');
+      if (a.op==='drag' && (!point(a.from)||!point(a.to))) throw Error('Invalid drag coordinates');
+      if (a.op==='fill' && (typeof a.value !== 'string'||a.value.length>200)) throw Error('Invalid fill value');
+      if (a.op==='scroll' && (!Number.isFinite(a.dy)||Math.abs(a.dy)>2000)) throw Error('Invalid scroll distance');
+      if (a.op==='scene' && a.group!==undefined && !['land','envelope','floor2d','floor3d','grid'].includes(a.group)) throw Error('Invalid group');
+    }
+    // Interaction is frontend-only: block every subsequent HTTP request, including GET mutations.
+    await page.unroute('**/*');
+    await page.route('**/*', r => r.abort());
+    const results = [];
+    for (const a of actions) {
+      if (a.op==='click') {
+        const target=page.locator(a.selector);
+        if (!await target.evaluate(el=>!!el.closest('.workspace-controls,.viewport-controls') && el instanceof HTMLButtonElement && el.type==='button')) throw Error('Only workspace/canvas toolbar buttons may be clicked');
+        await target.click();
+      } else if (a.op==='fill') {
+        const target=page.locator(a.selector);
+        if (!await target.evaluate(el=>el instanceof HTMLInputElement && ['number','range','text'].includes(el.type) && !!el.closest('.workspace-panel'))) throw Error('Only workspace panel inputs may be filled');
+        await target.fill(a.value);
+      } else if (a.op==='drag') {
+        const rect=await page.locator('.viewport-surface canvas').boundingBox();
+        if (!rect || ![a.from,a.to].every(([x,y])=>x>=rect.x&&x<rect.x+rect.width&&y>=rect.y&&y<rect.y+rect.height)) throw Error('Drag must remain inside canvas');
+        await page.mouse.move(...a.from); await page.mouse.down();
+        try { await page.mouse.move(...a.to,{steps:8}); } finally { await page.mouse.up(); }
+      } else if (a.op==='scroll') {
+        await page.locator(a.selector).evaluate((el,dy)=>el.scrollBy(0,dy),a.dy);
+      } else if (a.op==='screenshot') results.push({screenshot:await screenshot()});
+      else if (a.op==='scene') results.push({scene:await scene(a.group)});
+      await page.waitForTimeout(150);
+    }
+    console.log(JSON.stringify({completed:actions.length,results}));
+  } else if (mode === 'screenshot') {
+    console.log(await screenshot());
   } else if (mode === 'elements') {
     const rows = await page.locator('header,nav,main,aside,section,footer,h1,h2,h3,button,a,input,select,textarea,canvas,[role]').evaluateAll(nodes => nodes.flatMap(el => {
       const r = el.getBoundingClientRect(), s = getComputedStyle(el);

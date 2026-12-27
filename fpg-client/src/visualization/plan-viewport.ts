@@ -58,6 +58,7 @@ export class PlanViewport {
     this.renderer.domElement.addEventListener("pointercancel", this.pointerUp, true);
     this.renderer.domElement.addEventListener("pointerleave", this.pointerLeave);
     this.applyVisibility(); this.resize(); this.fit();
+    if (import.meta.env.DEV) Object.defineProperty(this.renderer.domElement, '__fpgInspect', { configurable: true, value: (group?: string) => this.inspectScene(group) });
   }
   private makeCamera() {
     const camera = this.settings.mode === "3d" && this.settings.projection === "perspective"
@@ -256,7 +257,27 @@ export class PlanViewport {
     else { const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(1 / factor); offset.clampLength(this.controls.minDistance, this.controls.maxDistance); this.camera.position.copy(this.controls.target).add(offset); }
     this.controls.update(); this.render();
   }
+  private inspectScene(group?: string) {
+    const round = (n: number) => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
+    const vector = (v: THREE.Vector3) => v.toArray().map(round);
+    const groups = { land: this.land, envelope: this.envelope, floor2d: this.model?.two, floor3d: this.model?.three, grid: this.grid };
+    const summarize = (object: THREE.Object3D | null | undefined) => {
+      if (!object) return null;
+      let objects = 0, meshes = 0, visibleMeshes = 0;
+      object.traverse(o => { objects++; if (o instanceof THREE.Mesh) meshes++; });
+      object.traverseVisible(o => { if (o instanceof THREE.Mesh) visibleMeshes++; });
+      const bounds = new THREE.Box3().setFromObject(object);
+      return { visible: object.visible, objects, meshes, visibleMeshes, position: vector(object.position), scale: vector(object.scale), bounds: bounds.isEmpty() ? null : { min: vector(bounds.min), max: vector(bounds.max) } };
+    };
+    if (group) {
+      if (!Object.prototype.hasOwnProperty.call(groups, group)) throw new Error("Unknown scene group");
+      return { group, state: summarize(groups[group as keyof typeof groups]) };
+    }
+    const { render, memory } = this.renderer.info;
+    return { workspace: this.workspace, settings: { ...this.settings }, camera: { type: this.camera.type, position: vector(this.camera.position), target: vector(this.controls.target), zoom: round(this.camera.zoom), near: this.camera.near, far: this.camera.far }, viewport: { width: this.width, height: this.height, pixelRatio: this.renderer.getPixelRatio() }, groups: Object.fromEntries(Object.entries(groups).map(([name, object]) => [name, summarize(object)])), rendering: { calls: render.calls, triangles: render.triangles, lines: render.lines, geometries: memory.geometries, textures: memory.textures } };
+  }
   dispose() {
+    if (import.meta.env.DEV) Reflect.deleteProperty(this.renderer.domElement, '__fpgInspect');
     this.observer.disconnect(); if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.renderer.domElement.removeEventListener("pointerdown", this.pointerDown, true);
     this.renderer.domElement.removeEventListener("pointermove", this.pointerMove, true);
