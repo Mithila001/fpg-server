@@ -42,11 +42,13 @@ Floor Plan mode displays the configured floor envelope; choose **Use prepared sp
 
 Run `node --experimental-strip-types scripts/check-generation-config.mjs` for the focused generation configuration check.
 
-Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Final result panels show the movement efficiency evaluation and expose route and heatmap visibility settings when their data is available. Walking routes use the authoritative traffic payload in both canvas modes, with hover highlighting and wall occlusion; heatmap rendering remains for a later phase. Analytical payloads remain part of saved and exported results.
+Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Final result panels show the movement efficiency evaluation and expose route and heatmap visibility settings when their data is available. Walking routes and floor-aligned heatmaps use the authoritative traffic payload in both canvas modes; routes support hover highlighting and wall occlusion, while heatmaps smooth relative-density cells inside room footprints and respect wall and door passages. Route and heatmap visibility are independent, and analytical payloads remain part of saved and exported results.
 
 Run `node --experimental-strip-types scripts/check-generation-events.mjs` for the focused event and result checks. The simulated lifecycle check can be bundled with the installed esbuild dependency and executed without a backend or browser.
 
 Walking-route geometry, wall and door clearance, corner smoothing and shared-lane checks are covered by `node --experimental-strip-types scripts/check-walking-routes.mjs`.
+
+Heatmap density normalization and smoothing are covered by `node --experimental-strip-types scripts/check-traffic-heatmap.mjs`.
 
 ## Colour system
 

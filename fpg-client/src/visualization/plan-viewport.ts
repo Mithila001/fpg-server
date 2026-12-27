@@ -10,6 +10,7 @@ import { SearchVisualization, type SearchPresentation } from "../generation/sear
 import { alignCompatibleBoundary } from "./provisional-boundaries";
 import type { TrafficVisualization } from "../generation/analytics-types";
 import { WalkingRouteOverlay } from "./walking-routes";
+import { TrafficHeatmapOverlay } from "./traffic-heatmap";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
 export interface AnalyticalPresentation { traffic: TrafficVisualization; walkingRoutes: boolean; heatmap: boolean }
@@ -60,6 +61,7 @@ export class PlanViewport {
   private callbacks: { selectVertex: (index: number) => void; moveVertex: (index: number, point: Point) => void; edge: (index: number | null, commit: boolean) => void } | null = null;
   private analyticalPresentation: AnalyticalPresentation | null = null;
   private walkingRoutes!: WalkingRouteOverlay;
+  private trafficHeatmap!: TrafficHeatmapOverlay;
   private reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   private motionPreferenceChanged = (event: MediaQueryListEvent) => this.walkingRoutes.setMotionEnabled(!event.matches);
 
@@ -82,6 +84,9 @@ export class PlanViewport {
     this.scene.add(this.walkingRoutes.group);
     this.walkingRoutes.setMotionEnabled(!this.reducedMotionQuery.matches);
     this.reducedMotionQuery.addEventListener("change", this.motionPreferenceChanged);
+    this.trafficHeatmap = new TrafficHeatmapOverlay();
+    this.trafficHeatmap.setAppearance(settings.appearance);
+    this.scene.add(this.trafficHeatmap.group);
     this.camera = this.makeCamera(); this.controls = this.makeControls();
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container);
     this.renderer.domElement.addEventListener("pointerdown", this.pointerDown, true);
@@ -173,6 +178,7 @@ export class PlanViewport {
     if(this.planTransition?.kind==="final"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if (this.land) this.land.visible = this.workspace === "land";
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
+    this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap);
     this.grid.visible = this.settings.grid;
   }
   private planPresentationProgress(){
@@ -189,12 +195,30 @@ export class PlanViewport {
     this.envelope = built?.group ?? null; this.envelopeBoundary = built?.boundary ?? null;
     if (this.envelope) this.scene.add(this.envelope);
     if(this.search){this.scene.remove(this.search.group);this.search.dispose();this.search=null;}
-    this.applyVisibility(); this.render();
+    this.applyVisibility(); this.syncAnalyticalOverlays(); this.render();
   }
   setAnalyticalPresentation(value: AnalyticalPresentation | null) {
     this.analyticalPresentation = value;
     if (!value?.traffic && this.walkingRoutesData) this.walkingRoutes.clearRoutes();
+    this.syncAnalyticalOverlays();
+  }
+  private syncAnalyticalOverlays() {
     this.syncWalkingRoutes();
+    const candidate=this.analyticalPresentation?.traffic.heatmap;
+    const heatmap=candidate?.cells.some(cell => cell[2] > 0) ? candidate : null;
+    if (heatmap && this.model && !this.provisional) {
+      if (this.trafficHeatmapData !== heatmap || this.trafficHeatmapPlan !== this.plan) {
+        this.trafficHeatmap.setHeatmap(heatmap,this.plan,this.settings.appearance);
+        this.trafficHeatmapData=heatmap;this.trafficHeatmapPlan=this.plan;
+      }
+      this.trafficHeatmap.group.position.copy(this.model.root.position);
+      this.trafficHeatmap.group.rotation.copy(this.model.root.rotation);
+    } else if (!heatmap && this.trafficHeatmapData) {
+      this.trafficHeatmap.clear();this.trafficHeatmapData=null;this.trafficHeatmapPlan=null;
+    }
+    this.trafficHeatmap.setVisible(!!heatmap&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition&&!!this.analyticalPresentation?.heatmap);
+    this.setAnalyticalRoomStyle(this.workspace==="floor"&&!this.planTransition&&(!!this.analyticalPresentation?.walkingRoutes || !!this.analyticalPresentation?.heatmap));
+    this.render();
   }
   private syncWalkingRoutes() {
     const traffic = this.analyticalPresentation?.traffic;
@@ -213,6 +237,18 @@ export class PlanViewport {
   }
   private walkingRoutesData: TrafficVisualization | null = null;
   private walkingRoutesPlan: FloorPlan | null = null;
+  private trafficHeatmapData: TrafficVisualization["heatmap"] | null = null;
+  private trafficHeatmapPlan: FloorPlan | null = null;
+  private setAnalyticalRoomStyle(active: boolean, refreshBase = false) {
+    this.model?.root.traverse(object => {
+      if (!(object instanceof THREE.Mesh) || !object.userData.roomId || !(object.material instanceof THREE.MeshBasicMaterial)) return;
+      const material=object.material;
+      if(refreshBase || typeof material.userData.analyticalBaseColor!=="number") material.userData.analyticalBaseColor=material.color.getHex();
+      const color=new THREE.Color(material.userData.analyticalBaseColor as number);
+      if(active){const hsl={h:0,s:0,l:0};color.getHSL(hsl);color.setHSL(hsl.h,hsl.s*.55,hsl.l);}
+      material.color.copy(color);
+    });
+  }
   setLand(view: LandView, roadPicking: boolean, locked: boolean, callbacks: NonNullable<PlanViewport["callbacks"]>, appearance?: CanvasAppearance) {
     this.landView = view; this.roadPicking = roadPicking; this.locked = locked; this.callbacks = callbacks;
     // ponytail: rebuilding land annotations is bounded by 100 vertices; update changed objects in place if larger parcels make dragging slow.
@@ -230,7 +266,7 @@ export class PlanViewport {
       this.center.copy(saved.center); this.span=saved.span; this.controls.maxDistance=Math.max(800,this.span*8);
       this.resize(); this.camera.position.copy(saved.position); this.camera.zoom=saved.zoom; this.camera.updateProjectionMatrix(); this.controls.target.copy(saved.target); this.controls.update();
     } else this.frameContent();
-    this.applyVisibility(); this.render();
+    this.applyVisibility(); this.syncAnalyticalOverlays(); this.render();
   }
   frameContent() {
     const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.model && !this.provisional ? this.plan.boundary : this.envelopeBoundary ?? this.plan.boundary;
@@ -305,7 +341,7 @@ export class PlanViewport {
       if(transition.old){this.scene.remove(transition.old.root);disposeTree(transition.old.root);}
       this.restoreModelOpacity(transition.model);this.model=transition.model;this.plan=transition.plan;this.presentation=this.settings.mode==="3d"?1:0;
     }else {this.restoreModelOpacity(transition.model);this.model=transition.model;this.plan=transition.plan;}
-    this.applyVisibility();this.syncWalkingRoutes();this.render();
+    this.applyVisibility();this.syncAnalyticalOverlays();this.render();
   }
   private interruptPlanTransition(){
     const transition=this.planTransition;if(!transition)return;
@@ -342,22 +378,22 @@ export class PlanViewport {
   setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null, provisional=false, generation?:GenerationPlanContext) {
     const key=plan?geometryKey(plan):null, sameIdentity=!!generation&&this.modelJobId===generation.jobId&&this.modelRun===generation.run;
     if(key===this.planKey&&sameIdentity&&!generation?.final){if(generation?.selected&&this.model){this.model.outlines.visible=false;this.render();}return;}
-    this.analyticalPresentation=null;this.walkingRoutes.setVisible(false);this.walkingRoutes.clearRoutes();this.walkingRoutesData=null;this.walkingRoutesPlan=null;
+    this.analyticalPresentation=null;this.walkingRoutes.setVisible(false);this.walkingRoutes.clearRoutes();this.walkingRoutesData=null;this.walkingRoutesPlan=null;this.trafficHeatmap.setVisible(false);this.trafficHeatmap.clear();this.trafficHeatmapData=null;this.trafficHeatmapPlan=null;
     this.interruptPlanTransition();
     if(!generation){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=null;this.modelRun=null;this.provisional=!!plan&&provisional;
       if(plan){this.plan=plan;this.model=buildPlan(plan,this.provisional,this.settings.appearance);this.setPlanTransform(this.model,placement??null);this.scene.add(this.model.root);}
-      this.applyVisibility();this.syncWalkingRoutes();this.updateGrid();this.render();return;
+      this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();this.render();return;
     }
     if(window.matchMedia("(prefers-reduced-motion: reduce)").matches){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=generation.jobId;this.modelRun=generation.run;this.provisional=!!plan&&provisional;
       if(plan){this.plan=plan;this.model=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(this.model,placement??null);this.scene.add(this.model.root);}
-      this.applyVisibility();this.syncWalkingRoutes();this.updateGrid();this.render();return;
+      this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();this.render();return;
     }
     if(!plan){
       this.planKey=null;
       if(this.model){const old=this.model,opacity=this.currentModelOpacity(old);this.model=null;this.animatePlan({kind:"crossfade",old,next:null,plan:null,oldOpacity:opacity,start:performance.now(),duration:280});}
-      this.applyVisibility();this.syncWalkingRoutes();this.render();return;
+      this.applyVisibility();this.syncAnalyticalOverlays();this.render();return;
     }
     const next=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(next,placement??null);
     if(generation.selected&&!generation.final)next.outlines.visible=false;
@@ -383,7 +419,7 @@ export class PlanViewport {
     }else{
       this.model=next;this.plan=plan;this.scene.add(next.root);this.animatePlan({kind:"reveal",model:next,plan,start:performance.now(),duration:450});
     }
-    this.applyVisibility();if(this.planTransition?.kind==="reveal")this.setModelOpacity(this.planTransition.model,0);else if(this.planTransition?.kind==="crossfade"&&this.planTransition.next)this.setModelOpacity(this.planTransition.next,0);this.syncWalkingRoutes();this.updateGrid();this.render();
+    this.applyVisibility();if(this.planTransition?.kind==="reveal")this.setModelOpacity(this.planTransition.model,0);else if(this.planTransition?.kind==="crossfade"&&this.planTransition.next)this.setModelOpacity(this.planTransition.next,0);this.syncAnalyticalOverlays();this.updateGrid();this.render();
   }
   setGenerationPresentation(value:SearchPresentation){
     if(!value.active&&!value.selected)this.finishPlanTransition();
@@ -519,11 +555,13 @@ export class PlanViewport {
     if (this.envelope) applyVisualizationAppearance(this.envelope,appearance);
     if(this.search)this.search.setAppearance(appearance);
     this.walkingRoutes.setAppearance(appearance);
+    this.trafficHeatmap.setAppearance(appearance);
     if(this.planTransition?.kind==="morph")for(const room of this.planTransition.rooms){room.accent.set(visualizationColor("generation-strong",appearance));room.normal.set(visualizationColor("plan-provisional",appearance));}
     if(this.planTransition?.kind==="crossfade"&&this.planTransition.old)applyVisualizationAppearance(this.planTransition.old.root,appearance);
     if(this.planTransition?.kind==="final"&&this.planTransition.old)applyVisualizationAppearance(this.planTransition.old.root,appearance);
     if(this.planTransition?.kind==="morph")applyVisualizationAppearance(this.planTransition.next.root,appearance);
     if (this.model) applyVisualizationAppearance(this.model.root,appearance);
+    this.setAnalyticalRoomStyle(this.workspace==="floor"&&!this.planTransition&&(!!this.analyticalPresentation?.walkingRoutes || !!this.analyticalPresentation?.heatmap),true);
   }
   fit() {
     this.finishTransition();
@@ -544,7 +582,7 @@ export class PlanViewport {
   private inspectScene(group?: string) {
     const round = (n: number) => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
     const vector = (v: THREE.Vector3) => v.toArray().map(round);
-    const groups = { land: this.land, envelope: this.envelope, floor2d: this.model?.root, floor3d: this.model?.root, routes: this.walkingRoutes.group, grid: this.grid };
+    const groups = { land: this.land, envelope: this.envelope, floor2d: this.model?.root, floor3d: this.model?.root, routes: this.walkingRoutes.group, heatmap: this.trafficHeatmap.group, grid: this.grid };
     const summarize = (object: THREE.Object3D | null | undefined) => {
       if (!object) return null;
       let objects = 0, meshes = 0, visibleMeshes = 0;
@@ -571,7 +609,7 @@ export class PlanViewport {
     this.renderer.domElement.removeEventListener("pointerleave", this.pointerLeave);
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
-    if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();
+    if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();this.trafficHeatmap.dispose();
     this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
     if(this.model) disposeTree(this.model.root); disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();

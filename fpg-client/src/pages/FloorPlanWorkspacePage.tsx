@@ -66,6 +66,8 @@ export default function FloorPlanWorkspacePage() {
     setSettings(current=>({...current,mode:"2d"}));setMode("floor");
   });
   const job=generation.state;
+  const displayedResult=savedResult ?? job.result;
+  const heatmapAvailable=displayedResult ? trafficEvaluation(displayedResult).hasHeatmap : false;
   const generationActive=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
   const generationActiveRef=useRef(generationActive);generationActiveRef.current=generationActive;
   useEffect(()=>{window.dispatchEvent(new CustomEvent("fpg:generation-active",{detail:generationActive}));},[generationActive]);
@@ -235,6 +237,7 @@ export default function FloorPlanWorkspacePage() {
         <button type="button" title="Zoom in" aria-label="Zoom in" onClick={()=>viewport.current?.zoom(1.25)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         <button type="button" title="Zoom out" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       </div>
+      {mode==="floor"&&trafficHeatmap&&heatmapAvailable&&<div className="heatmap-legend" role="img" aria-label="Traffic heatmap scale: low traffic to high traffic"><span>Low traffic</span><span className="heatmap-gradient"/><span>High traffic</span></div>}
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result||savedResult?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className={mode==="land"||job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">

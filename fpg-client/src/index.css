@@ -102,6 +102,11 @@
   --viz-room-label: var(--viz-label);
   --viz-room-dimension: var(--viz-dimension);
   --viz-error: #87332F;
+  --viz-heatmap-low: #2879D0;
+  --viz-heatmap-teal: #20ADA7;
+  --viz-heatmap-green: #67BA6B;
+  --viz-heatmap-amber: #E6A93B;
+  --viz-heatmap-high: #D7443D;
   --viz-dark-canvas: #222E40;
   --viz-dark-grid-major: var(--foundation-slate-border);
   --viz-dark-grid-minor: #344258;
@@ -131,6 +136,11 @@
   --viz-dark-room-label: var(--viz-room-label);
   --viz-dark-room-dimension: var(--viz-room-dimension);
   --viz-dark-error: var(--state-error);
+  --viz-dark-heatmap-low: #579CF1;
+  --viz-dark-heatmap-teal: #55D0C7;
+  --viz-dark-heatmap-green: #98D76E;
+  --viz-dark-heatmap-amber: #FFD06A;
+  --viz-dark-heatmap-high: #FF7466;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--text-primary);
   background: var(--surface-app);
@@ -264,6 +274,9 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .viewport-controls button:disabled, .workspace-controls button:disabled { color: var(--state-disabled-text); opacity: .7; cursor: not-allowed; }
 .viewport-caption { position: absolute; left: 24px; bottom: 18px; margin: 0; color: var(--text-muted); font-size: 11px; pointer-events: none; }
 .viewport-caption span { padding: 0 4px; }
+.heatmap-legend { position: absolute; right: 24px; bottom: 16px; display: grid; grid-template-columns: auto minmax(90px, 120px) auto; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 5px; background: var(--surface-panel); color: var(--text-secondary); font-size: 10px; font-weight: 600; box-shadow: 0 3px 10px color-mix(in srgb, var(--foundation-navy-deep) 22%, transparent); }
+.heatmap-gradient { height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--viz-heatmap-low), var(--viz-heatmap-teal), var(--viz-heatmap-green), var(--viz-heatmap-amber), var(--viz-heatmap-high)); }
+.workspace-viewport[data-canvas-appearance="dark"] .heatmap-gradient { background: linear-gradient(90deg, var(--viz-dark-heatmap-low), var(--viz-dark-heatmap-teal), var(--viz-dark-heatmap-green), var(--viz-dark-heatmap-amber), var(--viz-dark-heatmap-high)); }
 .viewport-error { position: absolute; inset: 45% 20px auto; text-align: center; color: var(--state-error); font-size: 13px; }
 .panel-heading > p:last-child { color: var(--text-muted); font-size: 12px; line-height: 1.5; margin: 9px 0 0; }
 .settings-group { border: 0; margin: 0; padding: 15px 0 4px; }
@@ -347,7 +360,7 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .review-back { display: flex; width: 100%; min-height: 38px; align-items: center; justify-content: center; gap: 7px; margin: 0; border-color: transparent; background: transparent; color: var(--text-muted); }
 .review-back svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .review-back:not(:disabled):hover { background: var(--surface-selected); color: var(--text-primary); }
-@media (max-width: 700px) { .workspace-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls { top: 8px; right: 8px; left: auto; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } }
+@media (max-width: 700px) { .workspace-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls { top: 8px; right: 8px; left: auto; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } .heatmap-legend { right: 8px; bottom: 8px; gap: 5px; padding: 7px; font-size: 9px; } }
 .room-dialog { position: fixed; inset: 0; width: min(640px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); margin: auto; overflow: hidden; padding: 0; border: 1px solid var(--border-default); border-radius: 10px; color: var(--text-primary); background: var(--surface-panel); box-shadow: 0 20px 70px color-mix(in srgb, var(--foundation-navy-deep) 45%, transparent); }
 .room-dialog[open] { display: flex; flex-direction: column; }
 .room-dialog::backdrop { background: color-mix(in srgb, var(--foundation-navy-deep) 62%, transparent); }

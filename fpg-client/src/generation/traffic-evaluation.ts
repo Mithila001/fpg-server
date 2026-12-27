@@ -21,7 +21,7 @@ const trafficShape = (value: TrafficVisualization) => {
   const utilization = value.hallway_utilization;
   const validUtilization = utilization === null || (!!utilization && nullableFinite(utilization.score) && Array.isArray(utilization.rooms) && utilization.rooms.every(room => typeof room.room_id === "string" && typeof room.name === "string" && finite(room.area) && Array.isArray(room.ring) && room.ring.every(pair) && typeof room.used === "boolean" && Number.isInteger(room.traffic_trip_count) && Number.isInteger(room.privacy_trip_count)));
   const heatmap = value.heatmap;
-  const validHeatmap = heatmap === null || (!!heatmap && finite(heatmap.cell_size) && heatmap.cell_size > 0 && Array.isArray(heatmap.cells) && heatmap.cells.every(cell => Array.isArray(cell) && cell.length === 3 && cell.every(finite)));
+  const validHeatmap = heatmap === null || (!!heatmap && finite(heatmap.cell_size) && heatmap.cell_size > 0 && Array.isArray(heatmap.cells) && heatmap.cells.every(cell => Array.isArray(cell) && cell.length === 3 && cell.every(finite) && cell[2] >= 0));
   return validRules && validRooms && nullableFinite(value.clearance) && validComponents && validUtilization && validHeatmap;
 };
 
@@ -36,6 +36,6 @@ export function trafficEvaluation(result: GenerationResult): TrafficEvaluationDa
     score,
     visualization,
     hasRoutes: !!visualization?.rules.some(rule => rule.routes.some(route => route.points.length >= 2)),
-    hasHeatmap: !!visualization.heatmap?.cells.length,
+    hasHeatmap: !!visualization.heatmap?.cells.some(cell => cell[2] > 0),
   };
 }
