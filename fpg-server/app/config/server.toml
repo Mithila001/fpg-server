@@ -26,8 +26,14 @@ maximum_absolute_coordinate = 1000000
 # Explicit Core configuration overrides may be placed here. Omitted values
 # retain the public FPG Core generation defaults.
 
+[computational.floor_plan_solver.initial.solver]
+max_time_seconds = 30.0
+
+[computational.floor_plan_solver.initial.preparation]
+coordinate_step = 2
+
 [execution]
-total_time_budget_seconds = 120
+total_time_budget_seconds = 150
 maximum_initial_solving_attempts = 5
 hallway_selection = "solver_selected"
 minimum_hallway_count = 1
@@ -37,7 +43,7 @@ maximum_refinement_rounds = 5
 seeding = "random_per_generation_request"
 
 [generation_policy]
-default_budget_seconds = 120
+default_budget_seconds = 150
 maximum_budget_seconds = 600
 minimum_score = 80
 desired_score = 90

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+from random import Random
 import copy
 import logging
 import math
@@ -121,7 +122,8 @@ class _GenerationContext:
     latest_completed_stage: str | None = None
     stage_records: list[GenerationStageRecord] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    solver_invocations: int = 0
+    seed_rng: Random | None = None
+    used_seeds: set[int] = field(default_factory=set)
     stage: str = "request_validation"
 
 
@@ -133,9 +135,13 @@ def _emit(context: _GenerationContext, kind: ProgressKind, *, number: int | None
 
 
 def _next_seed(context: _GenerationContext) -> int:
-    seed = (context.base_seed - 1 + context.solver_invocations) % _MAX_CORE_SEED + 1
-    context.solver_invocations += 1
-    return seed
+    if context.seed_rng is None:
+        context.seed_rng = Random(context.base_seed)
+    while True:
+        seed = context.seed_rng.randint(1, _MAX_CORE_SEED)
+        if seed not in context.used_seeds:
+            context.used_seeds.add(seed)
+            return seed
 
 
 def _remaining(context: _GenerationContext) -> float:
@@ -375,6 +381,7 @@ def prepare_and_generate(
     request: FloorPlanGenerationInput,
     *, deadline: float | None = None, progress: ProgressReporter | None = None,
     run_number: int = 0, base_seed: int | None = None,
+    used_seeds: set[int] | None = None,
 ) -> ServiceResult[GenerationResult]:
     """Preprocess, solve directly, and refine under one cooperative deadline.
 
@@ -386,6 +393,7 @@ def prepare_and_generate(
         started_at=started_at,
         base_seed=base_seed if base_seed is not None else secrets.randbelow(_MAX_CORE_SEED) + 1,
         request=request, deadline=deadline, progress=progress, run_number=run_number,
+        used_seeds=used_seeds if used_seeds is not None else set(),
     )
     try:
         return _run_generation(context)

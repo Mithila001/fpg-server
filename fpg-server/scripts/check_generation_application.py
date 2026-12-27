@@ -6,7 +6,7 @@ from app.application import generation
 from app.application.contracts import GenerationJobRequirements, ProgressKind, TerminationReason
 from app.configuration import GenerationPolicyConfiguration
 from app.services.contracts import ServiceError, ServiceErrorCode, ServiceResult, ServiceStatus
-from app.services.floor_plan.service import _GenerationContext, _emit
+from app.services.floor_plan.service import _GenerationContext, _emit, _next_seed
 
 
 def success(score, critical=True):
@@ -21,7 +21,13 @@ def failure(code):
 def run(results, budget=3):
     clock = [0.0]
     events, deadlines = [], []
-    def generate(_request, *, deadline, progress, run_number, base_seed):
+    allocated = set()
+    def generate(_request, *, deadline, progress, run_number, used_seeds):
+        assert used_seeds is allocated or used_seeds == allocated
+        context = _GenerationContext(0, 1, None, used_seeds=used_seeds)
+        seed = _next_seed(context)
+        assert seed not in allocated
+        allocated.add(seed)
         deadlines.append(deadline)
         clock[0] += 1
         return results.pop(0)
@@ -56,6 +62,9 @@ def main():
             raise AssertionError(budget)
         except ValueError:
             pass
+    first = _GenerationContext(0, 123, None)
+    second = _GenerationContext(0, 123, None)
+    assert [_next_seed(first) for _ in range(8)] == [_next_seed(second) for _ in range(8)]
     events = []
     context = _GenerationContext(0, 1, None, progress=events.append)
     geometry = [1]

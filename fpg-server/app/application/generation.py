@@ -1,6 +1,5 @@
 ﻿"""Application-level, synchronous generation orchestration."""
 import math
-import secrets
 import time
 from typing import Callable
 
@@ -36,7 +35,7 @@ def generate_job(request: GenerationJobRequirements, *, progress: ProgressReport
     policy = policy or load_configuration().generation_policy
     budget = generation_budget(request, policy)
     deadline = min(deadline, started + budget) if deadline is not None else started + budget
-    initial_seed = secrets.randbelow(2**31 - 1) + 1
+    used_seeds: set[int] = set()
     runs: list[GenerationRunOutcome] = []
     selected = None
     run_count = 0
@@ -49,7 +48,7 @@ def generate_job(request: GenerationJobRequirements, *, progress: ProgressReport
         if progress:
             progress(ProgressEvent(ProgressKind.RUN_STARTED, number))
         result = prepare_and_generate(request.generation, deadline=deadline, progress=progress, run_number=number,
-                                      base_seed=(initial_seed + number - 2) % (2**31 - 1) + 1)
+                                      used_seeds=used_seeds)
         score = None
         value = result.value
         if result.status is ServiceStatus.SUCCEEDED and value is not None and value.final_available_floor_plan is not None and value.latest_completed_stage == "architectural_evaluation" and value.architectural_evaluation is not None:

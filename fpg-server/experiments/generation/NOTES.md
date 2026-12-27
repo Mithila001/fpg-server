@@ -7,3 +7,5 @@ Prior local investigation reported repeated initial solver unknown outcomes, no 
 Hypotheses: short initial search limit, overlapping seeds, and differences from Lab effective configuration. Lab comparison remains outstanding.
 
 No experiment results recorded yet. Next: validate fixture, run one baseline, inspect preprocessing and initial attempt records before deciding on changes.
+
+Next comparison: 150-second budget, 30-second initial search, initial grid step 2, and randomized non-repeating solver seeds. Other settings unchanged. Original 120-second baseline remains historical.

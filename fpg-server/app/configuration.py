@@ -41,7 +41,7 @@ class ExecutionConfiguration:
 
 @dataclass(frozen=True, slots=True)
 class GenerationPolicyConfiguration:
-    default_budget_seconds: float = 120
+    default_budget_seconds: float = 150
     maximum_budget_seconds: float = 600
     minimum_score: float = 80
     desired_score: float = 90

@@ -22,7 +22,10 @@ def main() -> None:
     config = load_configuration()
     assert isinstance(config.computational, FpgCoreConfig)
     assert config.spatial.project_units_per_meter == 10
-    assert config.execution.total_time_budget_seconds == 120
+    assert config.execution.total_time_budget_seconds == 150
+    assert config.generation_policy.default_budget_seconds == 150
+    assert config.computational.floor_plan_solver.initial.solver.max_time_seconds == 30
+    assert config.computational.floor_plan_solver.initial.preparation.coordinate_step == 2
     assert config.execution.maximum_initial_solving_attempts == 5
     assert config.execution.minimum_hallway_count == 1
     assert config.execution.maximum_hallway_count == 4
@@ -52,7 +55,7 @@ def main() -> None:
             assert prepare_spatial(request).status is ServiceStatus.SUCCEEDED
         defaults = Path("app/config/server.toml").read_text(encoding="utf-8")
         for key, old, new in (
-            ("total_time_budget_seconds", 120, 180),
+            ("total_time_budget_seconds", 150, 180),
             ("maximum_initial_solving_attempts", 5, 6),
             ("maximum_hallway_count", 4, 5),
             ("maximum_refinement_rounds", 5, 6),
@@ -63,7 +66,7 @@ def main() -> None:
             assert getattr(load_configuration(invalid).execution, key) == new
 
         for old, new in (
-            ("total_time_budget_seconds = 120", "total_time_budget_seconds = 0"),
+            ("total_time_budget_seconds = 150", "total_time_budget_seconds = 0"),
             ("minimum_hallway_count = 1", "minimum_hallway_count = 0"),
             ("minimum_hallway_count = 1", "minimum_hallway_count = 5"),
             ("maximum_refinement_rounds = 5", "maximum_refinement_rounds = -1"),

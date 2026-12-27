@@ -134,7 +134,7 @@ def main() -> None:
     assert invalid_input.error.code is ServiceErrorCode.INVALID_INPUT
 
     config = load_configuration()
-    assert config.execution.total_time_budget_seconds == 120
+    assert config.execution.total_time_budget_seconds == 150
     assert config.execution.maximum_initial_solving_attempts == 5
     assert config.execution.refinement_profile == "B"
     assert config.execution.maximum_refinement_rounds == 5
