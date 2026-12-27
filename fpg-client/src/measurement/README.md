@@ -11,5 +11,4 @@ area values. Never convert an area with a length conversion function.
 UI display and input should use `formatProjectLength`, `formatProjectArea`,
 `parseDisplayLength`, and `parseDisplayArea`.
 
-API conversion is separate and lives in `src/service/measurement`. This keeps
-server-unit changes from affecting application state or UI code.
+Keep future API conversion separate from application state and UI code.

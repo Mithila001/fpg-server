@@ -7,23 +7,13 @@
 [![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 ![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-FPG App is an early-stage project for residential floor-plan planning. The client workspace remains available. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; client integration remains pending.
+FPG App is an early-stage project for residential floor-plan planning. The client provides an overview and workspace layout foundation; editing and generation are pending. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; client integration remains pending.
 
 The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
-## Preview
-
-**Site requirements**
-
-![Design workspace with site placement and room requirements](docs/images/img-1.png)
-
-**Generated floor plan**
-
-![Generated floor plan with room dimensions](docs/images/img-2.png)
-
 ## What it does
 
-- Explore the browser workspace for land and room planning.
+- Explore the browser workspace layout; land and room planning are planned.
 - The HTTP backend provides spatial preparation, generation jobs, configuration discovery, health and readiness.
 
 ## How it works
@@ -34,7 +24,7 @@ The former computational pipeline was removed as part of the backend reset. The 
 
 | Component | Responsibility |
 | --- | --- |
-| [FPG Client](fpg-client/README.md) | Browser workspace, land editing, generation visualization and floor-plan display. React, TypeScript, Vite, Tailwind CSS and Konva. |
+| [FPG Client](fpg-client/README.md) | Browser overview and workspace layout foundation. React, TypeScript, Vite and Tailwind CSS. |
 | [FPG Server](fpg-server/README.md) | FastAPI host with spatial preparation and background generation APIs backed by Core 0.3.0. |
 | [FPG Core](https://github.com/Mithila001/fpg-core) | Independent Python package providing computational algorithms and domain contracts. |
 
@@ -121,7 +111,7 @@ npm run dev
 | Interactive API documentation | [http://localhost:8000/docs](http://localhost:8000/docs) |
 | Server readiness | [http://localhost:8000/ready](http://localhost:8000/ready) |
 
-Open the client workspace in your browser. The client workflow is not yet connected to the in-process server services.
+Open the client workspace in your browser. Editing, generation and server integration are pending.
 
 ## Configuration and documentation
 
