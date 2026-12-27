@@ -177,6 +177,7 @@ export class PlanViewport {
     if(this.planTransition?.kind==="crossfade"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if(this.planTransition?.kind==="final"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if (this.land) this.land.visible = this.workspace === "land";
+    this.trafficHeatmap.setThreeDimensional(this.presentation > 0, this.presentation);
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
     this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap);
     this.grid.visible = this.settings.grid;

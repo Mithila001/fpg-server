@@ -12,7 +12,10 @@ const ROUTE_CONFIG = {
   maxLaneOffset: 1.2,
   exteriorWallThickness: 1.8,
   interiorWallThickness: 1.05,
-  cornerTrim: 3.5,
+  cornerTrim: 2.25,
+  cornerSegmentFraction: 0.25,
+  straightCrossTolerance: 0.12,
+  straightDirectionThreshold: 0.98,
   cornerSteps: 5,
   clearance: 0.35,
   floorHeight: 0.16,
@@ -20,6 +23,10 @@ const ROUTE_CONFIG = {
   pulseCount: 2,
   pulseRadius: 0.2,
   pulseOpacity: 0.9,
+  trimRoomFraction: 0.2,
+  trimMaxUnits: 6,
+  trimRouteFraction: 0.2,
+  routeShadeSteps: [-0.12, 0, 0.12],
   palette: {
     light: ["#087c91", "#bd5a09", "#6652ad", "#24753e", "#ae334c", "#2560a8"],
     dark: ["#54d8ed", "#ffad65", "#b6a2ff", "#83dc9b", "#ff879b", "#8bbcff"],
@@ -36,7 +43,9 @@ type RenderedRoute = {
   pulseMeshes: THREE.Mesh[];
   length: number;
   cumulative: number[];
-  colorIndex: number;
+  color: string;
+  sourceId: string;
+  shadeVariant: number;
 };
 
 const segmentLength = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
@@ -112,8 +121,17 @@ function smooth(points: readonly Point[], plan: FloorPlan) {
   for (let i = 1; i < points.length - 1; i++) {
     const previous = points[i - 1], corner = points[i], next = points[i + 1];
     const before = segmentLength(previous, corner), after = segmentLength(corner, next);
-    const trim = Math.min(ROUTE_CONFIG.cornerTrim, before * 0.4, after * 0.4);
-    if (trim < 0.05 || before < 0.01 || after < 0.01) { result.push({ ...corner }); continue; }
+    if (before < 0.01 || after < 0.01) { result.push({ ...corner }); continue; }
+    const incomingX = corner.x - previous.x, incomingY = corner.y - previous.y;
+    const outgoingX = next.x - corner.x, outgoingY = next.y - corner.y;
+    const denominator = before * after;
+    const cross = Math.abs(incomingX * outgoingY - incomingY * outgoingX) / denominator;
+    const direction = (incomingX * outgoingX + incomingY * outgoingY) / denominator;
+    if (cross < ROUTE_CONFIG.straightCrossTolerance && direction > ROUTE_CONFIG.straightDirectionThreshold) {
+      result.push({ ...corner }); continue;
+    }
+    const trim = Math.min(ROUTE_CONFIG.cornerTrim, before * ROUTE_CONFIG.cornerSegmentFraction, after * ROUTE_CONFIG.cornerSegmentFraction);
+    if (trim < 0.05) { result.push({ ...corner }); continue; }
     const start = mix(corner, previous, trim / before), end = mix(corner, next, trim / after);
     const curve: Point[] = [];
     for (let step = 0; step <= ROUTE_CONFIG.cornerSteps; step++) {
@@ -129,7 +147,74 @@ function smooth(points: readonly Point[], plan: FloorPlan) {
   return result;
 }
 
+function pathLength(points: readonly Point[]) {
+  let length = 0;
+  for (let index = 1; index < points.length; index++) length += segmentLength(points[index - 1], points[index]);
+  return length;
+}
+
+function trimEndpoint(points: readonly Point[], room: FloorPlan["rooms"][number] | undefined, fromStart: boolean) {
+  if (!room || room.boundary.length < 3 || points.length < 2) return points.map(point => ({ ...point }));
+  const roomXs = room.boundary.map(point => point.x), roomYs = room.boundary.map(point => point.y);
+  const roomSize = Math.min(Math.max(...roomXs) - Math.min(...roomXs), Math.max(...roomYs) - Math.min(...roomYs));
+  const length = pathLength(points);
+  if (roomSize <= 0 || length <= 0) return points.map(point => ({ ...point }));
+  const requested = Math.min(roomSize * ROUTE_CONFIG.trimRoomFraction, ROUTE_CONFIG.trimMaxUnits, length * ROUTE_CONFIG.trimRouteFraction);
+  // Keep the cut inside its associated room so it cannot consume the route's doorway crossing.
+  let insideLength = 0;
+  const ordered = fromStart ? points : [...points].reverse();
+  if (!inside(ordered[0], room.boundary)) return points.map(point => ({ ...point }));
+  for (let index = 1; index < ordered.length; index++) {
+    const span = segmentLength(ordered[index - 1], ordered[index]);
+    if (!inside(ordered[index], room.boundary)) {
+      const crossings = room.boundary.flatMap((point, edge) => {
+        const next = room.boundary[(edge + 1) % room.boundary.length];
+        const crossing = segmentIntersection(ordered[index - 1], ordered[index], point, next);
+        return crossing ? [crossing.t] : [];
+      });
+      insideLength += span * (crossings.length ? Math.min(...crossings) : 0);
+      break;
+    }
+    insideLength += span;
+  }
+  const trim = Math.min(requested, Math.max(0, insideLength - 0.25));
+  if (trim < 0.05 || length - trim < length * 0.6) return points.map(point => ({ ...point }));
+  const oriented = fromStart ? points : [...points].reverse();
+  let cumulative = 0, cutIndex = 1;
+  while (cutIndex < oriented.length && cumulative + segmentLength(oriented[cutIndex - 1], oriented[cutIndex]) < trim) {
+    cumulative += segmentLength(oriented[cutIndex - 1], oriented[cutIndex]); cutIndex++;
+  }
+  const span = segmentLength(oriented[cutIndex - 1], oriented[cutIndex]);
+  const end = mix(oriented[cutIndex - 1], oriented[cutIndex], span ? (trim - cumulative) / span : 0);
+  const result = [end, ...oriented.slice(cutIndex)];
+  return fromStart ? result : result.reverse();
+}
+
+function trimRouteEndpoints(points: readonly Point[], route: TrafficRoute, plan: FloorPlan) {
+  const byId = new Map(plan.rooms.map(room => [room.id, room]));
+  return trimEndpoint(trimEndpoint(points, byId.get(route.source_id), true), byId.get(route.destination_id), false);
+}
+
+function sourceColor(sourceId: string, variant: number, appearance: CanvasAppearance) {
+  const colors = ROUTE_CONFIG.palette[appearance];
+  let hash = 2166136261;
+  for (let index = 0; index < sourceId.length; index++) hash = Math.imul(hash ^ sourceId.charCodeAt(index), 16777619);
+  const color = new THREE.Color(colors[(hash >>> 0) % colors.length]);
+  const shade = ROUTE_CONFIG.routeShadeSteps[variant % ROUTE_CONFIG.routeShadeSteps.length];
+  return color.offsetHSL(0, 0, shade).getStyle();
+}
+
 function sharedLanes(routes: readonly { points: Point[] }[]) {
+  const keyOf = (a: Point, b: Point) => {
+    const ka = `${Math.round(a.x * 2) / 2},${Math.round(a.y * 2) / 2}`, kb = `${Math.round(b.x * 2) / 2},${Math.round(b.y * 2) / 2}`;
+    return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+  };
+  const canonicalNormal = (a: Point, b: Point) => {
+    const forward = `${Math.round(a.x * 2) / 2},${Math.round(a.y * 2) / 2}` < `${Math.round(b.x * 2) / 2},${Math.round(b.y * 2) / 2}`;
+    const start = forward ? a : b, end = forward ? b : a;
+    const length = segmentLength(start, end) || 1;
+    return { x: -(end.y - start.y) / length, y: (end.x - start.x) / length };
+  };
   const endpoints = routes.flatMap(route => route.points);
   // ponytail: split-point detection scans route endpoints per segment; spatial indexing is the upgrade if analytical route counts grow sharply.
   const laneRoutes = routes.map(route => {
@@ -162,16 +247,14 @@ function sharedLanes(routes: readonly { points: Point[] }[]) {
     members.forEach((routeIndex, index) => offsets.set(`${routeIndex}:${key}`, (index - (members.length - 1) / 2) * lane));
   }
   return laneRoutes.map((route, routeIndex) => route.points.map((point, index) => {
-    const prev = route.points[Math.max(0, index - 1)], next = route.points[Math.min(route.points.length - 1, index + 1)];
-    const dx = next.x - prev.x, dy = next.y - prev.y, length = Math.hypot(dx, dy) || 1;
-    const keyOf = (a: Point, b: Point) => {
-      const ka = `${Math.round(a.x * 2) / 2},${Math.round(a.y * 2) / 2}`, kb = `${Math.round(b.x * 2) / 2},${Math.round(b.y * 2) / 2}`;
-      return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    const displacement = (a: Point, b: Point) => {
+      const offset = offsets.get(`${routeIndex}:${keyOf(a, b)}`) ?? 0, normal = canonicalNormal(a, b);
+      return { x: normal.x * offset, y: normal.y * offset };
     };
-    const before = index > 0 ? offsets.get(`${routeIndex}:${keyOf(route.points[index - 1], point)}`) ?? 0 : 0;
-    const after = index + 1 < route.points.length ? offsets.get(`${routeIndex}:${keyOf(point, route.points[index + 1])}`) ?? 0 : 0;
-    const offset = (before + after) / (index > 0 && index + 1 < route.points.length ? 2 : 1);
-    return { x: point.x - dy / length * offset, y: point.y + dx / length * offset };
+    const before = index > 0 ? displacement(route.points[index - 1], point) : null;
+    const after = index + 1 < route.points.length ? displacement(point, route.points[index + 1]) : null;
+    const count = Number(!!before) + Number(!!after);
+    return { x: point.x + ((before?.x ?? 0) + (after?.x ?? 0)) / (count || 1), y: point.y + ((before?.y ?? 0) + (after?.y ?? 0)) / (count || 1) };
   }));
 }
 
@@ -221,9 +304,11 @@ export class WalkingRouteOverlay {
       const points = route.points.map(([x, y]) => ({ x, y }));
       return route.points.length >= 2 && routeIsWalkable(points, plan) ? [{ route, points }] : [];
     });
-    const paths = sharedLanes(valid);
+    const trimmed = valid.map(({ route, points }) => trimRouteEndpoints(points, route, plan));
+    const paths = sharedLanes(trimmed.map(points => ({ points })));
+    const shadeBySource = new Map<string, number>();
     valid.forEach(({ route }, index) => {
-      const separated = routeIsWalkable(paths[index], plan) ? paths[index] : valid[index].points;
+      const separated = routeIsWalkable(paths[index], plan) ? paths[index] : trimmed[index];
       const rounded = smooth(separated, plan);
       const points = routeIsWalkable(rounded, plan) ? rounded : separated;
       const cumulative = [0];
@@ -233,9 +318,11 @@ export class WalkingRouteOverlay {
       const group = new THREE.Group();
       group.name = `walking-route-${route.source_id}-${route.destination_id}`;
       group.userData.routeIndex = this.rendered.length;
-      const colorIndex = this.rendered.length % ROUTE_CONFIG.palette.light.length;
-      const base = new THREE.MeshBasicMaterial({ color: ROUTE_CONFIG.palette.light[colorIndex], transparent: true, opacity: 1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-      const highlight = new THREE.MeshBasicMaterial({ color: ROUTE_CONFIG.palette.light[colorIndex], transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      const variant = shadeBySource.get(route.source_id) ?? 0;
+      shadeBySource.set(route.source_id, variant + 1);
+      const color = sourceColor(route.source_id, variant, appearance);
+      const base = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      const highlight = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
       const baseMesh = new THREE.Mesh(strokeShape(points, ROUTE_CONFIG.width), base);
       baseMesh.position.y = ROUTE_CONFIG.floorHeight;
       baseMesh.userData.routeIndex = this.rendered.length;
@@ -247,7 +334,7 @@ export class WalkingRouteOverlay {
       group.add(highlightMesh);
       const pulseMaterials: THREE.MeshBasicMaterial[] = [], pulseMeshes: THREE.Mesh[] = [];
       for (let pulse = 0; pulse < ROUTE_CONFIG.pulseCount; pulse++) {
-        const material = new THREE.MeshBasicMaterial({ color: ROUTE_CONFIG.palette.light[colorIndex], transparent: true, opacity: ROUTE_CONFIG.pulseOpacity, depthWrite: false });
+        const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: ROUTE_CONFIG.pulseOpacity, depthWrite: false });
         const mesh = new THREE.Mesh(new THREE.SphereGeometry(ROUTE_CONFIG.pulseRadius, 8, 6), material);
         mesh.visible = false;
         group.add(mesh);
@@ -255,7 +342,7 @@ export class WalkingRouteOverlay {
       }
       group.visible = this.visible;
       this.group.add(group);
-      this.rendered.push({ group, points, base, highlight, pulseMaterials, pulseMeshes, length, cumulative, colorIndex });
+      this.rendered.push({ group, points, base, highlight, pulseMaterials, pulseMeshes, length, cumulative, color, sourceId: route.source_id, shadeVariant: variant });
     });
     this.setAppearance(appearance);
     this.updateEmphasis();
@@ -264,9 +351,9 @@ export class WalkingRouteOverlay {
   }
 
   setAppearance(appearance: CanvasAppearance) {
-    const palette = ROUTE_CONFIG.palette[appearance];
     for (const route of this.rendered) {
-      const color = palette[route.colorIndex % palette.length];
+      const color = sourceColor(route.sourceId, route.shadeVariant, appearance);
+      route.color = color;
       route.base.color.set(color); route.highlight.color.set(color);
       route.pulseMaterials.forEach(material => material.color.set(color));
     }
@@ -399,4 +486,4 @@ export class WalkingRouteOverlay {
   }
 }
 
-export { routeIsWalkable, smooth as smoothWalkingRoute, sharedLanes as separateSharedRoutes };
+export { routeIsWalkable, smooth as smoothWalkingRoute, sharedLanes as separateSharedRoutes, trimRouteEndpoints, sourceColor as sourceRouteColor };

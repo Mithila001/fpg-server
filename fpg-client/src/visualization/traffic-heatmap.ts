@@ -4,19 +4,25 @@ import type { CanvasAppearance } from "./colors";
 import { visualizationColor } from "./colors.ts";
 import type { FloorPlan, Opening, Point, Wall } from "./floor-plan";
 
-const HEATMAP = {
-  spreadUnits: 3,
+export const HEATMAP_PRESENTATION = {
+  smoothingRadiusUnits: 3,
   maxResolution: 1024,
   pixelsPerUnit: 4,
   minResolution: 64,
-  opacity: 0.85,
-  transparentBelow: 0.035,
+  surfaceOpacity: 0.64,
+  transparentBelow: 0.018,
+  alphaFalloff: 0.72,
   elevation: 0.125,
+  volumeHeight: 1.2,
+  volumeLayers: 5,
+  volumeOpacity: 0.13,
+  volumeVerticalFalloff: 2.4,
   wallClearance: 0.3,
   wallExteriorThickness: 1.8,
   wallInteriorThickness: 1.05,
   ramp: ["heatmap-low", "heatmap-teal", "heatmap-green", "heatmap-amber", "heatmap-high"],
 } as const;
+const HEATMAP = HEATMAP_PRESENTATION;
 
 type Heatmap = NonNullable<TrafficVisualization["heatmap"]>;
 export type HeatmapBounds = { minX: number; maxX: number; minY: number; maxY: number; width: number; height: number };
@@ -144,7 +150,7 @@ function buildMask(plan: FloorPlan, bounds: HeatmapBounds, width: number, height
 
 export function buildHeatmapDensity(heatmap: Heatmap, bounds: HeatmapBounds, width: number, height: number) {
   const values = new Float32Array(width * height), scaleX = width / bounds.width, scaleY = height / bounds.height;
-  const kernel = Math.max(HEATMAP.spreadUnits, heatmap.cell_size / 2), radiusX = kernel * scaleX, radiusY = kernel * scaleY;
+  const kernel = Math.max(HEATMAP.smoothingRadiusUnits, heatmap.cell_size / 2), radiusX = kernel * scaleX, radiusY = kernel * scaleY;
   let maximum = 0;
   for (const [, , value] of heatmap.cells) maximum = Math.max(maximum, value);
   if (maximum <= 0) return null;
@@ -156,11 +162,15 @@ export function buildHeatmapDensity(heatmap: Heatmap, bounds: HeatmapBounds, wid
     for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) {
       const dx = (px - cx) / Math.max(radiusX, 1), dy = (py - cy) / Math.max(radiusY, 1), squared = dx * dx + dy * dy;
       if (squared > 1) continue;
-      const influence = value / maximum * Math.exp(-3.7 * squared);
+      const influence = value / maximum * Math.exp(-3.3 * squared);
       const index = py * width + px;
-      values[index] = Math.min(1, values[index] + influence);
+      values[index] += influence;
     }
   }
+  let fieldMaximum = 0;
+  for (const value of values) fieldMaximum = Math.max(fieldMaximum, value);
+  if (!fieldMaximum) return null;
+  for (let index = 0; index < values.length; index++) values[index] = Math.pow(values[index] / fieldMaximum, 0.88);
   return values;
 }
 
@@ -180,6 +190,8 @@ function colorAt(value: number, colors: ReturnType<typeof palette>) {
 export class TrafficHeatmapOverlay {
   readonly group = new THREE.Group();
   private mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  private volumeMeshes: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
+  private threeDimensional = false;
   private canvas: HTMLCanvasElement | null = null;
   private field: RenderedField | null = null;
   private heatmapRef: Heatmap | null = null;
@@ -204,11 +216,31 @@ export class TrafficHeatmapOverlay {
     this.heatmapRef = heatmap; this.planRef = plan; this.appearance = appearance;
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace; texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter; texture.generateMipmaps = true;
-    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: HEATMAP.opacity, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(bounds.width, bounds.height), material);
+    const geometry = new THREE.PlaneGeometry(bounds.width, bounds.height);
+    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: HEATMAP.surfaceOpacity, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const plane = new THREE.Mesh(geometry, material);
     plane.rotation.x = -Math.PI / 2; plane.position.set((bounds.minX + bounds.maxX) / 2, HEATMAP.elevation, -(bounds.minY + bounds.maxY) / 2);
     plane.name = "traffic-density-field"; plane.userData.analyticalOverlay = "traffic-heatmap";
     this.mesh = plane; this.group.add(plane);
+    for (let index = 0; index < HEATMAP.volumeLayers; index++) {
+      const heightRatio = (index + 1) / HEATMAP.volumeLayers;
+      const layerMaterial = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        opacity: HEATMAP.volumeOpacity * Math.exp(-HEATMAP.volumeVerticalFalloff * heightRatio),
+        depthTest: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const layer = new THREE.Mesh(geometry, layerMaterial);
+      layer.rotation.x = -Math.PI / 2;
+      layer.position.set((bounds.minX + bounds.maxX) / 2, HEATMAP.elevation + HEATMAP.volumeHeight * heightRatio, -(bounds.minY + bounds.maxY) / 2);
+      layer.name = `traffic-density-volume-${index + 1}`;
+      layer.userData.analyticalOverlay = "traffic-heatmap-volume";
+      layer.visible = this.threeDimensional;
+      this.volumeMeshes.push(layer);
+      this.group.add(layer);
+    }
     this.colorize(context, texture);
     this.group.visible = this.visible;
   }
@@ -223,10 +255,21 @@ export class TrafficHeatmapOverlay {
 
   setVisible(visible: boolean) { this.visible = visible; this.group.visible = visible && !!this.mesh; }
 
+  setThreeDimensional(enabled: boolean, progress = enabled ? 1 : 0) {
+    this.threeDimensional = enabled;
+    const amount = THREE.MathUtils.clamp(progress, 0, 1);
+    this.volumeMeshes.forEach((layer, index) => {
+      layer.visible = enabled && amount > 0;
+      layer.material.opacity = HEATMAP.volumeOpacity * Math.exp(-HEATMAP.volumeVerticalFalloff * ((index + 1) / HEATMAP.volumeLayers)) * amount;
+    });
+  }
+
   clear() {
     if (this.mesh) {
       this.group.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.map?.dispose(); this.mesh.material.dispose(); this.mesh = null;
     }
+    for (const layer of this.volumeMeshes) { this.group.remove(layer); layer.material.dispose(); }
+    this.volumeMeshes = [];
     if (this.canvas) { this.canvas.width = 0; this.canvas.height = 0; this.canvas = null; }
     this.field = null; this.heatmapRef = null; this.planRef = null; this.group.visible = false;
   }
@@ -240,9 +283,11 @@ export class TrafficHeatmapOverlay {
     for (let index = 0; index < field.density.length; index++) {
       const density = field.density[index], mask = field.mask[index] / 255;
       if (density <= threshold || !mask) continue;
-      const value = (density - threshold) / (1 - threshold), [red, green, blue] = colorAt(value, colors), offset = index * 4;
+      const value = Math.max(0, (density - threshold) / (1 - threshold));
+      const eased = value * value * (3 - 2 * value);
+      const [red, green, blue] = colorAt(Math.pow(value, 0.78), colors), offset = index * 4;
       image.data[offset] = red; image.data[offset + 1] = green; image.data[offset + 2] = blue;
-      image.data[offset + 3] = Math.round(255 * mask * value);
+      image.data[offset + 3] = Math.round(255 * mask * Math.pow(eased, HEATMAP.alphaFalloff));
     }
     context.putImageData(image, 0, 0); texture.needsUpdate = true;
   }

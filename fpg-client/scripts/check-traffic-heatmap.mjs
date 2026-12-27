@@ -11,6 +11,7 @@ assert.equal(density([[10, 10, 0]]), null, "zero-only heatmaps have no visible f
 const single = density([[10, 10, 0.4]]);
 assert.equal(single[40 * 80 + 40], 1, "visual density normalizes the strongest supplied cell to one");
 assert.equal(single[0], 0, "heatmap influence stays local to supplied cells");
+assert.ok(single[40 * 80 + 44] < single[40 * 80 + 40] && single[40 * 80 + 44] > 0, "covered density fades smoothly away from a cell center");
 
 const overlapping = density([[10, 10, 0.4], [11, 10, 0.4]]);
 assert.ok(overlapping[40 * 80 + 44] > single[40 * 80 + 44], "neighboring cells blend smoothly");

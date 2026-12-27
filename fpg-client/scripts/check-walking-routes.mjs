@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { routeIsWalkable, separateSharedRoutes, smoothWalkingRoute, WalkingRouteOverlay } from "../src/visualization/walking-routes.ts";
+import { routeIsWalkable, separateSharedRoutes, smoothWalkingRoute, sourceRouteColor, trimRouteEndpoints, WalkingRouteOverlay } from "../src/visualization/walking-routes.ts";
 import * as THREE from "three";
 
 const room = { id: "room", room_type: "hallway", name: "Hallway", boundary: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }] };
@@ -15,11 +15,29 @@ const dividedPlan = { ...doorPlan, rooms: [
 ] };
 assert.equal(routeIsWalkable(crossing, dividedPlan), true, "a doorway on adjacent room boundaries remains traversable");
 
+const sourceRoom = { ...room, id: "source", boundary: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 100 }, { x: 0, y: 100 }] };
+const destinationRoom = { ...room, id: "destination", boundary: [{ x: 50, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 50, y: 100 }] };
+const endpointPlan = { ...doorPlan, rooms: [sourceRoom, destinationRoom] };
+const evaluatedPoints = [{ x: 20, y: 50 }, { x: 80, y: 50 }];
+const displayPoints = trimRouteEndpoints(evaluatedPoints, { source_id: "source", destination_id: "destination" }, endpointPlan);
+assert.ok(displayPoints[0].x > evaluatedPoints[0].x && displayPoints.at(-1).x < evaluatedPoints.at(-1).x, "display endpoints trim along accumulated route length");
+assert.ok(Math.hypot(displayPoints[0].x - evaluatedPoints[0].x, displayPoints[0].y - evaluatedPoints[0].y) <= 6.001, "room trim respects the 0.6 metre ceiling");
+assert.equal(routeIsWalkable(displayPoints, endpointPlan), true, "endpoint trimming keeps the actual doorway crossing walkable");
+assert.deepEqual(evaluatedPoints, [{ x: 20, y: 50 }, { x: 80, y: 50 }], "display trimming never mutates evaluated coordinates");
+assert.equal(sourceRouteColor("source", 0, "light"), sourceRouteColor("source", 0, "light"), "source colors are stable");
+assert.notEqual(sourceRouteColor("source", 0, "light"), sourceRouteColor("source", 1, "light"), "routes within one source family have shade variation");
+
 const openPlan = { ...basePlan, walls: [] };
 const turn = [{ x: 10, y: 10 }, { x: 50, y: 50 }, { x: 90, y: 10 }];
 const rounded = smoothWalkingRoute(turn, openPlan);
 assert.ok(rounded.length > turn.length, "safe corners are rounded");
+const distanceToLine = (point, start, end) => Math.abs((end.x - start.x) * (start.y - point.y) - (start.x - point.x) * (end.y - start.y)) / Math.hypot(end.x - start.x, end.y - start.y);
+assert.ok(distanceToLine(rounded[1], turn[0], turn[1]) < 1e-8, "the incoming straight segment preserves its evaluated direction");
+assert.ok(Math.hypot(rounded[1].x - turn[1].x, rounded[1].y - turn[1].y) <= 2.251, "corner influence stays within the configured 0.225 metre cap");
+assert.ok(distanceToLine(rounded.at(-2), turn[1], turn[2]) < 1e-8, "the outgoing straight segment remains straight");
 assert.equal(routeIsWalkable(rounded, openPlan), true, "rounded paths remain in walkable space");
+const nearCollinear = [{ x: 5, y: 5 }, { x: 50, y: 50 }, { x: 95, y: 96 }];
+assert.deepEqual(smoothWalkingRoute(nearCollinear, openPlan), nearCollinear, "nearly collinear evaluated segments are preserved");
 
 const routes = separateSharedRoutes([
   { points: [{ x: 20, y: 30 }, { x: 80, y: 30 }] },
@@ -28,6 +46,12 @@ const routes = separateSharedRoutes([
 assert.ok(routes[0].some(point => point.x === 50), "partially overlapping routes are split at another route endpoint");
 assert.ok(Math.abs(routes[0][0].y - 30) <= 1.2 && Math.abs(routes[1][0].y - 30) <= 1.2, "shared lanes stay within the configured offset bound");
 assert.notEqual(routes[0][0].y, routes[1][0].y, "shared route starts use separate lanes");
+const opposingRoutes = separateSharedRoutes([
+  { points: [{ x: 20, y: 60 }, { x: 80, y: 60 }] },
+  { points: [{ x: 80, y: 60 }, { x: 20, y: 60 }] },
+]);
+assert.ok(Math.abs(opposingRoutes[0][0].y - opposingRoutes[1][1].y) >= 0.79, "opposite-direction routes occupy distinct lanes on a shared segment");
+assert.ok(Math.abs(opposingRoutes[0][1].y - opposingRoutes[1][0].y) >= 0.79, "opposite-direction lane separation stays consistent end to end");
 
 let nextFrame = 0;
 const cancelled = new Set();
@@ -35,7 +59,8 @@ globalThis.requestAnimationFrame = () => ++nextFrame;
 globalThis.cancelAnimationFrame = id => cancelled.add(id);
 const overlay = new WalkingRouteOverlay();
 overlay.setMotionEnabled(true);
-overlay.setRoutes([{ source_id: "a", destination_id: "b", points: [[20, 50], [80, 50]] }], openPlan, "light");
+overlay.setRoutes([{ source_id: "source", destination_id: "destination", points: [[20, 50], [80, 50]] }], endpointPlan, "light");
+assert.ok(overlay.rendered[0].points[0].x > 20, "hover geometry uses the trimmed display route");
 overlay.setVisible(true);
 const camera = new THREE.OrthographicCamera(-50, 50, 50, -50, 0.1, 300);
 camera.position.set(50, 100, -50); camera.up.set(0, 0, -1); camera.lookAt(50, 0, -50); camera.updateProjectionMatrix();
