@@ -37,3 +37,6 @@ logs/
 .DS_Store
 Thumbs.db
 *.sw?
+
+# Local development floor-plan fixtures
+/fpg-client/dev/fixtures/floor-plans/*.json
