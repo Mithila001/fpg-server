@@ -6,6 +6,7 @@ import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
 import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
 import { applyVisualizationAppearance, visualizationColor, type CanvasAppearance } from "./colors";
+import { SearchVisualization, type SearchPresentation } from "../generation/search-visualization";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
 
@@ -33,6 +34,7 @@ export class PlanViewport {
   private land: THREE.Group | null = null;
   private envelope: THREE.Group | null = null;
   private envelopeBoundary: Point[] | null = null;
+  private search: SearchVisualization | null = null;
   private landView: LandView | null = null;
   private workspace: "land" | "floor" = "floor";
   private views: Partial<Record<"land" | "floor", {position: THREE.Vector3; target: THREE.Vector3; zoom: number; center: THREE.Vector3; span: number}>> = {};
@@ -129,7 +131,8 @@ export class PlanViewport {
       this.model.root.visible = this.workspace === "floor";
       presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, this.settings.dimensions, this.presentation);
     }
-    if (this.envelope) { this.envelope.visible = this.workspace === "floor" && (!this.model || this.provisional); this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model || this.provisional; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.model ? .12 : .32; }); }
+    if (this.envelope) { this.envelope.visible = this.workspace === "floor" && (!this.model || this.provisional); this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model || this.provisional; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.search?.group.visible ? .08 : this.model ? .12 : .32; }); }
+    if(this.search) this.search.group.visible=this.workspace==="floor"&&this.search.group.userData.active===true;
     if (this.land) this.land.visible = this.workspace === "land";
     this.grid.visible = this.settings.grid;
   }
@@ -138,6 +141,7 @@ export class PlanViewport {
     const built = view ? buildEnvelope(view,this.settings.appearance) : null;
     this.envelope = built?.group ?? null; this.envelopeBoundary = built?.boundary ?? null;
     if (this.envelope) this.scene.add(this.envelope);
+    if(this.search){this.scene.remove(this.search.group);this.search.dispose();this.search=null;}
     this.applyVisibility(); this.render();
   }
   setLand(view: LandView, roadPicking: boolean, locked: boolean, callbacks: NonNullable<PlanViewport["callbacks"]>, appearance?: CanvasAppearance) {
@@ -162,6 +166,7 @@ export class PlanViewport {
   frameContent() {
     const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.model && !this.provisional ? this.plan.boundary : this.envelopeBoundary ?? this.plan.boundary;
     const xs=boundary.map(p=>p.x), ys=boundary.map(p=>p.y);
+    if(this.search?.group.userData.active){const short=Math.min(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));xs.push(Math.min(...xs)-short*.52);}
     const padding = this.workspace === "floor" && this.model && !this.provisional && this.settings.dimensions ? 20 : 0;
     this.center.set((Math.min(...xs)+Math.max(...xs)+padding)/2,0,-(Math.min(...ys)+Math.max(...ys)+padding)/2);
     this.span=Math.max(Math.max(...xs)-Math.min(...xs)+padding,Math.max(...ys)-Math.min(...ys)+padding,10);
@@ -210,6 +215,10 @@ export class PlanViewport {
       this.scene.add(this.model.root);
     }
     this.applyVisibility(); this.updateGrid(); this.render();
+  }
+  setGenerationPresentation(value:SearchPresentation){
+    if(!this.search&&value.active&&this.envelopeBoundary){const xs=this.envelopeBoundary.map(p=>p.x),ys=this.envelopeBoundary.map(p=>p.y),width=Math.max(...xs)-Math.min(...xs),length=Math.max(...ys)-Math.min(...ys);this.search=new SearchVisualization(width,length,this.settings.appearance,this.render);this.search.group.position.x=Math.min(...xs);this.search.group.position.z=-Math.min(...ys);this.scene.add(this.search.group);if(this.workspace==="floor"){const shift=new THREE.Vector3(-Math.min(width,length)*.26,0,0);this.center.add(shift);this.controls.target.add(shift);this.camera.position.add(shift);if(this.camera instanceof THREE.OrthographicCamera)this.camera.zoom/=1+Math.min(width,length)*.52/Math.max(width,length);else this.camera.position.sub(this.controls.target).multiplyScalar(1+Math.min(width,length)*.52/Math.max(width,length)).add(this.controls.target);this.camera.updateProjectionMatrix();this.render();}}
+    if(this.search){this.search.group.userData.active=value.active;this.search.setAppearance(this.settings.appearance);this.search.set(value);this.applyVisibility();this.render();}
   }
   setSettings(next: ViewSettings, animate = true) {
     const cameraChanged = next.mode !== this.settings.mode || (next.mode === "3d" && next.projection !== this.settings.projection);
@@ -338,6 +347,7 @@ export class PlanViewport {
     gridColors.needsUpdate = true;
     if (this.land) applyVisualizationAppearance(this.land,appearance);
     if (this.envelope) applyVisualizationAppearance(this.envelope,appearance);
+    if(this.search)this.search.setAppearance(appearance);
     if (this.model) applyVisualizationAppearance(this.model.root,appearance);
   }
   fit() {
@@ -385,6 +395,7 @@ export class PlanViewport {
     this.renderer.domElement.removeEventListener("pointerleave", this.pointerLeave);
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
+    if(this.search)this.search.dispose();
     this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
     if(this.model) disposeTree(this.model.root); disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();

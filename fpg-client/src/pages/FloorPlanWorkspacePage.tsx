@@ -127,6 +127,11 @@ export default function FloorPlanWorkspacePage() {
     else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview),null,true);
     else viewport.current?.setPlan(null);
   },[job.preview,job.result,savedResult]);
+  useEffect(()=>{
+    const active=["submitting","queued","running","cancelling"].includes(job.phase);
+    const workerStarted=job.phase==="running"||(job.phase==="cancelling"&&job.stage!==null);
+    viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,run:job.run,stage:job.stage,elapsed:workerStarted?job.elapsed:null,budget:job.snapshot?.request.budget_seconds??1,alternative:job.run!==null&&job.run>1});
+  },[job]);
   const fixtureName=import.meta.env.DEV?new URLSearchParams(location.search).get("fixture"):null;
   useEffect(()=>{
     if(fixtureName===null)return;

@@ -69,6 +69,10 @@
   --viz-grid-minor: #CCD4E0;
   --viz-envelope-fill: #B7C9E9;
   --viz-envelope-edge: var(--foundation-cobalt);
+  --viz-generation-accent: #6686B5;
+  --viz-generation-strong: #4D6F9F;
+  --viz-generation-primary: #344A6A;
+  --viz-generation-secondary: #52647D;
   --viz-plan-provisional: var(--foundation-tangerine);
   --viz-land-parcel: #D3DDE9;
   --viz-buildable: #D4DFEC;
@@ -103,6 +107,10 @@
   --viz-dark-grid-minor: #344258;
   --viz-dark-envelope-fill: #405B85;
   --viz-dark-envelope-edge: var(--viz-dark-dimension);
+  --viz-dark-generation-accent: #829CC2;
+  --viz-dark-generation-strong: #9CB4D6;
+  --viz-dark-generation-primary: #C6D2E3;
+  --viz-dark-generation-secondary: #91A2BA;
   --viz-dark-land-parcel: #2D3B50;
   --viz-dark-buildable: #344760;
   --viz-dark-usable: #304A46;
