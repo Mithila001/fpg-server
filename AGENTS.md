@@ -16,3 +16,7 @@ The repository contains two independently runnable projects: `fpg-server/` and `
 Trace the relevant flow and callers before changing code. Fix root causes using the smallest correct implementation. Prefer existing code, standard libraries and native platform features over speculative abstractions, duplication and unnecessary dependencies.
 
 Preserve trust-boundary validation, data-loss prevention, security, accessibility and numerical correctness. Keep tests that protect current behavior; add a focused runnable check for nontrivial changes unless verification is explicitly restricted. Document deliberate shortcuts when their limitations or upgrade triggers are important.
+
+## UI refinement
+
+For frontend UI design, refinement, or visual review, use `.agents/skills/fpg-ui-inspector/SKILL.md` if it exists. Follow its bounded inspection workflow and optional Impeccable guidance. If the skill is absent, continue normally.
