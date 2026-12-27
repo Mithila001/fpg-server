@@ -57,11 +57,25 @@ class GenerationPolicyConfiguration:
 
 
 @dataclass(frozen=True, slots=True)
+class JobConfiguration:
+    max_concurrent_jobs: int = 1
+    queue_capacity: int = 8
+    retention_seconds: int = 1800
+
+    def __post_init__(self) -> None:
+        if any(type(v) is not int for v in (self.max_concurrent_jobs, self.queue_capacity, self.retention_seconds)):
+            raise ValueError("job settings must be integers")
+        if self.max_concurrent_jobs < 1 or self.queue_capacity < 0 or self.retention_seconds < 1:
+            raise ValueError("invalid generation job limits")
+
+
+@dataclass(frozen=True, slots=True)
 class ServerConfiguration:
     spatial: SpatialConfiguration
     computational: FpgCoreConfig
     execution: ExecutionConfiguration
     generation_policy: GenerationPolicyConfiguration = GenerationPolicyConfiguration()
+    jobs: JobConfiguration = JobConfiguration()
 
 
 def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> None:
@@ -170,4 +184,4 @@ def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
         raise ValueError("hallway_selection must be solver_selected")
     if execution.seeding != "random_per_generation_request":
         raise ValueError("seeding must be random_per_generation_request")
-    return ServerConfiguration(spatial, computational, execution, GenerationPolicyConfiguration(**raw.get("generation_policy", {})))
+    return ServerConfiguration(spatial, computational, execution, GenerationPolicyConfiguration(**raw.get("generation_policy", {})), JobConfiguration(**raw.get("jobs", {})))

@@ -41,3 +41,8 @@ default_budget_seconds = 120
 maximum_budget_seconds = 600
 minimum_score = 80
 desired_score = 90
+
+[jobs]
+max_concurrent_jobs = 1
+queue_capacity = 8
+retention_seconds = 1800

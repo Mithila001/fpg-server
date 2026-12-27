@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import asyncio
+from contextlib import asynccontextmanager
 import os
 
 from fastapi import FastAPI, Request
@@ -8,6 +10,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.application.jobs import GenerationJobManager
 
 
 def configured_origins() -> list[str]:
@@ -18,7 +22,16 @@ def configured_origins() -> list[str]:
     return [origin.strip() for origin in value.split(",") if origin.strip()]
 
 
-app = FastAPI(title="FPG Server", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.generation_jobs = await asyncio.to_thread(GenerationJobManager)
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(app.state.generation_jobs.close)
+
+
+app = FastAPI(title="FPG Server", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=configured_origins(),
