@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from fpg_core.domain import RoadRole, RoadType, RoomType
 from app.application.jobs import JobState, JobTermination
 from app.application.contracts import ProgressKind
@@ -168,14 +168,271 @@ class TrafficRule(Model):
     routes: list[TrafficRoute]
 
 
+class TrafficRoom(Model):
+    room_id: str
+    name: str
+    coverage_ratio: float
+    mean_trip_coverage: float
+    private_transit_ratio: float
+
+
+class HallwayTrafficRoom(Model):
+    room_id: str
+    name: str
+    area: float
+    ring: list[tuple[float, float]]
+    used: bool
+    traffic_trip_count: int
+    privacy_trip_count: int
+
+
+class HallwayUtilization(Model):
+    score: float | None
+    rooms: list[HallwayTrafficRoom]
+
+
+class TrafficHeatmap(Model):
+    cell_size: float
+    cells: list[tuple[float, float, float]]
+
+
 class TrafficVisualization(Model):
     type: Literal["traffic"] = "traffic"
     rules: list[TrafficRule]
-    rooms: list[dict[str, JsonValue]] | None = None
+    rooms: list[TrafficRoom] | None = None
     clearance: float | None = None
-    components: list[JsonValue] | None = None
-    hallway_utilization: dict[str, JsonValue] | None = None
-    heatmap: dict[str, JsonValue] | None = None
+    components: list[tuple[str, float, float]] | None = None
+    hallway_utilization: HallwayUtilization | None = None
+    heatmap: TrafficHeatmap | None = None
+
+
+class PrivacyIntermediateRoom(Model):
+    room_id: str
+    room_name: str
+    room_type: RoomType
+    penalty: float
+
+
+class PrivacyRoute(Model):
+    rule_id: str
+    source_id: str
+    destination_id: str
+    distance: float | None
+    direct_distance: float | None
+    points: list[tuple[float, float]]
+    reason: str | None
+    score: float
+    penalty: float
+    intermediate_rooms: list[PrivacyIntermediateRoom]
+
+
+class PrivacyVisualization(Model):
+    type: Literal["privacy"] = "privacy"
+    routes: list[PrivacyRoute]
+    clearance: float | None = None
+
+
+class AnalysisPolygon(Model):
+    points: list[Point]
+
+
+class AirflowNode(Model):
+    id: str
+    kind: str
+    room_id: str | None
+    room_type: RoomType | None
+    geometry: AnalysisPolygon | None
+    volume_m3: float | None
+    area_m2: float | None
+    section_index: int | None
+    exposure_directions: list[str]
+
+
+class AirflowConnection(Model):
+    id: str
+    start_node_id: str
+    end_node_id: str
+    category: str
+    opening_id: str | None
+    width_m: float
+    height_m: float
+    physical_area_m2: float
+    availability_factor: float
+    effective_area_m2: float
+    discharge_coefficient: float | None
+    passage_resistance_coefficient: float | None
+    bend_count: int
+    orientation: str | None
+    geometry: tuple[Point, Point] | None
+    is_virtual: bool
+    is_synthetic: bool
+    passage_length_m: float | None
+
+
+class PhysicalMetrics(Model):
+    room_id: str
+    room_type: RoomType
+    volume_m3: float | None
+    incoming_airflow_m3_s: float | None
+    outgoing_airflow_m3_s: float | None
+    direct_outdoor_inflow_m3_s: float | None
+    enclosed_room_inflow_m3_s: float | None
+    outgoing_exterior_airflow_m3_s: float | None
+    total_ach: float | None
+    direct_outdoor_ach: float | None
+    mean_air_age_s: float | None
+    age_based_ach: float | None
+    incoming_source_fractions: list[tuple[RoomType, float | None]]
+    outgoing_source_fractions: list[tuple[RoomType, float | None]]
+    metric_status: str
+    air_age_status: str
+    source_status: str
+
+
+class RoomPhysicalMetrics(PhysicalMetrics):
+    section_node_ids: list[str]
+
+
+class NodePhysicalMetrics(PhysicalMetrics):
+    node_id: str
+
+
+class DirectionalRoomScore(Model):
+    wind_direction: str
+    weight: float
+    direction_status: str
+    age_based_ach: float | None
+    target_age_based_ach: float | None
+    score: float | None
+    meets_reliability_threshold: bool | None
+    physical_metric_status: str
+    physical_metrics: RoomPhysicalMetrics | None
+
+
+class VentilationRoomScore(Model):
+    room_id: str
+    room_type: RoomType
+    eligible: bool
+    target_age_based_ach: float | None
+    importance_weight: float | None
+    directional_scores: list[DirectionalRoomScore]
+    weighted_mean_directional_score: float | None
+    worst_direction_score: float | None
+    worst_direction: str | None
+    reliability_score: float | None
+    reliable_directions: list[str]
+    unreliable_directions: list[str]
+    unavailable_directions: list[str]
+    score: float | None
+    complete: bool
+    findings: list[Finding]
+
+
+class AggregateMetric(Model):
+    weighted_mean: float | None
+    minimum: float | None
+    maximum: float | None
+    minimum_direction: str | None
+    maximum_direction: str | None
+    coverage_weight: float
+    status: str
+    weighted_mean_unbounded: bool
+    maximum_unbounded: bool
+
+
+class SourceAttribution(Model):
+    source_type: RoomType
+    conditional_weighted_mean_fraction: float | None
+    maximum_fraction: float | None
+    maximum_direction: str | None
+    coverage_weight: float
+    status: str
+
+
+class DirectionalRoomMetrics(Model):
+    wind_direction: str
+    weight: float
+    metrics: RoomPhysicalMetrics | None
+
+
+class DirectionalNodeMetrics(Model):
+    wind_direction: str
+    weight: float
+    metrics: NodePhysicalMetrics | None
+
+
+class AggregatedVentilationRoom(Model):
+    room_id: str
+    room_type: RoomType
+    section_node_ids: list[str]
+    section_geometries: list[tuple[str, AnalysisPolygon | None]]
+    directional_metrics: list[DirectionalRoomMetrics]
+    metric_summaries: list[tuple[str, AggregateMetric]]
+    source_attribution: list[SourceAttribution]
+    stagnant_directions: list[str]
+    failed_directions: list[str]
+    status: str
+
+
+class AggregatedHallwaySection(Model):
+    node_id: str
+    room_id: str
+    room_type: RoomType
+    geometry: AnalysisPolygon | None
+    directional_metrics: list[DirectionalNodeMetrics]
+    metric_summaries: list[tuple[str, AggregateMetric]]
+    source_attribution: list[SourceAttribution]
+    stagnant_directions: list[str]
+    failed_directions: list[str]
+    status: str
+
+
+class ConnectionFlow(Model):
+    connection_id: str
+    start_node_id: str
+    end_node_id: str
+    effective_area_m2: float
+    pressure_difference_pa: float | None
+    airflow_m3_s: float | None
+    active: bool
+
+
+class DirectedAirflow(Model):
+    connection_id: str
+    source_node_id: str
+    target_node_id: str
+    airflow_m3_s: float
+    opening_id: str | None
+    is_virtual: bool
+    outdoor_source: bool
+
+
+class DirectionPhysicalMetrics(Model):
+    status: str
+    airflows: list[DirectedAirflow]
+    nodes: list[NodePhysicalMetrics]
+    rooms: list[RoomPhysicalMetrics]
+
+
+class VentilationDirection(Model):
+    wind_direction: str
+    weight: float
+    status: str
+    flows: list[ConnectionFlow]
+    physical_metrics: DirectionPhysicalMetrics | None
+
+
+class VentilationAnalysis(Model):
+    status: str
+    scenario: str
+    ceiling_height_m: float
+    reference_wind_speed_mps: float
+    directional_weights: list[tuple[str, float]]
+    nodes: list[AirflowNode]
+    connections: list[AirflowConnection]
+    directions: list[VentilationDirection]
+    rooms: list[AggregatedVentilationRoom]
+    hallway_sections: list[AggregatedHallwaySection]
 
 
 class VentilationVisualization(Model):
@@ -183,14 +440,8 @@ class VentilationVisualization(Model):
     status: str
     overall_score: float | None
     weakest_room_id: str | None
-    rooms: list[dict[str, JsonValue]]
-    analysis: dict[str, JsonValue] | None = None
-
-
-class PrivacyVisualization(Model):
-    type: Literal["privacy"] = "privacy"
-    routes: list[dict[str, JsonValue]]
-    clearance: float | None = None
+    rooms: list[VentilationRoomScore]
+    analysis: VentilationAnalysis | None = None
 
 
 class Evaluation(Model):

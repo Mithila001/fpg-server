@@ -39,7 +39,7 @@ def sample_result():
     traffic = {"rules": [{"rule": NS(rule_id="bed_bath", weight=2), "score": 90,
                           "routes": [{"source_id":"room-1", "destination_id":"bath-1", "distance":20.0,
                                       "points": [[1, 2], [3, 4]], "score":90}]}],
-               "heatmap": {"cells": [[0, 1, 2]]}}
+               "heatmap": {"cell_size": 2, "cells": [[0, 1, 2]]}}
     flow = ConnectionFlowResult('door-1', 'room-1', 'outside', 0.5, 1.0, 0.12, True)
     node = AirflowNode('room-1', NodeKind.ROOM, 'room-1', RoomType.BEDROOM, p, 100, 48)
     direction = NS(wind_direction=WindDirection.FRONT, weight=0.125, status=ScenarioStatus.CONVERGED,

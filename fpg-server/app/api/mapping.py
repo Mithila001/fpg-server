@@ -129,7 +129,7 @@ def visualization(key, payload):
                          "nodes": d.physical_metrics.nodes, "rooms": d.physical_metrics.rooms}
                          if d.physical_metrics else None)} for d in analysis.directions],
                 "rooms": analysis.rooms, "hallway_sections": analysis.hallway_sections}
-        return _json(result)
+        return models.VentilationVisualization.model_validate(_json(result))
     if not isinstance(payload, dict):
         return None
     if key in ("architectural_floor_traffic_quality", "floor_traffic_quality"):
@@ -137,9 +137,9 @@ def visualization(key, payload):
         data["type"] = "traffic"
         data["rules"] = [{"rule_id": r["rule"].rule_id, "weight": r["rule"].weight,
                           "score": r["score"], "routes": r["routes"]} for r in payload.get("rules", [])]
-        return _json(data)
+        return models.TrafficVisualization.model_validate(_json(data))
     if key in ("private_zone_quality", "architectural_private_zone_quality"):
-        return _json({"type": "privacy", "routes": payload.get("routes", []), "clearance": payload.get("clearance")})
+        return models.PrivacyVisualization.model_validate(_json({"type": "privacy", "routes": payload.get("routes", []), "clearance": payload.get("clearance")}))
     return None
 
 
