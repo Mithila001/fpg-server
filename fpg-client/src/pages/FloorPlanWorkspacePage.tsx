@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { sampleFloorPlan } from "../visualization/sample-floor-plan";
 import { PlanViewport, type ViewSettings } from "../visualization/plan-viewport";
 import { getConfiguration, prepareSpatial, type Configuration } from "../land/api";
@@ -11,6 +12,9 @@ import { useGeneration } from "../generation/use-generation";
 import { previewPlan } from "../generation/job-types";
 import { GenerationPanel, type Dimensions } from "../generation/GenerationPanel";
 import { buildGenerationRequest, fromMeters, isPreparedCurrent, type GenerationRequest, type RoomSelection } from "../generation/requirements";
+import { SavedResultPanel } from "../generation/SavedResultPanel";
+import { getSavedPlan, savePlan, validSavedResult } from "../saved-plans/storage";
+import type { GenerationResult } from "../generation/job-types";
 
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28, appearance:"light" };
 const setupKey="fpg:generation-setup:v1";
@@ -29,12 +33,15 @@ const defaultRooms=(config:Configuration):RoomSelection[]=>config.room_types.map
 });
 
 export default function FloorPlanWorkspacePage() {
+  const location=useLocation(), navigate=useNavigate();
   const container=useRef<HTMLDivElement>(null), viewport=useRef<PlanViewport|null>(null), request=useRef<AbortController|null>(null);
   const [settings,setSettings]=useState<ViewSettings>(()=>({...initialSettings,appearance:readCanvasAppearance()})), [mode,setMode]=useState<"land"|"floor">("land");
   const settingsRef=useRef(settings);
   const [land,dispatch]=useReducer(landReducer,initialState);
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
   const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
+  const [savedResult,setSavedResult]=useState<GenerationResult|null>(null), [savePending,setSavePending]=useState(false), [saveFeedback,setSaveFeedback]=useState<string|null>(null);
+  const savePendingRef=useRef(false), loadedPlanId=useRef<string|null>(null);
   const [roadType,setRoadType]=useState("");
   const [approach,setApproach]=useState<"direct"|"prepared">("direct");
   const [directDimensions,setDirectDimensions]=useState<Dimensions>({width:"12",length:"10"});
@@ -56,6 +63,8 @@ export default function FloorPlanWorkspacePage() {
   });
   const job=generation.state;
   const generationActive=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
+  const generationActiveRef=useRef(generationActive);generationActiveRef.current=generationActive;
+  useEffect(()=>{window.dispatchEvent(new CustomEvent("fpg:generation-active",{detail:generationActive}));},[generationActive]);
   const submitted=job.phase!=="idle"?job.snapshot:null;
   const previousReview=useRef(false);
   const framedFloor=useRef<{approach:"direct"|"prepared";result:SpatialResult|null}|null>(null);
@@ -107,15 +116,28 @@ export default function FloorPlanWorkspacePage() {
     catch(error) { generationError=error instanceof Error?error.message:"Configuration is invalid."; }
   }
   useEffect(()=>{
-    const view=submitted ? {width:submitted.request.floor_limits.max_width,length:submitted.request.floor_limits.max_length} : envelopeValid && width!==null && length!==null ? {width,length}:null;
+    const view=savedResult ? {width:savedResult.floor_plan.width,length:savedResult.floor_plan.length} : submitted ? {width:submitted.request.floor_limits.max_width,length:submitted.request.floor_limits.max_length} : envelopeValid && width!==null && length!==null ? {width,length}:null;
     viewport.current?.setEnvelope(view);
-  },[approach,envelopeValid,width,length,prepared,preparedValid,submitted]);
+  },[approach,envelopeValid,width,length,prepared,preparedValid,submitted,savedResult]);
   useEffect(()=>{
-    const final=job.result?.floor_plan;
-    if(final) viewport.current?.setPlan(final);
+    const final=(job.result ?? savedResult)?.floor_plan;
+    if(final) { viewport.current?.setPlan(final); if(savedResult) viewport.current?.frameContent(); }
     else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview),null,true);
     else viewport.current?.setPlan(null);
-  },[job.preview,job.result]);
+  },[job.preview,job.result,savedResult]);
+  useEffect(()=>{
+    const id=(location.state as {savedPlanId?:unknown}|null)?.savedPlanId;
+    if(typeof id!=="string"){loadedPlanId.current=null;return;}
+    if(loadedPlanId.current===id)return;
+    loadedPlanId.current=id;
+    navigate(location.pathname,{replace:true,state:null});
+    if(generationActiveRef.current){setSaveFeedback("Finish the active generation before loading a saved floor plan.");return;}
+    void getSavedPlan(id).then(record=>{
+      const result=record&&validSavedResult(record);
+      if(!result)throw new Error("This saved floor plan is incompatible or unavailable.");
+      setSavedResult(result);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
+    }).catch(error=>setSaveFeedback(error instanceof Error?error.message:"Saved floor plan could not be loaded."));
+  },[location.key,location.pathname,location.state,navigate,generationActive]);
   useEffect(()=>{
     viewport.current?.setLand({doc:land.doc,selectedVertex:land.selectedVertex,selectedEdge:land.selectedEdge,previewEdge:land.pickingRoad?(land.previewEdge ?? land.selectedEdge):land.previewEdge,result:land.review?land.result:null,editing:!land.review},land.pickingRoad,busy || !config || generationActive,{
       selectVertex:index=>dispatch({type:"select",index}),
@@ -151,8 +173,16 @@ export default function FloorPlanWorkspacePage() {
   };
   const startGeneration=()=>{
     if(!generationRequest || generationActive)return;
+    setSavedResult(null);
     setSettings(current=>({...current,mode:"2d"}));
     generation.start({request:generationRequest,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})});
+  };
+  const saveCurrentPlan=async()=>{
+    if(!job.result||savePendingRef.current)return;
+    savePendingRef.current=true;setSavePending(true);setSaveFeedback(null);
+    try { await savePlan(job.result);setSaveFeedback("Floor plan saved."); }
+    catch { setSaveFeedback("Floor plan could not be saved. Check browser storage and try again."); }
+    finally { savePendingRef.current=false;setSavePending(false); }
   };
   const changeRoad=(type:string)=>setRoadType(type);
   return <div className="workspace">
@@ -167,10 +197,10 @@ export default function FloorPlanWorkspacePage() {
       <button className="viewport-appearance" type="button" title={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} aria-label={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} onClick={()=>update({appearance:settings.appearance==="light"?"dark":"light"})}>
         {settings.appearance==="light"?<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.2 15.3A8.5 8.5 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z" /></svg>:<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}
       </button>
-      <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
+      <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result||savedResult?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className={mode==="land"||job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">
-      {mode==="floor" ? job.phase!=="idle" ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={generation.reset}/> : <GenerationPanel start={startGeneration} submissionError={job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
+      {mode==="floor" ? job.phase!=="idle" ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={generation.reset} onSave={()=>void saveCurrentPlan()} savePending={savePending} saveFeedback={saveFeedback}/> : savedResult ? <SavedResultPanel result={savedResult} settings={settings} update={update} feedback={saveFeedback} onReturn={()=>setSavedResult(null)}/> : <GenerationPanel start={startGeneration} submissionError={saveFeedback ?? job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
       : <div className="land-panel">
         <div className="panel-heading"><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2></div>
         <div className="land-scroll">
