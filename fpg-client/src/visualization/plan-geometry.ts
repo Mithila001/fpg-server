@@ -59,16 +59,26 @@ function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, 
 
 export function buildPlan(plan: FloorPlan, wallHeight: number) {
   const two = new THREE.Group(), three = new THREE.Group(), labels2 = new THREE.Group(), labels3 = new THREE.Group(), dimensions = new THREE.Group();
-  plan.rooms.forEach((room, index) => {
+  plan.rooms.forEach((room) => {
+    const colorIndex=Array.from(room.id).reduce((hash,char)=>(hash*31+char.charCodeAt(0))>>>0,0)%colors.length;
     const shape = new THREE.Shape(); room.boundary.forEach((p, i) => i ? shape.lineTo(p.x, -p.y) : shape.moveTo(p.x, -p.y)); shape.closePath();
     for (const [group, height] of [[two, 0.02], [three, 0]] as const) {
-      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: colors[index % colors.length], side: THREE.DoubleSide, roughness: 1 }));
+      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: colors[colorIndex], side: THREE.DoubleSide, roughness: 1 }));
       mesh.rotation.x = -Math.PI / 2; mesh.position.y = height; group.add(mesh);
+    }
+    if (!plan.walls.length) {
+      const outline=[...room.boundary.map(p=>world(p,.15)),world(room.boundary[0],.15)];
+      two.add(line(outline,0x6d8278)); three.add(line(outline,0x6d8278));
     }
     const center = roomCenter(room.boundary); labels2.add(label(room.name, center.x, center.y, 0.5, 3)); labels3.add(label(room.name, center.x, center.y, 0.5, 2.4));
     const width = interiorSpan(room.boundary, center, true), length = interiorSpan(room.boundary, center, false);
     if (width && length) dimensions.add(label(`${(width / 10).toFixed(1)} x ${(length / 10).toFixed(1)} m`, center.x, center.y + 3.5, 0.5, 2.2));
   });
+  if (!plan.walls.length) for(const opening of plan.openings) {
+    const points=[world(opening.start,.25),world(opening.end,.25)];
+    two.add(line(points,opening.opening_type === "window" ? 0x548999 : 0xa56f49));
+    three.add(line(points,opening.opening_type === "window" ? 0x548999 : 0xa56f49));
+  }
   const exterior = new THREE.MeshStandardMaterial({ color: 0x445852, roughness: 1 });
   const interior = new THREE.MeshStandardMaterial({ color: 0x7a8a82, roughness: 1 });
   for (const wall of plan.walls) {
@@ -84,7 +94,7 @@ export function buildPlan(plan: FloorPlan, wallHeight: number) {
         boxBetween(two, wall, start, end, 0.04, 0.18, 0.25, interior);
       }
       boxBetween(three, wall, start, end, Math.min(isWindow ? 21 : 22, wallHeight), wallHeight, thickness, material);
-      if (opening.opening_type === "door") {
+      if (opening.opening_type === "door" && opening.purpose !== "cased_opening") {
         const dx = (wall.end.x - wall.start.x) / length, dz = (wall.end.y - wall.start.y) / length, radius = end - start;
         const hinge = new THREE.Vector3(wall.start.x + dx * start, 0.3, wall.start.y + dz * start);
         const arc: THREE.Vector3[] = [];

@@ -1,0 +1,17 @@
+﻿import { isTerminal, type GenerationResult, type GeometryPayload, type Job, type JobState, type StreamEvent, type SubmittedSnapshot, type Termination } from "./job-types.ts";
+export type Phase="idle"|"submitting"|"queued"|"running"|"cancelling"|"retrieving"|"completed"|"unsuccessful"|"failed"|"cancelled"|"result_error"|"unavailable";
+export interface GenerationState { phase:Phase; jobId:string|null; snapshot:SubmittedSnapshot|null; connection:"idle"|"connecting"|"connected"|"disconnected"; stage:string|null; run:number|null; elapsed:number|null; assessment:{score:number;run:number|null}|null; preview:GeometryPayload|null; result:GenerationResult|null; termination:Termination|null; message:string|null; error:string|null; cancelPending:boolean }
+export const initialGeneration:GenerationState={phase:"idle",jobId:null,snapshot:null,connection:"idle",stage:null,run:null,elapsed:null,assessment:null,preview:null,result:null,termination:null,message:null,error:null,cancelPending:false};
+export function applyEvent(state:GenerationState,event:StreamEvent):GenerationState {
+  if(event.job_id!==state.jobId || ["retrieving","completed","result_error","unsuccessful","failed","cancelled","unavailable"].includes(state.phase)) return state;
+  let next={...state,stage:event.stage,run:event.run ?? state.run,elapsed:event.elapsed_seconds,message:event.message ?? state.message};
+  if(event.payload.kind==="progress" && !isTerminal(event.payload.state)) next={...next,phase:state.cancelPending?"cancelling":event.payload.state};
+  else if(event.payload.kind==="geometry") next={...next,preview:event.payload};
+  else if(event.payload.kind==="assessment" && event.payload.score!==null) next={...next,assessment:{score:event.payload.score,run:event.run}};
+  return next;
+}
+export function applyStatus(state:GenerationState,job:Job):GenerationState {
+  if(job.id!==state.jobId || isTerminal(job.state)) return state;
+  return {...state,phase:state.cancelPending?"cancelling":job.state as "queued"|"running"};
+}
+export function terminalPhase(state:JobState):Phase { return state==="succeeded"?"retrieving":state==="cancelled"?"cancelled":state==="unsuccessful"?"unsuccessful":"failed"; }

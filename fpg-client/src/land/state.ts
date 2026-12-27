@@ -5,11 +5,12 @@ import type { SpatialResult } from "./api";
 export interface LandState { doc: LandDocument; selectedVertex: number | null; selectedEdge: number | null; previewEdge: number | null; pickingRoad: boolean; result: SpatialResult | null; review: boolean; feedback: string | null }
 export const initialState: LandState = {doc:initialLand,selectedVertex:null,selectedEdge:null,previewEdge:null,pickingRoad:false,result:null,review:false,feedback:null};
 type Action =
- | {type:"select"; index:number} | {type:"selectEdge"; index:number} | {type:"preview"; index:number|null} | {type:"pick"; active:boolean}
+ | {type:"restore"; doc:LandDocument; result:SpatialResult} | {type:"select"; index:number} | {type:"selectEdge"; index:number} | {type:"preview"; index:number|null} | {type:"pick"; active:boolean}
  | {type:"move";index:number;point:Point;limits:LandLimits} | {type:"add";limits:LandLimits} | {type:"remove";limits:LandLimits} | {type:"area";target:number;limits:LandLimits}
  | {type:"road";road:Road} | {type:"removeRoad"} | {type:"result";result:SpatialResult;input:string} | {type:"edit"} | {type:"feedback";message:string|null};
 export function landReducer(state: LandState, action: Action): LandState {
   switch(action.type) {
+    case "restore": return {...initialState,doc:action.doc,result:action.result};
     case "select": return {...state,selectedVertex:action.index,selectedEdge:null,feedback:null};
     case "selectEdge": return {...state,selectedEdge:action.index,selectedVertex:null,previewEdge:null};
     case "preview": return state.previewEdge===action.index ? state : {...state,previewEdge:action.index};

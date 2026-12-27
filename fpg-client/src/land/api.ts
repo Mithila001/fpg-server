@@ -9,18 +9,22 @@ export interface Configuration extends LandLimits {
   default_budget_seconds: number; maximum_budget_seconds: number; default_room_size: string;
 }
 export interface SpatialResult { project_units_per_meter: 10; buildable_boundary: Point[]; usable_boundary: Point[]; floor_width: number; floor_length: number; floor_width_alignment: string; placement: { origin: Point; x_axis: [number, number]; y_axis: [number, number] }; duration_seconds: number }
-const base = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+export const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const point = (v: unknown): v is Point => object(v) && finite(v.x) && finite(v.y);
 const polygon = (v: unknown): v is Point[] => Array.isArray(v) && v.length >= 3 && v.every(point);
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(x => typeof x === "string" && x.length > 0);
-async function request(path: string, options: RequestInit = {}): Promise<unknown> {
+export class ApiError extends Error {
+  constructor(message: string, publicStatus: number, publicCode?: string) { super(message); this.status=publicStatus; this.code=publicCode; }
+  status: number; code?: string;
+}
+export async function request(path: string, options: RequestInit = {}): Promise<unknown> {
   let response: Response;
-  try { response = await fetch(`${base}${path}`, options); }
+  try { response = await fetch(`${apiBase}${path}`, options); }
   catch (error) { if (error instanceof DOMException && error.name === "AbortError") throw error; throw new Error("Cannot reach the server. Check the connection and try again."); }
   const data: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(object(data) && typeof data.message === "string" ? data.message : `Server request failed (${response.status}).`);
+  if (!response.ok) throw new ApiError(object(data) && typeof data.message === "string" ? data.message : `Server request failed (${response.status}).`, response.status, object(data) && typeof data.code === "string" ? data.code : undefined);
   return data;
 }
 export async function getConfiguration(signal: AbortSignal): Promise<Configuration> {

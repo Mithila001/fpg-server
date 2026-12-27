@@ -11,7 +11,7 @@ export interface GenerationPanelProps {
   preparedAvailable: boolean; preparedValid: boolean; maximum?: {width:number;length:number};
   rooms: RoomSelection[]; setRooms:(value:RoomSelection[])=>void;
   ratio: string; setRatio:(value:string)=>void; numericRatio:string; setNumericRatio:(value:string)=>void;
-  budget:string; setBudget:(value:string)=>void; error:string|null; result:GenerationRequest|null;
+  budget:string; setBudget:(value:string)=>void; error:string|null; result:GenerationRequest|null; start:()=>void; submissionError:string|null;
   grid:boolean; setGrid:(value:boolean)=>void; projection:"orthographic"|"perspective"; setProjection:(value:"orthographic"|"perspective")=>void; is3d:boolean;
 }
 export function GenerationPanel(props:GenerationPanelProps) {
@@ -43,7 +43,9 @@ export function GenerationPanel(props:GenerationPanelProps) {
     </fieldset>
     <fieldset className="settings-group" disabled={!props.config}><legend>Time budget</legend><label className="setting-field">Seconds<input type="number" min="0.1" step="any" max={props.config?.maximum_budget_seconds} value={props.budget} onChange={e=>props.setBudget(e.target.value)} /></label><p className="land-hint">The server allows up to {props.config?.maximum_budget_seconds ?? "—"} seconds. A longer budget does not guarantee a result.</p></fieldset>
     <fieldset className="settings-group"><legend>Display</legend><label className="setting-row">Grid<input type="checkbox" checked={props.grid} onChange={e=>props.setGrid(e.target.checked)}/></label>{props.is3d && <label className="setting-field">Projection<select value={props.projection} onChange={e=>props.setProjection(e.target.value as "orthographic"|"perspective")}><option value="orthographic">Orthographic</option><option value="perspective">Perspective</option></select></label>}</fieldset>
-    {props.config && <p className={props.error?"land-message":"ready-message"} role="status">{props.error ?? "Basic request checks passed. Generation is not available in this phase."}</p>}
+    {props.config && <p className={props.error?"land-message":"ready-message"} role="status">{props.error ?? "Basic request checks passed. A feasible result is not guaranteed."}</p>}
+    {props.submissionError && <p className="land-message" role="alert">{props.submissionError}</p>}
+    <button type="button" className="primary-button" disabled={!props.result || !!props.error} onClick={props.start}>Generate floor plan</button>
     {dialogOpen && props.config && <RoomDialog config={props.config} value={props.rooms} onClose={()=>setDialogOpen(false)} onSave={rooms=>{props.setRooms(rooms);setDialogOpen(false);}} />}
   </>;
 }

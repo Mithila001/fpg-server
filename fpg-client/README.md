@@ -1,6 +1,6 @@
 # FPG Client
 
-React, TypeScript and Vite application for residential floor-plan planning. The workspace supports land editing, server-backed spatial preparation, and floor-plan generation configuration using direct dimensions or prepared land. Job submission and generation are not yet implemented.
+React, TypeScript and Vite application for residential floor-plan planning. The workspace supports land editing, server-backed spatial preparation, and floor-plan generation configuration using direct dimensions or prepared land. Generation jobs stream provisional geometry and display the selected result after completion.
 
 ## Development
 
@@ -26,6 +26,10 @@ The sample geometry and visualization modules are in `src/visualization/`. Run `
 
 Land edits are session-only. Spatial preparation currently requires exactly one main-entry road; boundary edits clear its edge association and any prior result. Run `node --experimental-strip-types scripts/check-land.mjs` for the focused land geometry and state check.
 
-Floor Plan mode displays the configured floor envelope; choose **Use prepared space** in spatial review to configure from a prepared parcel. Requests are validated locally but not submitted in this phase. The configuration API does not expose the separate mandatory-room list or attached-bathroom policy; the client uses published room-count limits and conservatively applies the server default bathroom rule, so server validation remains authoritative. Minimum-area estimates are advisory only.
+Floor Plan mode displays the configured floor envelope; choose **Use prepared space** in spatial review to configure from a prepared parcel. Generation requests are validated and submitted to the backend; the selected result is fetched after successful completion. The configuration API does not expose the separate mandatory-room list or attached-bathroom policy; the client uses published room-count limits and conservatively applies the server default bathroom rule, so server validation remains authoritative. Minimum-area estimates are advisory only.
 
 Run `node --experimental-strip-types scripts/check-generation-config.mjs` for the focused generation configuration check.
+
+Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Analytical result payloads are retained for later use and are not visualized.
+
+Run `node --experimental-strip-types scripts/check-generation-events.mjs` for the focused event and result checks. The simulated lifecycle check can be bundled with the installed esbuild dependency and executed without a backend or browser.

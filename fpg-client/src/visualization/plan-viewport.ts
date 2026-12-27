@@ -15,7 +15,7 @@ export class PlanViewport {
   private camera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private grid: THREE.GridHelper;
-  private model: ReturnType<typeof buildPlan>;
+  private model: ReturnType<typeof buildPlan> | null = null;
   private observer: ResizeObserver;
   private frame: number | null = null;
   private settings: ViewSettings;
@@ -48,7 +48,6 @@ export class PlanViewport {
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb6c6bd, 2));
     const light = new THREE.DirectionalLight(0xffffff, 1.2); light.position.set(-60, 140, -80); this.scene.add(light);
     this.grid = new THREE.GridHelper(400, 40, 0xc7d4ce, 0xe0e8e3); this.grid.position.y = -0.15; this.scene.add(this.grid);
-    this.model = buildPlan(plan, settings.wallHeight); this.scene.add(this.model.two, this.model.three);
     this.camera = this.makeCamera(); this.controls = this.makeControls();
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container);
     this.renderer.domElement.addEventListener("pointerdown", this.pointerDown, true);
@@ -93,11 +92,10 @@ export class PlanViewport {
     this.camera.updateProjectionMatrix(); this.render();
   }
   private applyVisibility() {
-    this.model.two.visible = false; this.model.three.visible = false;
-    if (this.envelope) this.envelope.visible = this.workspace === "floor";
+    if(this.model) { this.model.two.visible=this.workspace==="floor" && this.settings.mode==="2d"; this.model.three.visible=this.workspace==="floor" && this.settings.mode==="3d"; this.model.labels2.visible=this.settings.labels; this.model.labels3.visible=this.settings.labels; this.model.dimensions.visible=this.settings.dimensions; }
+    if (this.envelope) { this.envelope.visible = this.workspace === "floor"; this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.model?.two ? .12 : .65; }); }
     if (this.land) this.land.visible = this.workspace === "land";
-    this.model.labels2.visible = this.settings.labels; this.model.labels3.visible = this.settings.labels;
-    this.model.dimensions.visible = this.settings.dimensions; this.grid.visible = this.settings.grid;
+    this.grid.visible = this.settings.grid;
   }
   setEnvelope(view: EnvelopeView | null) {
     if (this.envelope) { this.scene.remove(this.envelope); disposeTree(this.envelope); }
@@ -164,14 +162,15 @@ export class PlanViewport {
     if(this.renderer.domElement.hasPointerCapture(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
   };
   private pointerLeave = () => { if(this.dragging===null && this.roadPicking) this.callbacks?.edge(null,false); };
-  setPlan(plan: FloorPlan) {
-    this.scene.remove(this.model.two, this.model.three); disposeTree(this.model.two); disposeTree(this.model.three);
-    this.plan = plan;
-    const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y);
-    this.center.set((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...ys) + Math.max(...ys)) / 2);
-    this.span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 10);
-    this.model = buildPlan(plan, this.settings.wallHeight); this.scene.add(this.model.two, this.model.three);
-    this.applyVisibility(); this.resize(); this.fit();
+  setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null) {
+    if(this.model) { this.scene.remove(this.model.two,this.model.three); disposeTree(this.model.two); disposeTree(this.model.three); }
+    this.model=null;
+    if(plan) {
+      this.plan=plan; this.model=buildPlan(plan,this.settings.wallHeight);
+      if(placement) for(const group of [this.model.two,this.model.three]) { group.position.set(placement.origin.x,0,placement.origin.y); group.rotation.y=-Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
+      this.scene.add(this.model.two,this.model.three);
+    }
+    this.applyVisibility(); this.render();
   }
   setSettings(next: ViewSettings) {
     const cameraChanged = next.mode !== this.settings.mode || (next.mode === "3d" && next.projection !== this.settings.projection);
@@ -180,9 +179,12 @@ export class PlanViewport {
     const previousMode = this.settings.mode;
     const oldCamera = this.camera; const oldDistance = oldCamera.position.distanceTo(target);
     this.settings = next;
-    if (rebuild) {
-      this.scene.remove(this.model.two, this.model.three); disposeTree(this.model.two); disposeTree(this.model.three);
-      this.model = buildPlan(this.plan, next.wallHeight); this.scene.add(this.model.two, this.model.three);
+    if (rebuild && this.model) {
+      const old=this.model, position=old.two.position.clone(), rotation=old.two.rotation.y;
+      this.scene.remove(old.two,old.three); disposeTree(old.two); disposeTree(old.three);
+      this.model=buildPlan(this.plan,next.wallHeight);
+      for(const group of [this.model.two,this.model.three]) {group.position.copy(position);group.rotation.y=rotation;}
+      this.scene.add(this.model.two,this.model.three);
     }
     if (cameraChanged) {
       this.controls.removeEventListener("change", this.render); this.controls.dispose();
@@ -219,7 +221,7 @@ export class PlanViewport {
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
     this.controls.removeEventListener("change", this.render); this.controls.dispose();
-    disposeTree(this.model.two); disposeTree(this.model.three); disposeTree(this.grid);
+    if(this.model) {disposeTree(this.model.two);disposeTree(this.model.three);} disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();
   }
 }

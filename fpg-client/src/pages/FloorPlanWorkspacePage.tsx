@@ -6,6 +6,9 @@ import { area, validateBoundary } from "../land/geometry";
 import { initialState, landReducer } from "../land/state";
 import type { SpatialResult } from "../land/api";
 import type { LandDocument } from "../land/geometry";
+import { JobPanel } from "../generation/JobPanel";
+import { useGeneration } from "../generation/use-generation";
+import { previewPlan } from "../generation/job-types";
 import { GenerationPanel, type Dimensions } from "../generation/GenerationPanel";
 import { buildGenerationRequest, fromMeters, isPreparedCurrent, type GenerationRequest, type RoomSelection } from "../generation/requirements";
 
@@ -17,13 +20,27 @@ export default function FloorPlanWorkspacePage() {
   const [settings,setSettings]=useState(initialSettings), [mode,setMode]=useState<"land"|"floor">("land");
   const [land,dispatch]=useReducer(landReducer,initialState);
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
-  const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
+  const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false), [showContext,setShowContext]=useState(true);
   const [roadType,setRoadType]=useState(""), [roadRole,setRoadRole]=useState("");
   const [approach,setApproach]=useState<"direct"|"prepared">("direct");
   const [directDimensions,setDirectDimensions]=useState<Dimensions>({width:"12",length:"10"});
   const [preparedDimensions,setPreparedDimensions]=useState<Dimensions>({width:"",length:""});
   const [prepared,setPrepared]=useState<{doc:LandDocument;result:SpatialResult}|null>(null);
   const [rooms,setRooms]=useState<RoomSelection[]|null>(null), [ratio,setRatio]=useState(""), [numericRatio,setNumericRatio]=useState(""), [budget,setBudget]=useState("");
+  const generation=useGeneration(snapshot=>{
+    const req=snapshot.request;
+    const grouped=new Map<string,RoomSelection>();
+    req.rooms.forEach(room=>{const old=grouped.get(room.room_type);grouped.set(room.room_type,{room_type:room.room_type,count:(old?.count ?? 0)+1,size:room.requested_size ?? null});});
+    setRooms([...grouped.values()]);setBudget(String(req.budget_seconds));
+    if(typeof req.aspect_ratio==="number") {setRatio("__numeric__");setNumericRatio(String(req.aspect_ratio));} else setRatio(req.aspect_ratio);
+    const value={width:String(req.floor_limits.max_width/10),length:String(req.floor_limits.max_length/10)};
+    if(snapshot.context) {dispatch({type:"restore",doc:snapshot.context.doc,result:snapshot.context.result});setPrepared(snapshot.context);setPreparedDimensions(value);setApproach("prepared");}
+    else {setDirectDimensions(value);setApproach("direct");}
+    setSettings(current=>({...current,mode:"2d"}));setMode("floor");
+  });
+  const job=generation.state;
+  const generationActive=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
+  const submitted=job.phase!=="idle"?job.snapshot:null;
   const previousReview=useRef(false), settingsRef=useRef(settings);
   const framedFloor=useRef<{approach:"direct"|"prepared";result:SpatialResult|null}|null>(null);
   useEffect(()=>{
@@ -53,15 +70,22 @@ export default function FloorPlanWorkspacePage() {
     catch(error) { generationError=error instanceof Error?error.message:"Configuration is invalid."; }
   }
   useEffect(()=>{
-    viewport.current?.setEnvelope(envelopeValid && width!==null && length!==null ? {width,length,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})}:null);
-  },[approach,envelopeValid,width,length,prepared,preparedValid]);
+    const view=submitted ? {width:submitted.request.floor_limits.max_width,length:submitted.request.floor_limits.max_length,...(submitted.context?{context:submitted.context,showContext}:{})} : envelopeValid && width!==null && length!==null ? {width,length,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})}:null;
+    viewport.current?.setEnvelope(view);
+  },[approach,envelopeValid,width,length,prepared,preparedValid,submitted,showContext]);
   useEffect(()=>{
-    viewport.current?.setLand({doc:land.doc,selectedVertex:land.selectedVertex,selectedEdge:land.selectedEdge,previewEdge:land.pickingRoad?(land.previewEdge ?? land.selectedEdge):land.previewEdge,result:land.review?land.result:null,editing:!land.review},land.pickingRoad,busy || !config,{
+    const final=job.result?.floor_plan;
+    if(final) viewport.current?.setPlan(final,final.placement);
+    else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview),job.preview.placement);
+    else viewport.current?.setPlan(null);
+  },[job.preview,job.result]);
+  useEffect(()=>{
+    viewport.current?.setLand({doc:land.doc,selectedVertex:land.selectedVertex,selectedEdge:land.selectedEdge,previewEdge:land.pickingRoad?(land.previewEdge ?? land.selectedEdge):land.previewEdge,result:land.review?land.result:null,editing:!land.review},land.pickingRoad,busy || !config || generationActive,{
       selectVertex:index=>dispatch({type:"select",index}),
       moveVertex:(index,point)=>{if(config)dispatch({type:"move",index,point,limits:config});},
       edge:(index,commit)=>{if(commit && index!==null) dispatch({type:"selectEdge",index}); else dispatch({type:"preview",index});},
     });
-  },[land,config,busy,roadType,roadRole]);
+  },[land,config,busy,roadType,roadRole,generationActive]);
   useEffect(()=>{settingsRef.current=settings;},[settings]);
   useEffect(()=>{viewport.current?.setWorkspace(mode,settingsRef.current);},[mode]);
   useEffect(()=>{viewport.current?.setSettings(mode==="land"?{...settings,mode:"2d",projection:"orthographic"}:settings);},[settings,mode]);
@@ -82,6 +106,11 @@ export default function FloorPlanWorkspacePage() {
     catch(error) { if(!controller.signal.aborted) dispatch({type:"feedback",message:error instanceof Error?error.message:"Spatial preparation failed."}); }
     finally { if(request.current===controller) { request.current=null; if(!controller.signal.aborted) setBusy(false); } }
   };
+  const startGeneration=()=>{
+    if(!generationRequest || generationActive)return;
+    setSettings(current=>({...current,mode:"2d"}));
+    generation.start({request:generationRequest,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})});
+  };
   const changeRoad=(type:string,role:string)=>{setRoadType(type);setRoadRole(role);if(road)dispatch({type:"road",road:{...road,road_type:type,role}});};
   return <div className="workspace">
     <section className="workspace-viewport" aria-label={mode==="land"?"Land viewport":"Floor plan viewport"}>
@@ -92,14 +121,14 @@ export default function FloorPlanWorkspacePage() {
         {mode==="floor" && <div className="mode-controls" role="group" aria-label="View mode"><button type="button" aria-pressed={settings.mode==="2d"} onClick={()=>update({mode:"2d"})}>2D</button><button type="button" aria-pressed={settings.mode==="3d"} onClick={()=>update({mode:"3d"})}>3D</button></div>}
         <button type="button" onClick={()=>viewport.current?.frameContent()}>Fit view</button><button type="button" aria-label="Zoom in" onClick={()=>viewport.current?.zoom(1.25)}>+</button><button type="button" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}>−</button>
       </div>
-      <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review · scroll to zoom":land.pickingRoad?"Select an edge, then attach the road in the panel":"Drag a vertex to edit · drag empty space to pan"):settings.mode==="2d"?"Sample floor plan · drag to pan · scroll to zoom":"Sample floor plan · drag to orbit · right-drag to pan"}</p>
+      <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Select an edge, then attach the road in the panel":"Drag a vertex to edit - drag empty space to pan"):job.result?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className="workspace-panel" aria-labelledby="properties-title">
-      {mode==="floor" ? <GenerationPanel config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
+      {mode==="floor" ? job.phase!=="idle" ? <JobPanel showContext={showContext} setShowContext={setShowContext} state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={generation.reset}/> : <GenerationPanel start={startGeneration} submissionError={job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
       : <><div className="panel-heading"><p className="eyebrow">Land</p><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2><p>{land.review?"Prepared spaces from the server.":"Shape the parcel and attach its entry road."}</p></div>
         {!config && <div className="land-message" role={configError?"alert":"status"}>{configError ?? "Loading spatial configuration…"}{configError && <button type="button" className="secondary-button" onClick={()=>setConfigAttempt(n=>n+1)}>Retry</button>}</div>}
-        {land.review && land.result ? <><dl className="summary-list"><div><dt>Land area</dt><dd>{(area(land.doc.boundary)/100).toFixed(1)} m²</dd></div><div><dt>Buildable area</dt><dd>{(area(land.result.buildable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Usable area</dt><dd>{(area(land.result.usable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Available width</dt><dd>{(land.result.floor_width/10).toFixed(1)} m</dd></div><div><dt>Available length</dt><dd>{(land.result.floor_length/10).toFixed(1)} m</dd></div><div><dt>Width alignment</dt><dd>{label(land.result.floor_width_alignment)}</dd></div></dl><p className="land-hint">Setback distances are not included in the server response. The buildable boundary is shown on the plan.</p><div className="button-row"><button type="button" className="primary-button" onClick={()=>{if(land.result){setPrepared({doc:land.doc,result:land.result});setPreparedDimensions({width:String(land.result.floor_width/10),length:String(land.result.floor_length/10)});setApproach("prepared");setMode("floor");}}}>Use prepared space</button><button type="button" className="secondary-button" onClick={()=>dispatch({type:"edit"})}>Return to land editing</button></div></>
-        : <fieldset className="land-form" disabled={!config || busy}>
+        {land.review && land.result ? <><dl className="summary-list"><div><dt>Land area</dt><dd>{(area(land.doc.boundary)/100).toFixed(1)} m²</dd></div><div><dt>Buildable area</dt><dd>{(area(land.result.buildable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Usable area</dt><dd>{(area(land.result.usable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Available width</dt><dd>{(land.result.floor_width/10).toFixed(1)} m</dd></div><div><dt>Available length</dt><dd>{(land.result.floor_length/10).toFixed(1)} m</dd></div><div><dt>Width alignment</dt><dd>{label(land.result.floor_width_alignment)}</dd></div></dl><p className="land-hint">Setback distances are not included in the server response. The buildable boundary is shown on the plan.</p><div className="button-row"><button type="button" className="primary-button" disabled={generationActive} onClick={()=>{if(land.result){setPrepared({doc:land.doc,result:land.result});setPreparedDimensions({width:String(land.result.floor_width/10),length:String(land.result.floor_length/10)});setApproach("prepared");setMode("floor");}}}>Use prepared space</button><button type="button" className="secondary-button" disabled={generationActive} onClick={()=>dispatch({type:"edit"})}>Return to land editing</button></div></>
+        : <fieldset className="land-form" disabled={!config || busy || generationActive}>
           <div className="settings-group"><p className="group-title">Boundary</p><p className="land-stat">{(area(land.doc.boundary)/100).toFixed(1)} <small>m² land area</small></p>
             <form onSubmit={e=>{e.preventDefault(); const value=Number(new FormData(e.currentTarget).get("area")); if(config)dispatch({type:"area",target:value*100,limits:config});}}><label className="setting-field">Target area (m²)<input name="area" type="number" min="0.01" step="any" placeholder={(area(land.doc.boundary)/100).toFixed(1)} required /></label><button type="submit" className="secondary-button">Apply area</button></form>
             <p className="land-hint">Coordinates snap to 0.1 m. The resulting area may differ after rounding.</p>
