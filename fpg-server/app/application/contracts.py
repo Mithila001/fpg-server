@@ -19,6 +19,7 @@ class ProgressKind(StrEnum):
     POST_PROCESSED_GEOMETRY = "post_processed_geometry"
     OPENINGS_GEOMETRY = "openings_geometry"
     EVALUATION = "architectural_evaluation"
+    RUN_OUTCOME = "run_outcome"
     QUALITY = "quality_assessment"
     RETRY = "additional_run"
     FINISHED = "finished"

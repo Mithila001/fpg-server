@@ -11,7 +11,7 @@ python -m pip install .
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-The application exposes spatial preparation, generation jobs, `/configuration`, `/health`, `/ready`, and FastAPI's generated `/docs` and `/openapi.json`. Check startup with:
+The application exposes spatial preparation, generation jobs and SSE progress, `/configuration`, `/health`, `/ready`, and FastAPI's generated `/docs` and `/openapi.json`. Check startup with:
 
 ```sh
 python -m scripts.smoke_startup
@@ -38,3 +38,5 @@ See [Python services](docs/SERVICES.md) for direct caller contracts, configurati
 For multi-run generation, call `app.application.generation.generate_job` with `GenerationJobRequirements(generation=..., budget_seconds=...)`. The optional callback receives typed progress events with independent geometry snapshots. The result contains all run outcomes, the effective policy and the highest-scoring acceptable selection, if any. A budget-expired result can therefore have a selection; inspect `selected` as well as `termination`. Configuration and invalid budget errors are raised. Non-retryable computational errors terminate the job and are available in the last run result. Deadlines are cooperative, so synchronous Core calls can exceed the budget. Run `python -m scripts.check_generation_application` for simulated orchestration checks.
 
 Background generation is available directly through `app.application.jobs.GenerationJobManager`: submit `GenerationJobRequirements`, inspect snapshots with `get`, cancel with `cancel`, and call `close` when finished. The FastAPI application manages its own instance through its lifespan. The `[jobs]` configuration controls concurrency (default 1), queue capacity (default 8), and completed-job retention (default 1800 seconds). See [architecture](docs/ARCHITECTURE.md#generation-job-execution) for process deadlines, fallback checkpoints, best-effort progress and single-instance limitations. Run `python -m scripts.check_generation_jobs` for simulated lifecycle verification.
+
+Live job progress and temporary geometry are available at `GET /generation/jobs/{id}/events`. See [SSE contracts](docs/API.md#live-generation-events) and run `python -m scripts.check_sse` for simulated integration checks.

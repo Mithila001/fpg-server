@@ -49,4 +49,4 @@ The `check_` scripts use focused inputs or controlled test doubles. `verify_gene
 
 ## Scope
 
-FastAPI exposes spatial preparation, background generation jobs and configuration discovery through separate HTTP models. See [HTTP API](API.md) and [architecture](ARCHITECTURE.md). The client is not yet integrated, and persistent storage and SSE remain future work.
+FastAPI exposes spatial preparation, background generation jobs and configuration discovery through separate HTTP models. See [HTTP API](API.md) and [architecture](ARCHITECTURE.md). The client is not yet integrated, and persistent storage remains future work. Live job progress is available through SSE.

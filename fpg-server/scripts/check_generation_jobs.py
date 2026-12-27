@@ -6,17 +6,19 @@ import time
 from types import SimpleNamespace
 
 from app.application.contracts import GenerationJobRequirements, ProgressEvent, ProgressKind, TerminationReason
-from app.application.jobs import GenerationJobManager, JobState, JobTermination, QueueFullError
+from app.application.jobs import GenerationJobManager, JobState, JobTermination, QueueFullError, _register_core_serialization
 from app.configuration import JobConfiguration, GenerationPolicyConfiguration
 
 
 def worker(request, deadline, connection, events, policy):
+    _register_core_serialization()
     mode = request.generation
     if mode == "crash":
         os._exit(7)
     if mode in ("checkpoint", "target"):
         events.send(ProgressEvent(ProgressKind.INITIAL_GEOMETRY, geometry=[1]))
-        connection.send(("checkpoint", SimpleNamespace(score=85)))
+        from types import MappingProxyType
+        connection.send(("checkpoint", SimpleNamespace(score=85, frozen=MappingProxyType({"nested": MappingProxyType({"value": 1})}))))
         connection.recv()
     if mode == "target":
         connection.send(("finished", (TerminationReason.TARGET_REACHED, SimpleNamespace(score=90), None)))
@@ -58,6 +60,7 @@ def main():
         second = manager.submit(request("target"))
         fallback = wait_for(manager, first, lambda j: j.finished_at is not None)
         assert fallback.termination is JobTermination.ACCEPTABLE_FALLBACK and fallback.selected.score == 85
+        assert type(fallback.selected.frozen).__name__ == "mappingproxy" and fallback.selected.frozen["nested"]["value"] == 1
         assert fallback.state is JobState.SUCCEEDED
         target = wait_for(manager, second, lambda j: j.finished_at is not None)
         assert target.termination is JobTermination.TARGET_REACHED

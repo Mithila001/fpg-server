@@ -126,9 +126,9 @@ class _GenerationContext:
 
 
 def _emit(context: _GenerationContext, kind: ProgressKind, *, number: int | None = None,
-          outcome: str | None = None, geometry: FloorPlan | None = None) -> None:
+          outcome: str | None = None, geometry: FloorPlan | None = None, score: float | None = None) -> None:
     if context.progress is not None:
-        context.progress(ProgressEvent(kind, context.run_number, number, outcome,
+        context.progress(ProgressEvent(kind, context.run_number, number, outcome, score,
                                        geometry=copy.deepcopy(geometry)))
 
 
@@ -996,7 +996,6 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
                 exception=exc,
             ),
         )
-    _emit(context, ProgressKind.EVALUATION, outcome="completed")
     context.architectural_evaluation = evaluation_execution
     score_result = evaluation_execution.result
     ventilation_incomplete = _natural_ventilation_incomplete(evaluation_execution)
@@ -1014,6 +1013,8 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
             evaluation_outcome,
         )
     )
+    _emit(context, ProgressKind.EVALUATION, outcome=evaluation_outcome,
+          score=score_result.total_score if math.isfinite(score_result.total_score) else None)
     if _remaining(context) <= 0:
         return _timeout(context, "architectural_evaluation", "The shared generation deadline expired during architectural evaluation.")
     if not score_result.passed_critical or not math.isfinite(score_result.total_score):

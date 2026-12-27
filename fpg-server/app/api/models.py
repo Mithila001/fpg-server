@@ -248,3 +248,52 @@ class ConfigurationResponse(Model):
     default_room_size: str
     default_budget_seconds: float
     maximum_budget_seconds: float
+
+class StreamRoom(Model):
+    id: str
+    room_type: RoomType
+    name: str
+    boundary: list[Point]
+    parent_room_id: str | None
+
+
+class StreamProgressPayload(Model):
+    kind: Literal["progress"] = "progress"
+    state: JobState
+    progress_kind: ProgressKind | None = None
+
+
+class StreamGeometryPayload(Model):
+    kind: Literal["geometry"] = "geometry"
+    selected: bool
+    boundary: list[Point]
+    rooms: list[StreamRoom]
+    openings: list[Opening]
+    placement: Placement | None
+    project_units_per_meter: Literal[10] = 10
+
+
+class StreamAssessmentPayload(Model):
+    kind: Literal["assessment"] = "assessment"
+    progress_kind: ProgressKind
+    score: float | None
+
+
+class StreamTerminalPayload(Model):
+    kind: Literal["terminal"] = "terminal"
+    state: JobState
+    termination: JobTermination
+    result_available: bool
+    result_url: str | None
+
+
+class StreamEvent(Model):
+    job_id: str
+    type: Literal["progress", "geometry", "assessment", "terminal"]
+    run: int | None = None
+    stage: str
+    iteration: int | None = None
+    outcome: str | None = None
+    elapsed_seconds: float
+    payload: StreamProgressPayload | StreamGeometryPayload | StreamAssessmentPayload | StreamTerminalPayload = Field(discriminator="kind")
+    message: str | None = None

@@ -7,9 +7,13 @@ import threading
 import time
 import uuid
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Callable
+from types import MappingProxyType
+from multiprocessing.reduction import ForkingPickler
+
+from fpg_core.usable_land.transform import RoadAlignedTransform
 
 from app.application.contracts import (GenerationJobRequirements, GenerationRunOutcome,
                                        ProgressEvent, TerminationReason)
@@ -47,6 +51,7 @@ class JobSnapshot:
     progress: ProgressEvent | None = None
     geometry: ProgressEvent | None = None
     error: str | None = None
+    placement: RoadAlignedTransform | None = None
 
 
 @dataclass(slots=True)
@@ -55,18 +60,34 @@ class _Job:
     request: GenerationJobRequirements | None
     budget: float
     finished_monotonic: float | None = None
+    started_monotonic: float | None = None
+    subscribers: set[queue.Queue] = field(default_factory=set)
 
 
 class QueueFullError(RuntimeError):
     """All execution and waiting slots are occupied."""
 
 
+def _restore_readonly_mapping(value):
+    return MappingProxyType(value)
+
+
+def _reduce_readonly_mapping(value):
+    return _restore_readonly_mapping, (dict(value),)
+
+
+def _register_core_serialization():
+    # Core freezes nested solver configuration mappings; preserve that contract over IPC.
+    ForkingPickler.register(type(MappingProxyType({})), _reduce_readonly_mapping)
+
+
 def _worker(request, deadline, connection, events, policy):
+    _register_core_serialization()
     def send(kind, payload):
         connection.send((kind, payload))
         connection.recv()  # A checkpoint is durable in the parent before the next run.
 
-    pending = queue.Queue(maxsize=4)
+    pending = queue.Queue(maxsize=64)
 
     def forward_progress():
         try:
@@ -79,14 +100,15 @@ def _worker(request, deadline, connection, events, policy):
 
     def report(event):
         try:
-            pending.put_nowait(event)
+            pending.put_nowait(("progress", event))
         except queue.Full:
             pass
 
     try:
         result = generate_job(request, progress=report, checkpoint=lambda run: send("checkpoint", run), deadline=deadline, retain_runs=False, policy=policy)
-        send("finished", (result.termination, result.selected,
-                          str(result.runs[-1].result.error) if result.runs and result.runs[-1].result.error else None))
+        pending.put(("finished", (result.termination, None,
+                    str(result.runs[-1].result.error) if result.runs and result.runs[-1].result.error else None)))
+        connection.recv()  # All earlier progress is delivered before the terminal outcome.
     except BaseException as exc:
         try:
             send("error", f"{type(exc).__name__}: {exc}")
@@ -112,6 +134,7 @@ class GenerationJobManager:
         self._condition = threading.Condition()
         self._jobs: dict[str, _Job] = {}
         self._waiting: deque[str] = deque()
+        self._subscriptions: set[queue.Queue] = set()
         self._closed = False
         self._threads = [threading.Thread(target=self._serve, name=f"generation-supervisor-{i}", daemon=True)
                          for i in range(settings.max_concurrent_jobs)]
@@ -128,7 +151,8 @@ class GenerationJobManager:
             if active >= self._settings.max_concurrent_jobs + self._settings.queue_capacity:
                 raise QueueFullError("generation job capacity exhausted")
             job_id = uuid.uuid4().hex
-            self._jobs[job_id] = _Job(JobSnapshot(job_id, JobState.QUEUED, time.time()), request, budget)
+            self._jobs[job_id] = _Job(JobSnapshot(job_id, JobState.QUEUED, time.time(),
+                placement=getattr(request.generation, "placement", None)), request, budget)
             self._waiting.append(job_id)
             self._condition.notify()
             return job_id
@@ -137,6 +161,31 @@ class GenerationJobManager:
         with self._condition:
             self._expire()
             return self._jobs[job_id].snapshot
+
+    def subscribe(self, job_id: str):
+        """Atomically return the current snapshot and a bounded live update queue."""
+        with self._condition:
+            self._expire()
+            job = self._jobs[job_id]
+            if len(self._subscriptions) >= 32:
+                raise QueueFullError("event connection capacity exhausted")
+            updates = queue.Queue(maxsize=32)
+            self._subscriptions.add(updates)
+            job.subscribers.add(updates)
+            return job.snapshot, updates, self._elapsed(job)
+
+    def unsubscribe(self, job_id: str, updates) -> None:
+        with self._condition:
+            self._subscriptions.discard(updates)
+            job = self._jobs.get(job_id)
+            if job is not None:
+                job.subscribers.discard(updates)
+
+    @staticmethod
+    def _elapsed(job):
+        if job.started_monotonic is None:
+            return 0.0
+        return max(0.0, (job.finished_monotonic or time.monotonic()) - job.started_monotonic)
 
     def cancel(self, job_id: str) -> bool:
         with self._condition:
@@ -170,10 +219,20 @@ class GenerationJobManager:
             if finished is not None and now - finished >= self._settings.retention_seconds:
                 del self._jobs[job_id]
 
-    @staticmethod
-    def _update(job, **changes):
+    def _update(self, job, **changes):
         from dataclasses import replace
         job.snapshot = replace(job.snapshot, **changes)
+        if "state" in changes or "progress" in changes:
+            update = ("progress" if "progress" in changes else "state", job.snapshot, self._elapsed(job))
+            for subscriber in job.subscribers:
+                try:
+                    subscriber.put_nowait(update)
+                except queue.Full:
+                    try:
+                        subscriber.get_nowait()
+                        subscriber.put_nowait(update)
+                    except queue.Empty:
+                        pass
 
     def _finish(self, job, state, termination, error=None):
         job.finished_monotonic = time.monotonic()
@@ -189,6 +248,7 @@ class GenerationJobManager:
                     return
                 job_id = self._waiting.popleft()
                 job = self._jobs[job_id]
+                job.started_monotonic = time.monotonic()
                 self._update(job, state=JobState.RUNNING, started_at=time.time())
             self._execute(job)
 
@@ -200,6 +260,19 @@ class GenerationJobManager:
         progress_reader = None
         deadline = time.monotonic() + job.budget
 
+        def finish_result(payload):
+            reason, selected, error = payload
+            if selected is not None:
+                self._update(job, selected=selected)
+            selected = job.snapshot.selected
+            if reason is TerminationReason.TARGET_REACHED:
+                self._finish(job, JobState.SUCCEEDED, JobTermination.TARGET_REACHED)
+            elif reason is TerminationReason.BUDGET_EXHAUSTED:
+                self._finish(job, JobState.SUCCEEDED if selected else JobState.UNSUCCESSFUL,
+                    JobTermination.ACCEPTABLE_FALLBACK if selected else JobTermination.BUDGET_EXHAUSTED)
+            else:
+                self._finish(job, JobState.FAILED, JobTermination.ERROR, error or "generation failed")
+
         def read_messages():
             try:
                 while True:
@@ -209,16 +282,7 @@ class GenerationJobManager:
                             if kind == "checkpoint":
                                 self._update(job, selected=payload)
                             elif kind == "finished":
-                                reason, selected, error = payload
-                                if selected is not None:
-                                    self._update(job, selected=selected)
-                                if reason is TerminationReason.TARGET_REACHED:
-                                    self._finish(job, JobState.SUCCEEDED, JobTermination.TARGET_REACHED)
-                                elif reason is TerminationReason.BUDGET_EXHAUSTED:
-                                    self._finish(job, JobState.SUCCEEDED if selected else JobState.UNSUCCESSFUL,
-                                                 JobTermination.ACCEPTABLE_FALLBACK if selected else JobTermination.BUDGET_EXHAUSTED)
-                                else:
-                                    self._finish(job, JobState.FAILED, JobTermination.ERROR, error or "generation failed")
+                                finish_result(payload)
                             elif kind == "error":
                                 self._finish(job, JobState.FAILED, JobTermination.ERROR, payload)
                     parent.send(None)
@@ -228,10 +292,17 @@ class GenerationJobManager:
         def read_progress():
             try:
                 while True:
-                    event = progress_parent.recv()
+                    message = progress_parent.recv()
+                    kind, event = message if isinstance(message, tuple) else ("progress", message)
                     with self._condition:
-                        if job.snapshot.state is JobState.RUNNING:
-                            self._update(job, progress=event, **({"geometry": event} if event.geometry is not None else {}))
+                        if job.snapshot.state is JobState.RUNNING and time.monotonic() < deadline:
+                            if kind == "progress":
+                                self._update(job, progress=event, **({"geometry": event} if event.geometry is not None else {}))
+                            elif kind == "finished":
+                                finish_result(event)
+                    if kind == "finished":
+                        parent.send(None)
+                        break
             except (EOFError, OSError):
                 pass
 

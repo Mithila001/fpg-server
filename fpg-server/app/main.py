@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.application.jobs import GenerationJobManager
 from app.configuration import load_configuration
 from app.api.routes import ApiError, router
+from app.api.events import router as events_router
 
 
 def configured_origins() -> list[str]:
@@ -44,6 +45,7 @@ app.add_middleware(
 )
 log = logging.getLogger(__name__)
 app.include_router(router)
+app.include_router(events_router)
 
 
 @app.exception_handler(ApiError)

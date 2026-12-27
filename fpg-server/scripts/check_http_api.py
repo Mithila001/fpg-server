@@ -87,6 +87,8 @@ async def main():
     assert status == 200 and config['project_units_per_meter'] == 10 and config['maximum_budget_seconds'] == 600
     status, schema = await call('GET', '/openapi.json')
     assert status == 200 and '/generation/jobs/{job_id}/result' in schema['paths']
+    assert 'text/event-stream' in schema['paths']['/generation/jobs/{job_id}/events']['get']['responses']['200']['content']
+    assert 'StreamEvent' in schema['components']['schemas']
     spatial = {"land_boundary":[{"x":0,"y":0},{"x":192,"y":256},{"x":0,"y":400},{"x":-192,"y":144}],
                "roads":[{"boundary_edge_index":0,"role":"main_entry","road_type":"main_road"}]}
     status, data = await call('POST', '/spatial/prepare', spatial)

@@ -66,7 +66,11 @@ def generate_job(request: GenerationJobRequirements, *, progress: ProgressReport
             if checkpoint is not None:
                 checkpoint(run)
         if progress:
-            progress(ProgressEvent(ProgressKind.QUALITY, number, outcome="acceptable" if acceptable else "rejected", score=score))
+            progress(ProgressEvent(ProgressKind.RUN_OUTCOME, number,
+                outcome=result.error.code.value.lower() if result.error else result.status.value))
+            quality = ("invalid" if score is None else "below_minimum" if not acceptable
+                       else "target_reached" if score >= policy.desired_score else "acceptable")
+            progress(ProgressEvent(ProgressKind.QUALITY, number, outcome=quality, score=score))
         if acceptable and score >= policy.desired_score:
             termination = TerminationReason.TARGET_REACHED
             break

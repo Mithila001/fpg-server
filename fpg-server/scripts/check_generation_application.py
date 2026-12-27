@@ -33,9 +33,11 @@ def run(results, budget=3):
 def main():
     result, events, deadlines = run([success(91)])
     assert result.termination is TerminationReason.TARGET_REACHED and result.selected.score == 91
-    assert [e.kind for e in events] == [ProgressKind.RUN_STARTED, ProgressKind.QUALITY, ProgressKind.FINISHED]
-    result, _, deadlines = run([failure(ServiceErrorCode.INFEASIBLE_REQUIREMENTS), success(79), success(90)])
+    assert [e.kind for e in events] == [ProgressKind.RUN_STARTED, ProgressKind.RUN_OUTCOME, ProgressKind.QUALITY, ProgressKind.FINISHED]
+    result, events, deadlines = run([failure(ServiceErrorCode.INFEASIBLE_REQUIREMENTS), success(79), success(90)])
     assert result.selected.score == 90 and deadlines == [3, 3, 3]
+    assert [e.outcome for e in events if e.kind is ProgressKind.QUALITY] == ['invalid', 'below_minimum', 'target_reached']
+    assert next(e.outcome for e in events if e.kind is ProgressKind.RUN_OUTCOME) == 'infeasible_requirements'
     result, _, _ = run([success(81), success(88), success(82)])
     assert result.termination is TerminationReason.BUDGET_EXHAUSTED and result.selected.score == 88
     result, _, _ = run([success(99, False), success(79), failure(ServiceErrorCode.GENERATION_TIMEOUT)])
