@@ -1,6 +1,7 @@
 ﻿import assert from "node:assert/strict";
 import { applyEvent, applyStatus, initialGeneration, terminalPhase } from "../src/generation/job-state.ts";
 import { parseEvent, parseJob, parseResult, previewPlan } from "../src/generation/job-types.ts";
+import { trafficEvaluation } from "../src/generation/traffic-evaluation.ts";
 const point=(x,y)=>({x,y});
 const boundary=[point(0,0),point(60,0),point(60,60),point(0,60)];
 const room={id:"bed-1",room_type:"bedroom",name:"Bedroom",boundary,parent_room_id:null};
@@ -24,6 +25,12 @@ const duplicateState={...state,phase:"retrieving"};assert.equal(applyEvent(dupli
 const finalRoom={...room,width:60,length:60,area:3600,area_square_metres:36,edge_lengths:[60,60,60,60]};
 const result={job_id:"job-1",termination:"acceptable_fallback",quality:"accepted",passed_critical:true,duration_seconds:12,score:84,warnings:[],floor_plan:{boundary,rooms:[{...finalRoom,name:"Selected bedroom"}],walls:[],openings:[],width:60,length:60,placement:null,project_units_per_meter:10},evaluations:[{key:"x",group:"architecture",status:"passed",score:84,contribution:1,findings:[],metrics:[],visualization:{type:"traffic",rules:[]}}]};
 assert.equal(parseResult(result,"job-1").floor_plan.rooms[0].name,"Selected bedroom");assert.equal(state.preview.rooms[0].name,"Selected earlier run");assert.deepEqual(parseResult(result,"job-1").evaluations[0].visualization,{type:"traffic",rules:[]});
+const trafficResult={...result,evaluations:[{key:"architectural_floor_traffic_quality",group:"traffic",status:"completed",score:72.5,contribution:1,findings:[],metrics:[],visualization:{type:"traffic",rules:[{rule_id:"daily",weight:1,score:72.5,routes:[{source_id:"bed-1",destination_id:"kitchen-1",distance:24,direct_distance:18,detour_ratio:1.3,score:72.5,distance_score:72.5,detour_score:72.5,points:[[0,0],[10,10]],reason:null,private_transit_ids:[]}]}],rooms:null,clearance:null,components:null,hallway_utilization:null,heatmap:{cell_size:10,cells:[[0,0,0.8]]}}}]};
+const traffic=parseResult(trafficResult,"job-1");
+assert.deepEqual(trafficEvaluation(traffic),{score:72.5,visualization:trafficResult.evaluations[0].visualization,hasRoutes:true,hasHeatmap:true});
+assert.deepEqual(parseResult({...result,evaluations:[{key:"architectural_floor_traffic_quality",group:"traffic",status:"skipped",score:null,contribution:0,findings:[],metrics:[]}]},"job-1").evaluations[0].visualization,null,"older plans without visualization remain compatible");
+assert.deepEqual(parseResult({...result,evaluations:undefined},"job-1").evaluations,[],"older plans without evaluation records remain compatible");
+assert.deepEqual(trafficEvaluation({...traffic,evaluations:[{...traffic.evaluations[0],visualization:{type:"traffic",rules:[{rule_id:"daily",weight:1,score:72,routes:[{source_id:"a",destination_id:"b",points:[[0,0],[NaN,4]]}]}]}}]}),{score:72.5,visualization:null,hasRoutes:false,hasHeatmap:false},"malformed analytical coordinates are unavailable");
 assert.throws(()=>parseResult({...result,job_id:"old-job"},"job-1"));
 assert.equal(parseEvent(envelope("geometry",{...geometry,project_units_per_meter:100}),"job-1"),null);
 console.log("Generation event and result checks passed.");

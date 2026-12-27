@@ -16,6 +16,7 @@ import { SavedResultPanel } from "../generation/SavedResultPanel";
 import { loadFixture } from "../saved-plans/fixtures";
 import { getSavedPlan, savePlan, validSavedResult } from "../saved-plans/storage";
 import type { GenerationResult } from "../generation/job-types";
+import { trafficEvaluation } from "../generation/traffic-evaluation";
 
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28, appearance:"light" };
 const setupKey="fpg:generation-setup:v1";
@@ -42,6 +43,7 @@ export default function FloorPlanWorkspacePage() {
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
   const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
   const [savedResult,setSavedResult]=useState<GenerationResult|null>(null), [savePending,setSavePending]=useState(false), [saveFeedback,setSaveFeedback]=useState<string|null>(null);
+  const [walkingRoutes,setWalkingRoutes]=useState(false), [trafficHeatmap,setTrafficHeatmap]=useState(false);
   const [fixtureLoaded,setFixtureLoaded]=useState(false);
   const savePendingRef=useRef(false), loadedPlanId=useRef<string|null>(null);
   const [roadType,setRoadType]=useState("");
@@ -129,6 +131,16 @@ export default function FloorPlanWorkspacePage() {
     else viewport.current?.setPlan(null,undefined,false,generation);
   },[job.preview,job.previewRun,job.run,job.stage,job.jobId,job.result,savedResult]);
   useEffect(()=>{
+    const result=savedResult ?? job.result;
+    if(!result){viewport.current?.setAnalyticalPresentation(null);return;}
+    const traffic=trafficEvaluation(result);
+    viewport.current?.setAnalyticalPresentation(traffic.visualization ? {
+      traffic:traffic.visualization,
+      walkingRoutes:traffic.hasRoutes && walkingRoutes,
+      heatmap:traffic.hasHeatmap && trafficHeatmap,
+    } : null);
+  },[job.result,savedResult,walkingRoutes,trafficHeatmap]);
+  useEffect(()=>{
     const active=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
     const workerStarted=job.phase==="running"||(job.phase==="cancelling"&&job.stage!==null);
     viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,selected:!!job.result||!!job.preview?.selected,preparingFinal:job.phase==="retrieving",run:job.preview?.selected?job.previewRun:job.run,stage:job.stage,elapsed:workerStarted?job.elapsed:null,budget:job.snapshot?.request.budget_seconds??1,alternative:!job.preview?.selected&&job.run!==null&&job.run>1});
@@ -142,7 +154,7 @@ export default function FloorPlanWorkspacePage() {
     void loadFixture(fixtureName,controller.signal).then(result=>{
       if(controller.signal.aborted)return;
       if(generationActiveRef.current)throw new Error("Finish the active generation before loading a fixture.");
-      setSavedResult(result);setFixtureLoaded(true);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
+      setSavedResult(result);setFixtureLoaded(true);setWalkingRoutes(false);setTrafficHeatmap(false);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
     }).catch(error=>{if(!controller.signal.aborted)setSaveFeedback(error instanceof Error?error.message:"Fixture could not be loaded.");});
     return ()=>controller.abort();
   },[fixtureName]);
@@ -156,7 +168,7 @@ export default function FloorPlanWorkspacePage() {
     void getSavedPlan(id).then(record=>{
       const result=record&&validSavedResult(record);
       if(!result)throw new Error("This saved floor plan is incompatible or unavailable.");
-      setSavedResult(result);setFixtureLoaded(false);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
+      setSavedResult(result);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
     }).catch(error=>setSaveFeedback(error instanceof Error?error.message:"Saved floor plan could not be loaded."));
   },[location.key,location.pathname,location.state,navigate,generationActive]);
   useEffect(()=>{
@@ -194,7 +206,7 @@ export default function FloorPlanWorkspacePage() {
   };
   const startGeneration=()=>{
     if(!generationRequest || generationActive)return;
-    setSavedResult(null);setFixtureLoaded(false);
+    setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);
     generation.start({request:generationRequest,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})});
   };
   const saveCurrentPlan=async()=>{
@@ -226,7 +238,7 @@ export default function FloorPlanWorkspacePage() {
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result||savedResult?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className={mode==="land"||job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">
-      {mode==="floor" ? job.phase!=="idle" && !savedResult ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={generation.reset} onSave={()=>void saveCurrentPlan()} savePending={savePending} saveFeedback={saveFeedback}/> : savedResult ? <SavedResultPanel result={savedResult} settings={settings} update={update} feedback={saveFeedback} fixture={fixtureLoaded} onReturn={()=>{setSavedResult(null);setFixtureLoaded(false);if(fixtureName!==null)navigate(location.pathname,{replace:true});}}/> : <GenerationPanel start={startGeneration} submissionError={saveFeedback ?? job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
+      {mode==="floor" ? job.phase!=="idle" && !savedResult ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={()=>{setWalkingRoutes(false);setTrafficHeatmap(false);generation.reset();}} onSave={()=>void saveCurrentPlan()} savePending={savePending} saveFeedback={saveFeedback} walkingRoutes={walkingRoutes} trafficHeatmap={trafficHeatmap} updateAnalytics={value=>{if(value.walkingRoutes!==undefined)setWalkingRoutes(value.walkingRoutes);if(value.heatmap!==undefined)setTrafficHeatmap(value.heatmap);}}/> : savedResult ? <SavedResultPanel result={savedResult} settings={settings} update={update} feedback={saveFeedback} fixture={fixtureLoaded} walkingRoutes={walkingRoutes} trafficHeatmap={trafficHeatmap} updateAnalytics={value=>{if(value.walkingRoutes!==undefined)setWalkingRoutes(value.walkingRoutes);if(value.heatmap!==undefined)setTrafficHeatmap(value.heatmap);}} onReturn={()=>{setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);generation.reset();if(fixtureName!==null)navigate(location.pathname,{replace:true});}}/> : <GenerationPanel start={startGeneration} submissionError={saveFeedback ?? job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
       : <div className="land-panel">
         <div className="panel-heading"><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2></div>
         <div className="land-scroll">

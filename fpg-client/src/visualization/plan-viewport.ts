@@ -8,8 +8,10 @@ import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometr
 import { applyVisualizationAppearance, visualizationColor, type CanvasAppearance } from "./colors";
 import { SearchVisualization, type SearchPresentation } from "../generation/search-visualization";
 import { alignCompatibleBoundary } from "./provisional-boundaries";
+import type { TrafficVisualization } from "../generation/analytics-types";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
+export interface AnalyticalPresentation { traffic: TrafficVisualization; walkingRoutes: boolean; heatmap: boolean }
 interface GenerationPlanContext {jobId:string;run:number|null;stage:string|null;selected:boolean;final:boolean}
 type PlanModel=ReturnType<typeof buildPlan>;
 interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];labelFrom:THREE.Vector3|null;labelTo:THREE.Vector3|null;labelTarget:THREE.Mesh|null;accent:THREE.Color;normal:THREE.Color;changed:boolean}
@@ -55,6 +57,7 @@ export class PlanViewport {
   private locked = false;
   private dragging: number | null = null;
   private callbacks: { selectVertex: (index: number) => void; moveVertex: (index: number, point: Point) => void; edge: (index: number | null, commit: boolean) => void } | null = null;
+  private analyticalPresentation: AnalyticalPresentation | null = null;
 
   constructor(container: HTMLElement, plan: FloorPlan, settings: ViewSettings) {
     this.container = container; this.plan = plan; this.settings = settings; this.presentation = settings.mode === "3d" ? 1 : 0;
@@ -178,6 +181,8 @@ export class PlanViewport {
     if(this.search){this.scene.remove(this.search.group);this.search.dispose();this.search=null;}
     this.applyVisibility(); this.render();
   }
+  setAnalyticalPresentation(value: AnalyticalPresentation | null) { this.analyticalPresentation = value; }
+  getAnalyticalPresentation() { return this.analyticalPresentation; }
   setLand(view: LandView, roadPicking: boolean, locked: boolean, callbacks: NonNullable<PlanViewport["callbacks"]>, appearance?: CanvasAppearance) {
     this.landView = view; this.roadPicking = roadPicking; this.locked = locked; this.callbacks = callbacks;
     // ponytail: rebuilding land annotations is bounded by 100 vertices; update changed objects in place if larger parcels make dragging slow.
@@ -322,7 +327,7 @@ export class PlanViewport {
     const sameRun=!!this.model&&sameIdentity&&!generation.selected&&this.provisional===provisional;
     const openingsMatch=!!this.plan&&JSON.stringify(this.plan.openings)===JSON.stringify(plan.openings);
     const sameRooms=!!this.model&&this.model.roomVisuals.size===next.roomVisuals.size&&[...this.model.roomVisuals.keys()].every(id=>next.roomVisuals.has(id));
-    let roomMorphs:RoomMorph[]=[];let compatible=sameRun&&sameRooms&&openingsMatch;
+    const roomMorphs:RoomMorph[]=[];let compatible=sameRun&&sameRooms&&openingsMatch;
     if(compatible&&this.model){const limit=Math.hypot(...(this.envelopeBoundary?.length?[Math.max(...this.envelopeBoundary.map(p=>p.x))-Math.min(...this.envelopeBoundary.map(p=>p.x)),Math.max(...this.envelopeBoundary.map(p=>p.y))-Math.min(...this.envelopeBoundary.map(p=>p.y))]:[this.span,this.span]));for(const [id,current] of this.model.roomVisuals){const target=next.roomVisuals.get(id)!;const aligned=target.type===current.type&&!!target.label===!!current.label?alignCompatibleBoundary(current.boundary,target.boundary,limit):null;if(!aligned){compatible=false;break;}const from=current.boundary.map(point=>({...point})),labelFrom=current.label?.position.clone()??null,labelTo=target.label?.position.clone()??null;roomMorphs.push({visual:current,from,current:from.map(point=>({...point})),to:aligned,labelFrom,labelTo,labelTarget:null,accent:new THREE.Color(visualizationColor("generation-strong",this.settings.appearance)),normal:new THREE.Color(visualizationColor("plan-provisional",this.settings.appearance)),changed:current.boundary.some((point,i)=>point.x!==aligned[i].x||point.y!==aligned[i].y)});}}
     this.planKey=key;this.modelJobId=generation.jobId;this.modelRun=generation.run;this.provisional=provisional;
     if(generation.final){

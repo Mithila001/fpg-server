@@ -55,14 +55,15 @@ export function parseEvent(v:unknown,jobId:string):StreamEvent|null {
   return v as unknown as StreamEvent;
 }
 export function parseResult(v:unknown,jobId:string):GenerationResult {
-  if(!obj(v)||v.job_id!==jobId||!terms.includes(v.termination as Termination)||v.quality!=="accepted"||v.passed_critical!==true||!finite(v.duration_seconds)||!finite(v.score)||!list(v.warnings,text)||!Array.isArray(v.evaluations)||!obj(v.floor_plan)) throw new Error("The server returned an invalid generation result.");
+  if(!obj(v)||v.job_id!==jobId||!terms.includes(v.termination as Termination)||v.quality!=="accepted"||v.passed_critical!==true||!finite(v.duration_seconds)||!finite(v.score)||!list(v.warnings,text)||(v.evaluations!==undefined&&!Array.isArray(v.evaluations))||!obj(v.floor_plan)) throw new Error("The server returned an invalid generation result.");
   const p=v.floor_plan;
   const finalRoom=(v:unknown)=>room(v)&&obj(v)&&nullableText(v.parent_room_id)&&finite(v.width)&&finite(v.length)&&finite(v.area)&&finite(v.area_square_metres)&&list(v.edge_lengths,finite);
   const finalWall=(v:unknown)=>wall(v)&&obj(v)&&finite(v.length)&&nullableText(v.exterior_side);
   const metric=(v:unknown)=>obj(v)&&text(v.name)&&(v.value===null||finite(v.value))&&nullableText(v.unit);
   const finding=(v:unknown)=>obj(v)&&text(v.code)&&text(v.message)&&text(v.severity)&&list(v.subject_ids,text)&&list(v.metrics,metric);
-  const evaluation=(v:unknown)=>obj(v)&&text(v.key)&&text(v.group)&&text(v.status)&&(v.score===null||finite(v.score))&&finite(v.contribution)&&list(v.findings,finding)&&list(v.metrics,metric)&&(v.visualization===null||(obj(v.visualization) && ["traffic","privacy","ventilation"].includes(v.visualization.type as string)));
-  if(p.project_units_per_meter!==10||!polygon(p.boundary)||!list(p.rooms,finalRoom)||!list(p.walls,finalWall)||!list(p.openings,opening)||!finite(p.width)||p.width<=0||!finite(p.length)||p.length<=0||!placement(p.placement)||!list(v.evaluations,evaluation)) throw new Error("The server returned invalid floor-plan geometry or evaluation data.");
-  return v as unknown as GenerationResult;
+  const evaluation=(value:unknown)=>obj(value)&&text(value.key)&&text(value.group)&&text(value.status)&&(value.score===null||finite(value.score))&&finite(value.contribution)&&list(value.findings,finding)&&list(value.metrics,metric)&&(value.visualization===undefined||value.visualization===null||(obj(value.visualization) && ["traffic","privacy","ventilation"].includes(value.visualization.type as string)));
+  const evaluations=(v.evaluations??[]) as unknown[];
+  if(p.project_units_per_meter!==10||!polygon(p.boundary)||!list(p.rooms,finalRoom)||!list(p.walls,finalWall)||!list(p.openings,opening)||!finite(p.width)||p.width<=0||!finite(p.length)||p.length<=0||!placement(p.placement)||!list(evaluations,evaluation)) throw new Error("The server returned invalid floor-plan geometry or evaluation data.");
+  return {...v,evaluations:evaluations.map(item=>{const value=item as Record<string,unknown>;return {...value,visualization:value.visualization??null};})} as unknown as GenerationResult;
 }
 export function previewPlan(payload:GeometryPayload):FloorPlan { return {boundary:payload.boundary,rooms:payload.rooms,walls:[] as Wall[],openings:payload.openings,project_units_per_meter:10}; }

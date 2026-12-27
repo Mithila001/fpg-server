@@ -268,6 +268,13 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .panel-heading > p:last-child { color: var(--text-muted); font-size: 12px; line-height: 1.5; margin: 9px 0 0; }
 .settings-group { border: 0; margin: 0; padding: 15px 0 4px; }
 .settings-group legend { color: var(--text-secondary); font-size: 12px; font-weight: 650; padding: 0; }
+.evaluation-group { margin-top: 10px; }
+.evaluation-score { padding: 10px 0 4px; color: var(--text-secondary); font-size: 12px; }
+.evaluation-score > div:first-child { display: flex; justify-content: space-between; gap: 12px; }
+.evaluation-score strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.evaluation-track { height: 5px; margin-top: 9px; overflow: hidden; border-radius: 3px; background: var(--surface-subtle); }
+.evaluation-track span { display: block; height: 100%; border-radius: inherit; background: var(--action-primary); }
+.evaluation-hint { margin: -5px 0 6px; font-size: 11px; }
 .setting-row { display: flex; justify-content: space-between; align-items: center; padding: 11px 0; color: var(--text-secondary); font-size: 13px; }
 .setting-row input, .setting-field input { accent-color: var(--action-primary); }
 .setting-field { display: block; margin: 14px 0 20px; color: var(--text-secondary); font-size: 13px; }
