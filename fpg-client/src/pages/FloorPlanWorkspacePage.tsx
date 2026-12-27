@@ -13,6 +13,7 @@ import { GenerationPanel, type Dimensions } from "../generation/GenerationPanel"
 import { buildGenerationRequest, fromMeters, isPreparedCurrent, type GenerationRequest, type RoomSelection } from "../generation/requirements";
 
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28 };
+const setupKey="fpg:generation-setup:v1";
 const label = (value: string) => value.replaceAll("_", " ").replace(/^./, s => s.toUpperCase());
 
 export default function FloorPlanWorkspacePage() {
@@ -20,13 +21,15 @@ export default function FloorPlanWorkspacePage() {
   const [settings,setSettings]=useState(initialSettings), [mode,setMode]=useState<"land"|"floor">("land");
   const [land,dispatch]=useReducer(landReducer,initialState);
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
-  const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false), [showContext,setShowContext]=useState(true);
+  const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
   const [roadType,setRoadType]=useState(""), [roadRole,setRoadRole]=useState("");
   const [approach,setApproach]=useState<"direct"|"prepared">("direct");
   const [directDimensions,setDirectDimensions]=useState<Dimensions>({width:"12",length:"10"});
   const [preparedDimensions,setPreparedDimensions]=useState<Dimensions>({width:"",length:""});
   const [prepared,setPrepared]=useState<{doc:LandDocument;result:SpatialResult}|null>(null);
   const [rooms,setRooms]=useState<RoomSelection[]|null>(null), [ratio,setRatio]=useState(""), [numericRatio,setNumericRatio]=useState(""), [budget,setBudget]=useState("");
+  const restored=useRef(false);
+  const [setupReady,setSetupReady]=useState(false);
   const generation=useGeneration(snapshot=>{
     const req=snapshot.request;
     const grouped=new Map<string,RoomSelection>();
@@ -55,10 +58,30 @@ export default function FloorPlanWorkspacePage() {
   },[configAttempt]);
   useEffect(()=>{
     if(!config) return;
+    if(!restored.current) {
+      restored.current=true;
+      try {
+        const value=JSON.parse(sessionStorage.getItem(setupKey) ?? "null") as Partial<{approach:"direct"|"prepared";directDimensions:Dimensions;preparedDimensions:Dimensions;rooms:RoomSelection[];ratio:string;numericRatio:string;budget:string;grid:boolean;projection:"orthographic"|"perspective"}>|null;
+        if(value) {
+          if(value.approach==="direct"||value.approach==="prepared") setApproach(value.approach);
+          const dimensions=(candidate:unknown,fallback:Dimensions):Dimensions=>candidate&&typeof candidate==="object"&&typeof (candidate as Dimensions).width==="string"&&typeof (candidate as Dimensions).length==="string"&&(fromMeters((candidate as Dimensions).width)!==null||!(candidate as Dimensions).width.trim())&&(fromMeters((candidate as Dimensions).length)!==null||!(candidate as Dimensions).length.trim())?candidate as Dimensions:fallback;
+          if(value.directDimensions)setDirectDimensions(dimensions(value.directDimensions,{width:"12",length:"10"}));
+          if(value.preparedDimensions)setPreparedDimensions(dimensions(value.preparedDimensions,{width:"",length:""}));
+          const validRooms=Array.isArray(value.rooms)&&value.rooms.every(room=>{const type=config.room_types.find(item=>item.room_type===room.room_type);return !!type&&Number.isInteger(room.count)&&room.count>=type.minimum&&room.count<=type.maximum&&(!room.size||type.sizes.some(size=>size.size===room.size));});
+          if(validRooms)setRooms(value.rooms!);
+          if(typeof value.ratio==="string"&&config.aspect_ratios.includes(value.ratio))setRatio(value.ratio);
+          if(typeof value.numericRatio==="string"&&Number.isFinite(Number(value.numericRatio))&&config.aspect_ratio_values.some(item=>Math.abs(item-Number(value.numericRatio))<=1e-6))setNumericRatio(value.numericRatio);
+          if(typeof value.budget==="string"&&Number.isFinite(Number(value.budget))&&Number(value.budget)>0&&Number(value.budget)<=Math.min(600,config.maximum_budget_seconds))setBudget(value.budget);
+          if(typeof value.grid==="boolean"||value.projection==="orthographic"||value.projection==="perspective")setSettings(current=>({...current,...(typeof value.grid==="boolean"?{grid:value.grid}:{}),...(value.projection==="orthographic"||value.projection==="perspective"?{projection:value.projection}:{})}));
+        }
+      } catch { try {sessionStorage.removeItem(setupKey);} catch { /* Session storage may be unavailable. */ } }
+    }
     setRooms(current=>current ?? config.room_types.map(type=>({room_type:type.room_type,count:type.minimum,size:null})));
     setRatio(current=>current || config.aspect_ratios[0]);
     setBudget(current=>current || String(config.default_budget_seconds));
+    setSetupReady(true);
   },[config]);
+  useEffect(()=>{if(!setupReady)return;try{sessionStorage.setItem(setupKey,JSON.stringify({approach,directDimensions,preparedDimensions,rooms,ratio,numericRatio,budget,grid:settings.grid,projection:settings.projection}));}catch{/* Session storage is optional. */}},[setupReady,approach,directDimensions,preparedDimensions,rooms,ratio,numericRatio,budget,settings.grid,settings.projection]);
   const preparedValid=isPreparedCurrent(prepared,land.doc,land.result);
   const dimensions=approach==="direct"?directDimensions:preparedDimensions;
   const width=fromMeters(dimensions.width), length=fromMeters(dimensions.length);
@@ -70,13 +93,13 @@ export default function FloorPlanWorkspacePage() {
     catch(error) { generationError=error instanceof Error?error.message:"Configuration is invalid."; }
   }
   useEffect(()=>{
-    const view=submitted ? {width:submitted.request.floor_limits.max_width,length:submitted.request.floor_limits.max_length,...(submitted.context?{context:submitted.context,showContext}:{})} : envelopeValid && width!==null && length!==null ? {width,length,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})}:null;
+    const view=submitted ? {width:submitted.request.floor_limits.max_width,length:submitted.request.floor_limits.max_length} : envelopeValid && width!==null && length!==null ? {width,length}:null;
     viewport.current?.setEnvelope(view);
-  },[approach,envelopeValid,width,length,prepared,preparedValid,submitted,showContext]);
+  },[approach,envelopeValid,width,length,prepared,preparedValid,submitted]);
   useEffect(()=>{
     const final=job.result?.floor_plan;
-    if(final) viewport.current?.setPlan(final,final.placement);
-    else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview),job.preview.placement);
+    if(final) viewport.current?.setPlan(final);
+    else if(job.preview) viewport.current?.setPlan(previewPlan(job.preview));
     else viewport.current?.setPlan(null);
   },[job.preview,job.result]);
   useEffect(()=>{
@@ -123,8 +146,8 @@ export default function FloorPlanWorkspacePage() {
       </div>
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Select an edge, then attach the road in the panel":"Drag a vertex to edit - drag empty space to pan"):job.result?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
-    <aside className="workspace-panel" aria-labelledby="properties-title">
-      {mode==="floor" ? job.phase!=="idle" ? <JobPanel showContext={showContext} setShowContext={setShowContext} state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={generation.reset}/> : <GenerationPanel start={startGeneration} submissionError={job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
+    <aside className={mode==="floor"&&job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">
+      {mode==="floor" ? job.phase!=="idle" ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={generation.reset}/> : <GenerationPanel start={startGeneration} submissionError={job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
       : <><div className="panel-heading"><p className="eyebrow">Land</p><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2><p>{land.review?"Prepared spaces from the server.":"Shape the parcel and attach its entry road."}</p></div>
         {!config && <div className="land-message" role={configError?"alert":"status"}>{configError ?? "Loading spatial configuration…"}{configError && <button type="button" className="secondary-button" onClick={()=>setConfigAttempt(n=>n+1)}>Retry</button>}</div>}
         {land.review && land.result ? <><dl className="summary-list"><div><dt>Land area</dt><dd>{(area(land.doc.boundary)/100).toFixed(1)} m²</dd></div><div><dt>Buildable area</dt><dd>{(area(land.result.buildable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Usable area</dt><dd>{(area(land.result.usable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Available width</dt><dd>{(land.result.floor_width/10).toFixed(1)} m</dd></div><div><dt>Available length</dt><dd>{(land.result.floor_length/10).toFixed(1)} m</dd></div><div><dt>Width alignment</dt><dd>{label(land.result.floor_width_alignment)}</dd></div></dl><p className="land-hint">Setback distances are not included in the server response. The buildable boundary is shown on the plan.</p><div className="button-row"><button type="button" className="primary-button" disabled={generationActive} onClick={()=>{if(land.result){setPrepared({doc:land.doc,result:land.result});setPreparedDimensions({width:String(land.result.floor_width/10),length:String(land.result.floor_length/10)});setApproach("prepared");setMode("floor");}}}>Use prepared space</button><button type="button" className="secondary-button" disabled={generationActive} onClick={()=>dispatch({type:"edit"})}>Return to land editing</button></div></>

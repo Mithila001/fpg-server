@@ -1,19 +1,20 @@
 import * as THREE from "three";
-import { buildLand } from "../land/land-geometry";
-import type { LandDocument } from "../land/geometry";
-import type { SpatialResult } from "../land/api";
 import { label, line } from "../visualization/plan-geometry";
 import { envelopePoints } from "./requirements";
 
-export interface EnvelopeView { width: number; length: number; context?: { doc: LandDocument; result: SpatialResult }; showContext?: boolean }
+export interface EnvelopeView { width: number; length: number }
 export function buildEnvelope(view: EnvelopeView) {
-  const {width,length,context}=view, points=envelopePoints(width,length,context?.result.placement);
-  const group=context && view.showContext!==false ? buildLand({doc:context.doc,selectedVertex:null,selectedEdge:null,previewEdge:null,result:context.result,editing:false,suppressSummary:true}) : new THREE.Group();
+  const {width,length}=view, points=envelopePoints(width,length);
+  const group=new THREE.Group();
   const shape=new THREE.Shape(); points.forEach((p,i)=>i?shape.lineTo(p.x,-p.y):shape.moveTo(p.x,-p.y)); shape.closePath();
-  const mesh=new THREE.Mesh(new THREE.ShapeGeometry(shape),new THREE.MeshBasicMaterial({color:0x6fa38c,transparent:true,opacity:context?.result?.usable_boundary ? .50 : .65,side:THREE.DoubleSide,depthWrite:false}));
+  const mesh=new THREE.Mesh(new THREE.ShapeGeometry(shape),new THREE.MeshBasicMaterial({color:0x6fa38c,transparent:true,opacity:.65,side:THREE.DoubleSide,depthWrite:false}));
   mesh.rotation.x=-Math.PI/2; mesh.position.y=.25; mesh.userData.envelopeFill=true; group.add(mesh);
   const vectors=points.map(p=>new THREE.Vector3(p.x,.7,p.y)); group.add(line([...vectors,vectors[0]],0x245d4c));
-  const center=points.reduce((s,p)=>({x:s.x+p.x/4,y:s.y+p.y/4}),{x:0,y:0});
-  const caption=label(`Floor envelope  ${(width/10).toFixed(1)} x ${(length/10).toFixed(1)} m`,center.x,center.y,1,2.8); caption.userData.envelopeLabel=true; group.add(caption);
-  return {group, boundary: context && view.showContext!==false ? context.doc.boundary : points};
+  const widthLine=line([new THREE.Vector3(0,.7,-5),new THREE.Vector3(width,.7,-5)],0x60746f);
+  const lengthLine=line([new THREE.Vector3(width+5,.7,0),new THREE.Vector3(width+5,.7,length)],0x60746f);
+  const widthLabel=label(`Width  ${(width/10).toFixed(1)} m`,width/2,-8,1,2.5);
+  const lengthLabel=label(`Length  ${(length/10).toFixed(1)} m`,width+9,length/2,1,2.5);
+  widthLabel.userData.envelopeLabel=true; lengthLabel.userData.envelopeLabel=true;
+  group.add(widthLine,lengthLine,widthLabel,lengthLabel);
+  return {group, boundary:points};
 }

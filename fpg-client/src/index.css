@@ -37,6 +37,13 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .workspace { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .workspace-viewport { flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; background: #f2f5f3; }
 .workspace-panel { flex: 0 0 320px; min-width: 0; overflow-y: auto; background: #fff; border-left: 1px solid #dfe7e4; padding: 28px 24px; }
+.workspace-panel-fixed { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.workspace-panel.workspace-panel-fixed { padding: 0; }
+.generation-panel { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.generation-panel .panel-heading { flex: none; padding: 20px 20px 14px; }
+.generation-panel .generation-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 12px; }
+.generation-footer { flex: none; padding: 12px 20px 16px; border-top: 1px solid #e8eeeb; background: #fff; }
+.generation-footer .primary-button { margin: 0; }
 .panel-heading { padding-bottom: 22px; border-bottom: 1px solid #e8eeeb; }
 .panel-heading h2 { margin: 8px 0 0; font-size: 18px; letter-spacing: -.02em; }
 @media (max-width: 700px) { .navigation { padding: 0 18px; } .home-inner { width: calc(100% - 40px); } .details-grid { grid-template-columns: 1fr; gap: 32px; } .workspace { flex-direction: column; } .workspace-viewport { flex: 1 1 55%; } .workspace-panel { flex: 0 1 38%; min-height: 120px; border-left: 0; border-top: 1px solid #dfe7e4; padding: 20px; } }
@@ -52,13 +59,25 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .viewport-caption span { padding: 0 4px; }
 .viewport-error { position: absolute; inset: 45% 20px auto; text-align: center; color: #8b4d45; font-size: 13px; }
 .panel-heading > p:last-child { color: #82928c; font-size: 12px; line-height: 1.5; margin: 9px 0 0; }
-.settings-group { border: 0; margin: 0; padding: 26px 0 6px; }
+.settings-group { border: 0; margin: 0; padding: 15px 0 4px; }
 .settings-group legend { color: #7c9087; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 0; }
 .setting-row { display: flex; justify-content: space-between; align-items: center; padding: 11px 0; color: #425a51; font-size: 13px; }
 .setting-row input, .setting-field input { accent-color: #356d5f; }
 .setting-field { display: block; margin: 14px 0 20px; color: #425a51; font-size: 13px; }
 .setting-field span { float: right; color: #7c9087; }
 .setting-field select, .setting-field input { display: block; width: 100%; margin-top: 10px; }
+.compact-select { width: 100%; margin-top: 7px; border: 1px solid #dce6e1; border-radius: 5px; padding: 9px; background: white; color: #425a51; font: inherit; }
+.approach-tabs { display: grid; grid-template-columns: 1fr 1fr; margin-top: 14px; padding: 3px; border: 1px solid #dce6e1; border-radius: 7px; background: #f4f7f5; }
+.approach-tabs button { border: 0; border-radius: 5px; padding: 8px; background: transparent; color: #5d756a; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.approach-tabs button[aria-pressed="true"] { background: #fff; color: #24594d; box-shadow: 0 1px 3px #1c3c301a; }
+.approach-tabs button:focus-visible, .inline-button:focus-visible { outline: 2px solid #477f7a; outline-offset: 2px; }
+.inline-button { border: 0; padding: 0; background: none; color: #24594d; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.room-summary { margin: 4px 0 8px; }
+.room-summary > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #edf1ef; color: #425a51; font-size: 12px; }
+.room-summary strong { color: #24594d; }
+.room-summary p { margin: 6px 0; color: #71817d; font-size: 12px; }
+.display-settings .setting-row { padding: 3px 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .setting-field select { border: 1px solid #dce6e1; border-radius: 5px; padding: 9px; background: white; color: #425a51; font: inherit; }
 .land-form { border: 0; margin: 0; padding: 0; min-width: 0; }
 .land-form:disabled { opacity: .65; }
