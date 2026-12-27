@@ -7,13 +7,13 @@
 [![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 ![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-FPG App is an early-stage project for residential floor-plan planning. The client provides an overview and workspace layout foundation; editing and generation are pending. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; client integration remains pending.
+FPG App is an early-stage project for residential floor-plan planning. The client provides an overview and a workspace for inspecting a sample floor plan in 2D and 3D; editing and generation are pending. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; client integration remains pending.
 
 The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
 ## What it does
 
-- Explore the browser workspace layout; land and room planning are planned.
+- Inspect a sample floor plan in the 2D and 3D workspace; land and room planning are planned.
 - The HTTP backend provides spatial preparation, generation jobs, configuration discovery, health and readiness.
 
 ## How it works
@@ -24,7 +24,7 @@ The former computational pipeline was removed as part of the backend reset. The 
 
 | Component | Responsibility |
 | --- | --- |
-| [FPG Client](fpg-client/README.md) | Browser overview and workspace layout foundation. React, TypeScript, Vite and Tailwind CSS. |
+| [FPG Client](fpg-client/README.md) | Browser overview and sample-plan visualization. React, TypeScript, Vite, Tailwind CSS and Three.js. |
 | [FPG Server](fpg-server/README.md) | FastAPI host with spatial preparation and background generation APIs backed by Core 0.3.0. |
 | [FPG Core](https://github.com/Mithila001/fpg-core) | Independent Python package providing computational algorithms and domain contracts. |
 
