@@ -16,7 +16,7 @@ from fpg_core.floor_plan_preprocessing.contracts import (
     PreparedGenerationInput,
     RequestedRoom,
 )
-from fpg_core.floor_plan_openings.config import FloorPlanOpeningsConfig
+from fpg_core.floor_plan_openings.config import FloorPlanOpeningsConfig, SolverConfig as OpeningSolverConfig
 from fpg_core.floor_plan_openings.contracts import OpeningGenerationExecution
 from fpg_core.floor_plan_post_processing.config import FloorPlanPostProcessingConfig
 from fpg_core.floor_plan_post_processing.contracts import PostProcessingExecution
@@ -56,7 +56,7 @@ class GenerationStageRecord:
     duration_seconds: float
     outcome: str
     seed: int | None = None
-    solver_configuration: object | None = None
+    solver_configuration: FloorPlanSolverConfig | OpeningSolverConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)

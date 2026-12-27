@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import tomllib
 from dataclasses import dataclass
 from importlib.resources import files
@@ -39,10 +40,28 @@ class ExecutionConfiguration:
 
 
 @dataclass(frozen=True, slots=True)
+class GenerationPolicyConfiguration:
+    default_budget_seconds: float = 120
+    maximum_budget_seconds: float = 600
+    minimum_score: float = 80
+    desired_score: float = 90
+
+    def __post_init__(self) -> None:
+        values = (self.default_budget_seconds, self.maximum_budget_seconds, self.minimum_score, self.desired_score)
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in values):
+            raise ValueError("generation policy values must be finite numbers")
+        if not 0 < self.default_budget_seconds <= self.maximum_budget_seconds <= 600:
+            raise ValueError("generation budgets must be positive and at most 600 seconds")
+        if not 0 <= self.minimum_score <= self.desired_score <= 100:
+            raise ValueError("generation score thresholds must be ordered within 0..100")
+
+
+@dataclass(frozen=True, slots=True)
 class ServerConfiguration:
     spatial: SpatialConfiguration
     computational: FpgCoreConfig
     execution: ExecutionConfiguration
+    generation_policy: GenerationPolicyConfiguration = GenerationPolicyConfiguration()
 
 
 def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> None:
@@ -151,4 +170,4 @@ def load_configuration(path: str | Path | None = None) -> ServerConfiguration:
         raise ValueError("hallway_selection must be solver_selected")
     if execution.seeding != "random_per_generation_request":
         raise ValueError("seeding must be random_per_generation_request")
-    return ServerConfiguration(spatial, computational, execution)
+    return ServerConfiguration(spatial, computational, execution, GenerationPolicyConfiguration(**raw.get("generation_policy", {})))

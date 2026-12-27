@@ -34,3 +34,5 @@ Run `docker compose up --build` to build and start the API container. No databas
 See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current transitional state.
 
 See [Python services](docs/SERVICES.md) for direct caller contracts, configuration, execution policy, result semantics and verification commands.
+
+For multi-run generation, call `app.application.generation.generate_job` with `GenerationJobRequirements(generation=..., budget_seconds=...)`. The optional callback receives typed progress events with independent geometry snapshots. The result contains all run outcomes, the effective policy and the highest-scoring acceptable selection, if any. A budget-expired result can therefore have a selection; inspect `selected` as well as `termination`. Configuration and invalid budget errors are raised. Non-retryable computational errors terminate the job and are available in the last run result. Deadlines are cooperative, so synchronous Core calls can exceed the budget. Run `python -m scripts.check_generation_application` for simulated orchestration checks.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import copy
 import logging
 import math
 import tomllib
@@ -75,6 +76,7 @@ from fpg_core.floor_plan_scoring.evaluators.natural_ventilation import (
 )
 
 from app.configuration import ExecutionConfiguration, load_configuration
+from app.application.contracts import ProgressEvent, ProgressKind, ProgressReporter
 from app.services.contracts import (
     ServiceError,
     ServiceErrorCode,
@@ -103,6 +105,8 @@ class _GenerationContext:
     base_seed: int
     request: FloorPlanGenerationInput
     deadline: float | None = None
+    progress: ProgressReporter | None = None
+    run_number: int = 0
     effective_configuration: EffectiveGenerationConfiguration | None = None
     preprocessing_execution: PreprocessingExecution | None = None
     active_specification: FloorPlanGenerationSpec | None = None
@@ -119,6 +123,13 @@ class _GenerationContext:
     warnings: list[str] = field(default_factory=list)
     solver_invocations: int = 0
     stage: str = "request_validation"
+
+
+def _emit(context: _GenerationContext, kind: ProgressKind, *, number: int | None = None,
+          outcome: str | None = None, geometry: FloorPlan | None = None) -> None:
+    if context.progress is not None:
+        context.progress(ProgressEvent(kind, context.run_number, number, outcome,
+                                       geometry=copy.deepcopy(geometry)))
 
 
 def _next_seed(context: _GenerationContext) -> int:
@@ -204,7 +215,8 @@ def _failure(
     context: _GenerationContext,
     error: ServiceError,
 ) -> ServiceResult[GenerationResult]:
-    if (context.deadline is not None and error.code is not ServiceErrorCode.GENERATION_TIMEOUT
+    if (context.deadline is not None and error.code not in (ServiceErrorCode.GENERATION_TIMEOUT, ServiceErrorCode.INTERNAL_ERROR,
+                               ServiceErrorCode.INVALID_CONFIGURATION, ServiceErrorCode.INVALID_INPUT)
             and time.monotonic() >= context.deadline):
         error = ServiceError(ServiceErrorCode.GENERATION_TIMEOUT,
             "The shared generation deadline expired during " + (error.stage or "generation") + ".",
@@ -361,6 +373,8 @@ def _valid_placement(placement: object) -> bool:
 
 def prepare_and_generate(
     request: FloorPlanGenerationInput,
+    *, deadline: float | None = None, progress: ProgressReporter | None = None,
+    run_number: int = 0, base_seed: int | None = None,
 ) -> ServiceResult[GenerationResult]:
     """Preprocess, solve directly, and refine under one cooperative deadline.
 
@@ -370,8 +384,8 @@ def prepare_and_generate(
     started_at = time.monotonic()
     context = _GenerationContext(
         started_at=started_at,
-        base_seed=secrets.randbelow(_MAX_CORE_SEED) + 1,
-        request=request,
+        base_seed=base_seed if base_seed is not None else secrets.randbelow(_MAX_CORE_SEED) + 1,
+        request=request, deadline=deadline, progress=progress, run_number=run_number,
     )
     try:
         return _run_generation(context)
@@ -410,7 +424,7 @@ def _prepare_generation(context: _GenerationContext) -> ServiceResult[Generation
     configuration_started = time.monotonic()
     try:
         server_config = load_configuration()
-        context.deadline = started_at + server_config.execution.total_time_budget_seconds
+        context.deadline = context.deadline if context.deadline is not None else started_at + server_config.execution.total_time_budget_seconds
         effective = _effective_configuration(
             server_config.computational.preprocessing,
             server_config.computational.floor_plan_solver.initial,
@@ -444,6 +458,7 @@ def _prepare_generation(context: _GenerationContext) -> ServiceResult[Generation
     if _remaining(context) <= 0:
         return _timeout(context, "configuration", "The generation deadline expired during configuration.")
 
+    _emit(context, ProgressKind.PREPROCESSING, outcome="started")
     context.stage = "requirements_preprocessing"
     prep_started = time.monotonic()
     if context.deadline is None or prep_started >= context.deadline:
@@ -513,6 +528,7 @@ def _prepare_generation(context: _GenerationContext) -> ServiceResult[Generation
         GenerationStageRecord("requirements_preprocessing", prep_duration, "completed")
     )
     context.latest_completed_stage = "requirements_preprocessing"
+    _emit(context, ProgressKind.PREPROCESSING, outcome="completed")
     if _remaining(context) <= 0:
         return _timeout(context, "requirements_preprocessing", "The shared generation deadline expired during requirements preprocessing.")
 
@@ -525,6 +541,7 @@ def _solve_initial(context: _GenerationContext) -> ServiceResult[GenerationResul
     context.stage = "initial_solving"
     initial_result = None
     for attempt_number in range(1, effective.execution.maximum_initial_solving_attempts + 1):
+        _emit(context, ProgressKind.SOLVER_ATTEMPT, number=attempt_number, outcome="started")
         remaining = _remaining(context)
         if remaining <= 0:
             return _timeout(context, "initial_solving", "The shared generation deadline expired before another initial solve.")
@@ -579,6 +596,7 @@ def _solve_initial(context: _GenerationContext) -> ServiceResult[GenerationResul
                 solver_config,
             )
         )
+        _emit(context, ProgressKind.SOLVER_ATTEMPT, number=attempt_number, outcome=execution.result.status.value)
         if execution.result.status.has_solution != (execution.result.floor_plan is not None):
             return _invalid_solver_result(context, "initial_solving")
         if execution.result.solved:
@@ -587,6 +605,7 @@ def _solve_initial(context: _GenerationContext) -> ServiceResult[GenerationResul
             context.latest_geometry = execution.result.floor_plan
             context.final_available_geometry = execution.result.floor_plan
             context.latest_completed_stage = "initial_solving"
+            _emit(context, ProgressKind.INITIAL_GEOMETRY, geometry=execution.result.floor_plan)
             try:
                 context.active_specification = active_specification(
                     preprocessing.result.generation_spec, execution.result.floor_plan
@@ -639,6 +658,7 @@ def _refine_generation(context: _GenerationContext) -> ServiceResult[GenerationR
     assert effective is not None
     context.stage = "refinement"
     for round_number in range(1, effective.execution.maximum_refinement_rounds + 1):
+        _emit(context, ProgressKind.REFINEMENT, number=round_number, outcome="started")
         remaining = _remaining(context)
         if remaining <= 0:
             return _timeout(context, "refinement", "The shared generation deadline expired before refinement.")
@@ -705,6 +725,7 @@ def _refine_generation(context: _GenerationContext) -> ServiceResult[GenerationR
                 solver_config,
             )
         )
+        _emit(context, ProgressKind.REFINEMENT, number=round_number, outcome=execution.result.status.value)
         if execution.result.status.has_solution != (execution.result.floor_plan is not None):
             return _invalid_solver_result(context, "refinement")
         if execution.result.solved:
@@ -719,6 +740,7 @@ def _refine_generation(context: _GenerationContext) -> ServiceResult[GenerationR
             context.active_specification = specification
             context.latest_completed_stage = "refinement"
             context.refinement_rounds[-1] = replace(context.refinement_rounds[-1], accepted=True)
+            _emit(context, ProgressKind.REFINED_GEOMETRY, number=round_number, geometry=context.latest_geometry)
         else:
             context.warnings.append(
                 f"Refinement round {round_number} returned {execution.result.status.value}; the latest successful geometry was retained."
@@ -810,6 +832,7 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
         )
     context.final_available_geometry = post_result.floor_plan
     context.latest_completed_stage = "post_processing"
+    _emit(context, ProgressKind.POST_PROCESSED_GEOMETRY, geometry=context.final_available_geometry)
     if _remaining(context) <= 0:
         return _timeout(context, "post_processing", "The shared generation deadline expired after post-processing.")
 
@@ -914,6 +937,7 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
         )
     context.final_available_geometry = opening_result.floor_plan
     context.latest_completed_stage = "opening_generation"
+    _emit(context, ProgressKind.OPENINGS_GEOMETRY, geometry=context.final_available_geometry)
     if _remaining(context) <= 0:
         return _timeout(context, "opening_generation", "The shared generation deadline expired after opening generation.")
 
@@ -972,6 +996,7 @@ def _complete_generation(context: _GenerationContext) -> ServiceResult[Generatio
                 exception=exc,
             ),
         )
+    _emit(context, ProgressKind.EVALUATION, outcome="completed")
     context.architectural_evaluation = evaluation_execution
     score_result = evaluation_execution.result
     ventilation_incomplete = _natural_ventilation_incomplete(evaluation_execution)

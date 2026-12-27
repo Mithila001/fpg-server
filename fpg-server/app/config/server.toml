@@ -35,3 +35,9 @@ maximum_hallway_count = 4
 refinement_profile = "B"
 maximum_refinement_rounds = 5
 seeding = "random_per_generation_request"
+
+[generation_policy]
+default_budget_seconds = 120
+maximum_budget_seconds = 600
+minimum_score = 80
+desired_score = 90
