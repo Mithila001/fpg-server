@@ -24,6 +24,9 @@ try {
   const response = await page.goto(url.href, { waitUntil: 'load', timeout: 15000 });
   if (!response?.ok()) throw Error('Frontend HTTP status: ' + response?.status());
   await page.locator('#root > *').first().waitFor({ state: 'visible' });
+  if (url.pathname === '/workspace' && url.searchParams.has('fixture')) {
+    await page.getByRole('heading', { name: 'Floor plan ready', exact: true }).waitFor({ timeout: 10000 });
+  }
   await page.waitForTimeout(500);
   if (fixturePath) {
     if (mode !== 'actions' || route !== '/workspace') throw Error('Fixture requires actions /workspace');
