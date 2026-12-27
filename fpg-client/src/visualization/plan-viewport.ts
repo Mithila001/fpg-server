@@ -44,12 +44,13 @@ export class PlanViewport {
   constructor(container: HTMLElement, plan: FloorPlan, settings: ViewSettings) {
     this.container = container; this.plan = plan; this.settings = settings; this.presentation = settings.mode === "3d" ? 1 : 0;
     const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y);
-    this.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...ys) + Math.max(...ys)) / 2);
+    this.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, -(Math.min(...ys) + Math.max(...ys)) / 2);
     this.span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 10);
     this.scene.background = new THREE.Color(visualizationColor("canvas",settings.appearance));
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "low-power" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.localClippingEnabled = true;
     container.appendChild(this.renderer.domElement);
     this.scene.add(new THREE.HemisphereLight(visualizationColor("light-key"), visualizationColor("light-fill"), 2));
     const light = new THREE.DirectionalLight(visualizationColor("light-key"), 1.2); light.position.set(-60, 140, -80); this.scene.add(light);
@@ -68,7 +69,7 @@ export class PlanViewport {
     const camera = this.settings.mode === "3d" && this.settings.projection === "perspective"
       ? new THREE.PerspectiveCamera(40, this.width / this.height, 0.1, 3000)
       : new THREE.OrthographicCamera(-this.span, this.span, this.span, -this.span, 0.1, 3000);
-    if (this.settings.mode === "2d") camera.up.set(0, 0, 1);
+    if (this.settings.mode === "2d") camera.up.set(0, 0, -1);
     return camera;
   }
   private makeControls() {
@@ -103,8 +104,7 @@ export class PlanViewport {
       previous.dispose();
       this.grid.userData.size = size;
     }
-    // The 2D camera is below the ground plane, so keep the grid behind plan and land linework.
-    this.grid.position.set(this.controls.target.x, this.settings.mode === "2d" ? 1 : -0.15, this.controls.target.z);
+    this.grid.position.set(this.controls.target.x, -1.25, this.controls.target.z);
   };
   private render = () => {
     if (this.frame !== null) return;
@@ -162,19 +162,19 @@ export class PlanViewport {
   frameContent() {
     const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.model && !this.provisional ? this.plan.boundary : this.envelopeBoundary ?? this.plan.boundary;
     const xs=boundary.map(p=>p.x), ys=boundary.map(p=>p.y);
-    this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,(Math.min(...ys)+Math.max(...ys))/2);
+    this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,-(Math.min(...ys)+Math.max(...ys))/2);
     this.span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),10);
     this.controls.maxDistance = Math.max(800, this.span * 8);
     this.resize(); this.fit();
   }
   private screenPoint(p: Point) {
-    const projected = new THREE.Vector3(p.x,0,p.y).project(this.camera);
+    const projected = new THREE.Vector3(p.x,0,-p.y).project(this.camera);
     return {x:(projected.x+1)*this.width/2,y:(1-projected.y)*this.height/2};
   }
   private pointerPosition(event: PointerEvent) { const rect=this.renderer.domElement.getBoundingClientRect(); return {x:event.clientX-rect.left,y:event.clientY-rect.top}; }
   private pointOnGround(event: PointerEvent): Point | null {
     const p=this.pointerPosition(event), ray=new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(p.x/this.width*2-1,1-p.y/this.height*2),this.camera);
-    const hit=new THREE.Vector3(); return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),hit) ? {x:hit.x,y:hit.z} : null;
+    const hit=new THREE.Vector3(); return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),hit) ? {x:hit.x,y:-hit.z} : null;
   }
   private hitEdge(event: PointerEvent): number | null {
     if (!this.landView) return null;
@@ -205,7 +205,7 @@ export class PlanViewport {
     this.provisional=!!plan&&provisional;
     if(plan) {
       this.plan=plan; this.model=buildPlan(plan,this.provisional,this.settings.appearance);
-      if(placement) { this.model.root.position.set(placement.origin.x,0,placement.origin.y); this.model.root.rotation.y=-Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
+      if(placement) { this.model.root.position.set(placement.origin.x,0,-placement.origin.y); this.model.root.rotation.y=Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
       this.scene.add(this.model.root);
     }
     this.applyVisibility(); this.render();
@@ -226,10 +226,10 @@ export class PlanViewport {
     if (appearanceChanged) this.applyAppearance(next.appearance);
     if (cameraChanged) {
       this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
-      this.camera = this.makeCamera(); if (next.mode === "2d") this.camera.up.set(0, 0, 1);
-      if (next.mode === "2d") this.camera.position.copy(target).add(new THREE.Vector3(0, -Math.max(oldDistance, 1), 0));
+      this.camera = this.makeCamera(); if (next.mode === "2d") this.camera.up.set(0, 0, -1);
+      if (next.mode === "2d") this.camera.position.copy(target).add(new THREE.Vector3(0, Math.max(oldDistance, 1), 0));
       else if (previousMode === "3d") this.camera.position.copy(oldCamera.position);
-      else { this.camera.up.set(0, 1, 0); this.camera.position.copy(target).add(new THREE.Vector3(oldDistance * .5, oldDistance * .65, -oldDistance * .5)); }
+      else { this.camera.up.set(0, 1, 0); this.camera.position.copy(target).add(new THREE.Vector3(oldDistance * .5, oldDistance * .65, oldDistance * .5)); }
       if (oldCamera instanceof THREE.OrthographicCamera && this.camera instanceof THREE.OrthographicCamera) this.camera.zoom = oldCamera.zoom;
       else if (oldCamera instanceof THREE.OrthographicCamera && this.camera instanceof THREE.PerspectiveCamera) {
         const distance = (oldCamera.top - oldCamera.bottom) / oldCamera.zoom / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
@@ -288,13 +288,13 @@ export class PlanViewport {
       this.presentation = initial;
       distance = this.camera.position.distanceTo(target);
       this.camera.up.set(0, 1, 0);
-      this.camera.position.copy(target).add(new THREE.Vector3(0, distance, -distance * .001));
+      this.camera.position.copy(target).add(new THREE.Vector3(0, distance, distance * .001));
       this.camera.lookAt(target);
     }
     const start = entering ? this.camera.quaternion.clone() : from;
     const destination = this.camera.clone();
     destination.up.set(0, 1, 0);
-    destination.position.copy(target).add(entering ? new THREE.Vector3(.5, .65, -.5).normalize().multiplyScalar(distance) : new THREE.Vector3(0, distance, -distance * .001));
+    destination.position.copy(target).add(entering ? new THREE.Vector3(.5, .65, .5).normalize().multiplyScalar(distance) : new THREE.Vector3(0, distance, distance * .001));
     destination.lookAt(target);
     const end = destination.quaternion.clone();
     const started = performance.now(); let switched = false;
@@ -319,7 +319,7 @@ export class PlanViewport {
       else {
         this.transitionFrame = null; this.presentation = entering ? 1 : 0;
         this.removeTransitionOverlay(); this.controls.enabled = true;
-        this.camera.up.set(0, entering ? 1 : 0, entering ? 0 : 1);
+        this.camera.up.set(0, entering ? 1 : 0, entering ? 0 : -1);
         this.controls.update(); this.applyVisibility(); this.updateGrid(); this.render();
       }
     };
@@ -342,11 +342,11 @@ export class PlanViewport {
   fit() {
     this.finishTransition();
     this.controls.target.copy(this.center);
-    this.camera.up.set(0, this.settings.mode === "2d" ? 0 : 1, this.settings.mode === "2d" ? 1 : 0);
+    this.camera.up.set(0, this.settings.mode === "2d" ? 0 : 1, this.settings.mode === "2d" ? -1 : 0);
     const aspect = this.width / this.height, extent = this.span * 1.3 * Math.max(1, 1 / aspect);
     if (this.camera instanceof THREE.OrthographicCamera) { this.camera.zoom = this.span * 1.6 / extent; this.camera.updateProjectionMatrix(); }
     const d = this.camera instanceof THREE.PerspectiveCamera ? extent / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) * 1.25 : this.span * 2;
-    this.camera.position.copy(this.center).add(this.settings.mode === "2d" ? new THREE.Vector3(0, -d, 0) : new THREE.Vector3(d * .65, d * .8, -d * .65));
+    this.camera.position.copy(this.center).add(this.settings.mode === "2d" ? new THREE.Vector3(0, d, 0) : new THREE.Vector3(d * .65, d * .8, d * .65));
     this.controls.update(); this.render();
   }
   zoom(factor: number) {
