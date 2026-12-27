@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { Raycaster, Vector3 } from "three";
 
@@ -158,4 +159,14 @@ for (const x of [9.8, 10.2]) {
   assert.equal(new Set(hits.map(hit => hit.object)).size, 1, "collinear walls do not overlap at a T-junction");
 }
 disposeTree(tee.root);
+const saved = JSON.parse(await readFile("dev/fixtures/floor-plans/floor-plan-ec725bac-cee0-474d-a939-cfeb5ff9a22e.json", "utf8")).result.floor_plan;
+const savedModel = buildPlan(saved);
+presentPlan(savedModel, "3d", 28, true, true);
+savedModel.root.updateMatrixWorld(true);
+const wallAt = (x,y) => new Raycaster(new Vector3(x,50,-y),new Vector3(0,-1,0)).intersectObjects(savedModel.walls.children);
+assert.ok(wallAt(55.5,117.5).length, "collinear thickness transition keeps its perpendicular junction filled");
+assert.ok(wallAt(81.5,117.5).length, "stepped exterior corner stays connected");
+assert.equal(wallAt(70,66)[0]?.object.material.userData.vizColor, "wall-interior", "garage-to-kitchen wall remains interior");
+assert.equal(wallAt(20,22)[0]?.object.material.userData.vizColor, "wall-exterior", "living-to-veranda wall is presented as exposed exterior");
+disposeTree(savedModel.root);
 console.log("Shared plan presentation checks passed.");

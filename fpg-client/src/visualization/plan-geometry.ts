@@ -131,7 +131,7 @@ function apronGeometry(rooms: FloorPlan["rooms"], walls: Wall[]) {
     const b = p[(i + 1) % p.length];
     return !Number.isFinite(a.x) || !Number.isFinite(a.y) || (a.x !== b.x && a.y !== b.y);
   })) || walls.some(w => w.start.x !== w.end.x && w.start.y !== w.end.y)) return null;
-  const rects = walls.map(w => { const h = (w.kind === "exterior" ? 1.8 : 1.05) / 2; return [Math.min(w.start.x,w.end.x)-h, Math.max(w.start.x,w.end.x)+h, Math.min(w.start.y,w.end.y)-h, Math.max(w.start.y,w.end.y)+h]; });
+  const rects = walls.map(w => { const h = ((w as Wall & {presentationKind?:string}).presentationKind === "exterior" ? 1.8 : 1.05) / 2; return w.start.x === w.end.x ? [w.start.x-h,w.start.x+h,Math.min(w.start.y,w.end.y),Math.max(w.start.y,w.end.y)] : [Math.min(w.start.x,w.end.x),Math.max(w.start.x,w.end.x),w.start.y-h,w.start.y+h]; });
   const x0 = [...polygons.flatMap(p => p.map(v => v.x)), ...rects.flatMap(r => r.slice(0,2))];
   const y0 = [...polygons.flatMap(p => p.map(v => v.y)), ...rects.flatMap(r => r.slice(2,4))];
   const coords = (values: number[]) => [...new Set(values.flatMap(v => [v-APRON.width, v, v+APRON.width]))].sort((a,b) => a-b);
@@ -223,21 +223,20 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   const window = plan.walls.length && plan.openings.some(opening => opening.opening_type === "window")
     ? new THREE.MeshStandardMaterial({ color: visualizationColor("window",appearance), transparent: true, opacity: .55, depthWrite: false, roughness: .3 }) : null;
   if (window) window.userData.vizColor="window";
+  const roomById = new Map(plan.rooms.map(room => [room.id, room]));
   const retainedWalls = plan.walls.filter(wall => {
-    const rooms = wall.room_ids.map(id => plan.rooms.find(room => room.id === id));
+    const rooms = wall.room_ids.map(id => roomById.get(id));
     if (wall.kind === "exterior" && rooms.length && rooms.every(room => room?.room_type === "veranda")) return false;
     if (wall.kind === "exterior" && rooms.length && rooms.every(room => room?.room_type === "garage") &&
-        (wall.exterior_side === "south" || (wall.exterior_side == null && Math.abs(wall.start.y - wall.end.y) < .001 && rooms.every(room => room &&
-          Math.abs(wall.start.y - Math.min(...room.boundary.map(point => point.y))) < .001)))) return false;
+        (wall.exterior_side === "south" || (wall.exterior_side == null && Math.abs(wall.start.y-wall.end.y)<.001 && rooms.every(room => room && Math.abs(wall.start.y-Math.min(...room.boundary.map(point=>point.y)))<.001)))) return false;
     return distance(wall.start, wall.end) >= .001;
+  }).map(wall => {
+    const types = wall.room_ids.map(id => roomById.get(id)?.room_type).filter(Boolean);
+    const exposed = wall.kind === "exterior" || (types.includes("veranda") && types.some(type => type !== "veranda"));
+    return {...wall, presentationKind: exposed ? "exterior" : "shared"} as Wall & {presentationKind:"exterior"|"shared"};
   });
-  const apron = new THREE.Group();
-  if (!provisional) {
-    const geometry = apronGeometry(plan.rooms, retainedWalls);
-    if (geometry) { const material = new THREE.MeshStandardMaterial({color:visualizationColor("apron", appearance), roughness:1}); material.userData.vizColor = "apron"; apron.add(new THREE.Mesh(geometry, material)); }
-  }
   const joins = retainedWalls.map(() => ({ cuts: [] as [number, number][], before: 0, after: 0 }));
-  const thicknessOf = (wall: Wall) => wall.kind === "exterior" ? 1.8 : 1.05;
+  const thicknessOf = (wall: Wall & {presentationKind?:string}) => wall.presentationKind === "exterior" ? 1.8 : 1.05;
   // ponytail: quadratic perpendicular-junction scan; use polygon union if larger or non-orthogonal plans require it.
   for (let i = 0; i < retainedWalls.length; i++) for (let j = i + 1; j < retainedWalls.length; j++) {
     const a = retainedWalls[i], b = retainedWalls[j], al = distance(a.start, a.end), bl = distance(b.start, b.end);
@@ -248,35 +247,35 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const x = b.start.x-a.start.x, y = b.start.y-a.start.y;
     const at = (x*by-y*bx)/cross, bt = (x*ay-y*ax)/cross;
     if (at < -.001 || at > al+.001 || bt < -.001 || bt > bl+.001) continue;
-    // An opening at the intersection takes precedence over joining the wall pieces.
-    if (openingsOnWall(a, plan.openings).some(o => at >= o.start-.001 && at <= o.end+.001) ||
-        openingsOnWall(b, plan.openings).some(o => bt >= o.start-.001 && bt <= o.end+.001)) continue;
-    const first = b.kind === "exterior" && a.kind !== "exterior" ? j : i;
+    const first = b.presentationKind === "exterior" && a.presentationKind !== "exterior" ? j : a.presentationKind === b.presentationKind ? (a.id.localeCompare(b.id) <= 0 ? i : j) : i;
     const second = first === i ? j : i, primary = retainedWalls[first], secondary = retainedWalls[second];
     const pt = first === i ? at : bt, st = first === i ? bt : at, plen = first === i ? al : bl;
     const halfPrimary = thicknessOf(primary)/2, halfSecondary = thicknessOf(secondary)/2;
     joins[second].cuts.push([st-halfPrimary, st+halfPrimary]);
-    if (pt < .001) joins[first].before = Math.max(joins[first].before, halfSecondary);
-    if (pt > plen-.001) joins[first].after = Math.max(joins[first].after, halfSecondary);
+    if (pt < .001) { joins[first].before = Math.max(joins[first].before, halfSecondary); }
+    if (pt > plen-.001) { joins[first].after = Math.max(joins[first].after, halfSecondary); }
   }
   for (const [index, wall] of retainedWalls.entries()) {
     const length = distance(wall.start, wall.end), ux = (wall.end.x-wall.start.x)/length, uy = (wall.end.y-wall.start.y)/length;
-    const continues = (point: Point, direction: number) => retainedWalls.some((other, otherIndex) => {
-      if (otherIndex === index) return false;
-      const a = (other.start.x-point.x)*ux + (other.start.y-point.y)*uy;
-      const b = (other.end.x-point.x)*ux + (other.end.y-point.y)*uy;
-      const offset = Math.abs((other.start.x-point.x)*uy - (other.start.y-point.y)*ux);
-      const endOffset = Math.abs((other.end.x-point.x)*uy - (other.end.y-point.y)*ux);
-      return offset < .001 && endOffset < .001 && Math.min(a, b) <= .001 && Math.max(a, b) >= -.001 &&
-        (direction < 0 ? Math.min(a, b) < -.001 : Math.max(a, b) > .001);
-    });
-    if (joins[index].before && continues(wall.start, -1)) joins[index].before = 0;
-    if (joins[index].after && continues(wall.end, 1)) joins[index].after = 0;
+    const adjacentThickness = (point:Point,direction:number) => Math.max(0,...retainedWalls.map((other,otherIndex)=>{
+      if(otherIndex===index)return 0;
+      const a=(other.start.x-point.x)*ux+(other.start.y-point.y)*uy,b=(other.end.x-point.x)*ux+(other.end.y-point.y)*uy;
+      const offset=Math.abs((other.start.x-point.x)*uy-(other.start.y-point.y)*ux),endOffset=Math.abs((other.end.x-point.x)*uy-(other.end.y-point.y)*ux);
+      return offset<.001&&endOffset<.001&&Math.min(a,b)<=.001&&Math.max(a,b)>=-.001&&(direction<0?Math.min(a,b)<-.001:Math.max(a,b)>.001)?thicknessOf(other):0;
+    }));
+    if (joins[index].before && adjacentThickness(wall.start,-1) >= thicknessOf(wall)) joins[index].before = 0;
+    if (joins[index].after && adjacentThickness(wall.end,1) >= thicknessOf(wall)) joins[index].after = 0;
+  }
+  const apron = new THREE.Group();
+  if (!provisional) {
+    const footprintWalls = retainedWalls.filter(wall => wall.presentationKind === "exterior").map(wall => ({...wall, start:{...wall.start}, end:{...wall.end}}));
+    const geometry = apronGeometry(plan.rooms, footprintWalls);
+    if (geometry) { const material = new THREE.MeshStandardMaterial({color:visualizationColor("apron", appearance), roughness:1}); material.userData.vizColor = "apron"; apron.add(new THREE.Mesh(geometry, material)); }
   }
   for (const [index, wall] of retainedWalls.entries()) {
     const length = distance(wall.start, wall.end); if (length < 0.001) continue;
     const dx = (wall.end.x - wall.start.x) / length, dz = -(wall.end.y - wall.start.y) / length;
-    const thickness = thicknessOf(wall), material = wall.kind === "exterior" ? exterior : interior;
+    const thickness = thicknessOf(wall), material = wall.presentationKind === "exterior" ? exterior : interior;
     if (!provisional) boxBetween(foundation, wall, -joins[index].before, length + joins[index].after, -1.21, -.02, thickness, foundationMaterial);
     const addSolid = (start: number, end: number) => {
       if (end - start < .001) return;
