@@ -120,7 +120,7 @@ export class PlanViewport {
   }
   private applyVisibility() {
     if(this.model) { this.model.two.visible=this.workspace==="floor" && this.settings.mode==="2d"; this.model.three.visible=this.workspace==="floor" && this.settings.mode==="3d"; this.model.labels2.visible=this.settings.labels; this.model.labels3.visible=this.settings.labels; this.model.dimensions.visible=this.settings.dimensions; }
-    if (this.envelope) { this.envelope.visible = this.workspace === "floor"; this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.model?.two ? .12 : .32; }); }
+    if (this.envelope) { this.envelope.visible = this.workspace === "floor" && (!this.model || this.provisional); this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model || this.provisional; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.model?.two ? .12 : .32; }); }
     if (this.land) this.land.visible = this.workspace === "land";
     this.grid.visible = this.settings.grid;
   }
@@ -150,7 +150,7 @@ export class PlanViewport {
     this.applyVisibility(); this.render();
   }
   frameContent() {
-    const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.envelopeBoundary ?? this.plan.boundary;
+    const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.model && !this.provisional ? this.plan.boundary : this.envelopeBoundary ?? this.plan.boundary;
     const xs=boundary.map(p=>p.x), ys=boundary.map(p=>p.y);
     this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,(Math.min(...ys)+Math.max(...ys))/2);
     this.span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),10);

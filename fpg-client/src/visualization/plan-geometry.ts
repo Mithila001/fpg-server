@@ -59,6 +59,24 @@ function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, 
   mesh.position.set(wall.start.x + dx * (start + end) / 2, (bottom + top) / 2, wall.start.y + dz * (start + end) / 2);
   mesh.rotation.y = -Math.atan2(dz, dx); group.add(mesh);
 }
+function addOpeningSymbol(group: THREE.Group, start: THREE.Vector3, end: THREE.Vector3, opening: FloorPlan["openings"][number], appearance: CanvasAppearance, wallThickness = 1.8) {
+  if (opening.opening_type === "door" && opening.purpose === "cased_opening") return;
+  if (opening.opening_type !== "door" && opening.opening_type !== "window") return;
+  const dx = end.x - start.x, dz = end.z - start.z, length = Math.hypot(dx, dz);
+  if (length < 0.001) return;
+  const nx = -dz / length, nz = dx / length, half = wallThickness / 2;
+  const offset = (point: THREE.Vector3, amount: number) => new THREE.Vector3(point.x + nx * amount, point.y, point.z + nz * amount);
+  if (opening.opening_type === "window") {
+    group.add(line([offset(start, -half), offset(end, -half)], "window", appearance));
+    group.add(line([offset(start, half), offset(end, half)], "window", appearance));
+    group.add(line([offset(start, -half), offset(start, half)], "window", appearance));
+    group.add(line([offset(end, -half), offset(end, half)], "window", appearance));
+  } else {
+    group.add(line([start, end], "door", appearance));
+    group.add(line([offset(start, -half), offset(start, half)], "door", appearance));
+    group.add(line([offset(end, -half), offset(end, half)], "door", appearance));
+  }
+}
 
 export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false, appearance: CanvasAppearance = "light") {
   const roomTokens = ["room-1","room-2","room-3","room-4","room-5"];
@@ -78,20 +96,26 @@ export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false
       const outlineToken=provisional?"plan-provisional":"room-outline";
       two.add(line(outline,outlineToken,appearance)); three.add(line(outline,outlineToken,appearance));
     }
-    const center = roomCenter(room.boundary); labels2.add(label(room.name, center.x, center.y, 0.5, 3, "label", appearance)); labels3.add(label(room.name, center.x, center.y, 0.5, 2.4, "label", appearance));
+    const center = roomCenter(room.boundary); labels2.add(label(room.name, center.x, center.y + 1.4, 0.5, 3.9, "label", appearance)); labels3.add(label(room.name, center.x, center.y, 0.5, 3.12, "label", appearance));
     const width = interiorSpan(room.boundary, center, true), length = interiorSpan(room.boundary, center, false);
-    if (width && length) dimensions.add(label(`${(width / 10).toFixed(1)} x ${(length / 10).toFixed(1)} m`, center.x, center.y + 3.5, 0.5, 2.2, "dimension", appearance));
+    if (width && length) dimensions.add(label(`${(width / 10).toFixed(1)} x ${(length / 10).toFixed(1)} m`, center.x, center.y - 1.4, 0.5, 2.75, "dimension", appearance));
   });
   if (!plan.walls.length) for(const opening of plan.openings) {
     const points=[world(opening.start,.25),world(opening.end,.25)];
-    const openingToken=opening.opening_type === "window" ? "window" : "door";
-    two.add(line(points,openingToken,appearance));
-    three.add(line(points,openingToken,appearance));
+    addOpeningSymbol(two, points[0], points[1], opening, appearance);
+    addOpeningSymbol(three, points[0], points[1], opening, appearance);
   }
   const exterior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior",appearance), roughness: 1 }); exterior.userData.vizColor="wall-exterior";
   const interior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-interior",appearance), roughness: 1 }); interior.userData.vizColor="wall-interior";
+  const door = plan.walls.length && plan.openings.some(opening => opening.opening_type === "door" && opening.purpose !== "cased_opening")
+    ? new THREE.MeshStandardMaterial({ color: visualizationColor("door",appearance), roughness: .8 }) : null;
+  if (door) door.userData.vizColor="door";
+  const window = plan.walls.length && plan.openings.some(opening => opening.opening_type === "window")
+    ? new THREE.MeshStandardMaterial({ color: visualizationColor("window",appearance), transparent: true, opacity: .55, depthWrite: false, roughness: .3, side: THREE.DoubleSide }) : null;
+  if (window) window.userData.vizColor="window";
   for (const wall of plan.walls) {
     const length = distance(wall.start, wall.end); if (length < 0.001) continue;
+    const dx = (wall.end.x - wall.start.x) / length, dz = (wall.end.y - wall.start.y) / length;
     const thickness = wall.kind === "exterior" ? 1.8 : 1.05, material = wall.kind === "exterior" ? exterior : interior;
     let cursor = 0;
     for (const { start, end, opening } of openingsOnWall(wall, plan.openings)) {
@@ -99,16 +123,17 @@ export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false
       boxBetween(three, wall, cursor, start, 0, wallHeight, thickness, material);
       const isWindow = opening.opening_type === "window";
       if (isWindow) {
-        boxBetween(three, wall, start, end, 0, Math.min(9, wallHeight), thickness, material);
-        boxBetween(two, wall, start, end, 0.04, 0.18, 0.25, interior);
+        const sill = Math.min(9, wallHeight), head = Math.min(21, wallHeight);
+        boxBetween(three, wall, start, end, 0, sill, thickness, material);
+        if (head > sill && window) boxBetween(three, wall, start, end, sill, head, Math.min(.35, thickness * .4), window);
+        const startPoint = new THREE.Vector3(wall.start.x + dx * start, .25, wall.start.y + dz * start), endPoint = new THREE.Vector3(wall.start.x + dx * end, .25, wall.start.y + dz * end);
+        addOpeningSymbol(two, startPoint, endPoint, opening, appearance, thickness);
       }
       boxBetween(three, wall, start, end, Math.min(isWindow ? 21 : 22, wallHeight), wallHeight, thickness, material);
       if (opening.opening_type === "door" && opening.purpose !== "cased_opening") {
-        const dx = (wall.end.x - wall.start.x) / length, dz = (wall.end.y - wall.start.y) / length, radius = end - start;
-        const hinge = new THREE.Vector3(wall.start.x + dx * start, 0.3, wall.start.y + dz * start);
-        const arc: THREE.Vector3[] = [];
-        for (let i = 0; i <= 16; i++) { const angle = i * Math.PI / 32; arc.push(hinge.clone().add(new THREE.Vector3((dx * Math.cos(angle) - dz * Math.sin(angle)) * radius, 0, (dz * Math.cos(angle) + dx * Math.sin(angle)) * radius))); }
-        two.add(line(arc, "dimension", appearance)); two.add(line([hinge, arc[arc.length - 1]], "dimension", appearance));
+        const startPoint = new THREE.Vector3(wall.start.x + dx * start, .25, wall.start.y + dz * start), endPoint = new THREE.Vector3(wall.start.x + dx * end, .25, wall.start.y + dz * end);
+        addOpeningSymbol(two, startPoint, endPoint, opening, appearance, thickness);
+        if (door) boxBetween(three, wall, start, end, .04, .16, .2, door);
       }
       cursor = Math.max(cursor, end);
     }
@@ -118,8 +143,8 @@ export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false
   const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y), minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   dimensions.add(line([world({x:minX,y:maxY+7}, .3), world({x:maxX,y:maxY+7}, .3)], "dimension", appearance));
   dimensions.add(line([world({x:maxX+7,y:minY}, .3), world({x:maxX+7,y:maxY}, .3)], "dimension", appearance));
-  dimensions.add(label(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, maxY+10, .5, 3.4, "dimension", appearance));
-  dimensions.add(label(`${((maxY-minY)/10).toFixed(1)} m`, maxX+9, (minY+maxY)/2, .5, 3.4, "dimension", appearance));
+  dimensions.add(label(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, maxY+10, .5, 4.9, "dimension", appearance));
+  dimensions.add(label(`${((maxY-minY)/10).toFixed(1)} m`, maxX+9, (minY+maxY)/2, .5, 4.9, "dimension", appearance));
   two.add(labels2, dimensions); three.add(labels3);
   return { two, three, labels2, labels3, dimensions };
 }
