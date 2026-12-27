@@ -35,7 +35,7 @@ export default function FloorPlanWorkspacePage() {
   const [land,dispatch]=useReducer(landReducer,initialState);
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
   const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
-  const [roadType,setRoadType]=useState(""), [roadRole,setRoadRole]=useState("");
+  const [roadType,setRoadType]=useState("");
   const [approach,setApproach]=useState<"direct"|"prepared">("direct");
   const [directDimensions,setDirectDimensions]=useState<Dimensions>({width:"12",length:"10"});
   const [preparedDimensions,setPreparedDimensions]=useState<Dimensions>({width:"",length:""});
@@ -66,7 +66,7 @@ export default function FloorPlanWorkspacePage() {
   },[]);
   useEffect(()=>{
     const controller=new AbortController(); setConfigError(null);
-    getConfiguration(controller.signal).then(c=>{setConfig(c);setRoadType(c.road_types[0]);setRoadRole(c.road_roles[0]);}).catch((error:unknown)=>{if(!controller.signal.aborted) setConfigError(error instanceof Error?error.message:"Configuration unavailable.");});
+    getConfiguration(controller.signal).then(c=>{setConfig(c);setRoadType(c.road_types[0]);}).catch((error:unknown)=>{if(!controller.signal.aborted) setConfigError(error instanceof Error?error.message:"Configuration unavailable.");});
     return ()=>controller.abort();
   },[configAttempt]);
   useEffect(()=>{
@@ -120,9 +120,15 @@ export default function FloorPlanWorkspacePage() {
     viewport.current?.setLand({doc:land.doc,selectedVertex:land.selectedVertex,selectedEdge:land.selectedEdge,previewEdge:land.pickingRoad?(land.previewEdge ?? land.selectedEdge):land.previewEdge,result:land.review?land.result:null,editing:!land.review},land.pickingRoad,busy || !config || generationActive,{
       selectVertex:index=>dispatch({type:"select",index}),
       moveVertex:(index,point)=>{if(config)dispatch({type:"move",index,point,limits:config});},
-      edge:(index,commit)=>{if(commit && index!==null) dispatch({type:"selectEdge",index}); else dispatch({type:"preview",index});},
+      edge:(index,commit)=>{if(commit && index!==null) dispatch({type:"road",road:{boundary_edge_index:index,role:"main_entry",road_type:roadType}}); else dispatch({type:"preview",index});},
     });
-  },[land,config,busy,roadType,roadRole,generationActive]);
+  },[land,config,busy,roadType,generationActive]);
+  useEffect(()=>{
+    if(!land.pickingRoad)return;
+    const cancel=(event:KeyboardEvent)=>{if(event.key==="Escape"){event.preventDefault();dispatch({type:"pick",active:false});}};
+    window.addEventListener("keydown",cancel);
+    return ()=>window.removeEventListener("keydown",cancel);
+  },[land.pickingRoad]);
   useEffect(()=>{settingsRef.current=settings;},[settings]);
   useEffect(()=>{viewport.current?.setWorkspace(mode,settingsRef.current);},[mode]);
   useEffect(()=>{viewport.current?.setSettings(mode==="land"?{...settings,mode:"2d",projection:"orthographic"}:settings);},[settings,mode]);
@@ -148,7 +154,7 @@ export default function FloorPlanWorkspacePage() {
     setSettings(current=>({...current,mode:"2d"}));
     generation.start({request:generationRequest,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})});
   };
-  const changeRoad=(type:string,role:string)=>{setRoadType(type);setRoadRole(role);if(road)dispatch({type:"road",road:{...road,road_type:type,role}});};
+  const changeRoad=(type:string)=>setRoadType(type);
   return <div className="workspace">
     <section className="workspace-viewport" data-canvas-appearance={settings.appearance} aria-label={mode==="land"?"Land viewport":"Floor plan viewport"}>
       <div ref={container} className="viewport-surface" />
@@ -161,27 +167,46 @@ export default function FloorPlanWorkspacePage() {
       <button className="viewport-appearance" type="button" title={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} aria-label={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} onClick={()=>update({appearance:settings.appearance==="light"?"dark":"light"})}>
         {settings.appearance==="light"?<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.2 15.3A8.5 8.5 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z" /></svg>:<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}
       </button>
-      <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Select an edge, then attach the road in the panel":"Drag a vertex to edit - drag empty space to pan"):job.result?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
+      <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
-    <aside className={mode==="floor"&&job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">
+    <aside className={mode==="land"||job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">
       {mode==="floor" ? job.phase!=="idle" ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={generation.reset}/> : <GenerationPanel start={startGeneration} submissionError={job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
-      : <><div className="panel-heading"><p className="eyebrow">Land</p><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2><p>{land.review?"Prepared spaces from the server.":"Shape the parcel and attach its entry road."}</p></div>
-        {!config && <div className={`land-message${configError?"":" land-message-info"}`} role={configError?"alert":"status"}>{configError ?? "Loading spatial configuration…"}{configError && <button type="button" className="secondary-button" onClick={()=>setConfigAttempt(n=>n+1)}>Retry</button>}</div>}
-        {land.review && land.result ? <><dl className="summary-list"><div><dt>Land area</dt><dd>{(area(land.doc.boundary)/100).toFixed(1)} m²</dd></div><div><dt>Buildable area</dt><dd>{(area(land.result.buildable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Usable area</dt><dd>{(area(land.result.usable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Available width</dt><dd>{(land.result.floor_width/10).toFixed(1)} m</dd></div><div><dt>Available length</dt><dd>{(land.result.floor_length/10).toFixed(1)} m</dd></div><div><dt>Width alignment</dt><dd>{label(land.result.floor_width_alignment)}</dd></div></dl><p className="land-hint">Setback distances are not included in the server response. The buildable boundary is shown on the plan.</p><div className="button-row"><button type="button" className="primary-button" disabled={generationActive} onClick={()=>{if(land.result){setPrepared({doc:land.doc,result:land.result});setPreparedDimensions({width:String(land.result.floor_width/10),length:String(land.result.floor_length/10)});setApproach("prepared");setMode("floor");}}}>Use prepared space</button><button type="button" className="secondary-button" disabled={generationActive} onClick={()=>dispatch({type:"edit"})}>Return to land editing</button></div></>
-        : <fieldset className="land-form" disabled={!config || busy || generationActive}>
-          <div className="settings-group"><p className="group-title">Boundary</p><p className="land-stat">{(area(land.doc.boundary)/100).toFixed(1)} <small>m² land area</small></p>
-            <form onSubmit={e=>{e.preventDefault(); const value=Number(new FormData(e.currentTarget).get("area")); if(config)dispatch({type:"area",target:value*100,limits:config});}}><label className="setting-field">Target area (m²)<input name="area" type="number" min="0.01" step="any" placeholder={(area(land.doc.boundary)/100).toFixed(1)} required /></label><button type="submit" className="secondary-button">Apply area</button></form>
-            <p className="land-hint">Coordinates snap to 0.1 m. The resulting area may differ after rounding.</p>
-            <label className="setting-field">Selected vertex<select value={land.selectedVertex ?? ""} onChange={e=>{if(e.target.value!=="")dispatch({type:"select",index:Number(e.target.value)});}}><option value="">Select a vertex</option>{land.doc.boundary.map((_,i)=><option key={i} value={i}>Vertex {i+1}</option>)}</select></label><div className="button-row"><button type="button" className="secondary-button" onClick={()=>config&&dispatch({type:"add",limits:config})}>Add vertex</button><button type="button" className="secondary-button" disabled={land.selectedVertex===null} onClick={()=>config&&dispatch({type:"remove",limits:config})}>Remove selected</button></div>
-            {land.selectedVertex!==null && <form key={`${land.selectedVertex}-${land.doc.boundary[land.selectedVertex].x}-${land.doc.boundary[land.selectedVertex].y}`} onSubmit={e=>{e.preventDefault(); const values=new FormData(e.currentTarget); if(config)dispatch({type:"move",index:land.selectedVertex!,point:{x:Number(values.get("x"))*10,y:Number(values.get("y"))*10},limits:config});}}><p className="land-hint">Vertex {land.selectedVertex+1} coordinates (m)</p><div className="coordinate-row"><label>X<input name="x" type="number" step="any" defaultValue={land.doc.boundary[land.selectedVertex].x/10} required /></label><label>Y<input name="y" type="number" step="any" defaultValue={land.doc.boundary[land.selectedVertex].y/10} required /></label></div><button type="submit" className="secondary-button">Apply coordinates</button></form>}
-          </div>
-          <div className="settings-group"><p className="group-title">Entry road</p><label className="setting-field">Road type<select value={roadType} onChange={e=>changeRoad(e.target.value,roadRole)}>{config?.road_types.map(v=><option key={v} value={v}>{label(v)}</option>)}</select></label><label className="setting-field">Road role<select value={roadRole} onChange={e=>changeRoad(roadType,e.target.value)}>{config?.road_roles.map(v=><option key={v} value={v}>{label(v)}</option>)}</select></label>
-            <p className="land-hint">{road?`Attached to edge ${road.boundary_edge_index+1}.`:"One main-entry road is required by the spatial service."}</p><div className="button-row"><button type="button" className="secondary-button" onClick={()=>dispatch({type:"pick",active:!land.pickingRoad})}>{land.pickingRoad?"Cancel placement":road?"Replace road":"Place road"}</button>{road && <button type="button" className="secondary-button" onClick={()=>dispatch({type:"removeRoad"})}>Remove</button>}</div>{land.pickingRoad && <><label className="setting-field">Preview boundary edge<select value={land.selectedEdge ?? ""} onChange={e=>{if(e.target.value!=="")dispatch({type:"selectEdge",index:Number(e.target.value)});}}><option value="">Select an edge</option>{land.doc.boundary.map((_,i)=><option key={i} value={i}>Edge {i+1}</option>)}</select></label><button type="button" className="secondary-button" disabled={land.selectedEdge===null} onClick={()=>{if(land.selectedEdge!==null)dispatch({type:"road",road:{boundary_edge_index:land.selectedEdge,role:roadRole,road_type:roadType}});}}>Attach selected edge</button></>}</div>
-          <label className="setting-row">Show grid<input type="checkbox" checked={settings.grid} onChange={e=>update({grid:e.target.checked})}/></label>
-          {invalid && <p className="land-message" role="alert">{invalid}</p>}<button type="button" className="primary-button" disabled={!!invalid || land.doc.roads.length!==1 || road?.role!=="main_entry"} onClick={()=>void prepare()}>Find buildable space</button>
-        </fieldset>}
-        {busy && <p className="land-message land-message-info" role="status">Finding buildable space…</p>}{land.feedback && <p className="land-message" role="alert">{land.feedback}</p>}
-      </>}
+      : <div className="land-panel">
+        <div className="panel-heading"><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2></div>
+        <div className="land-scroll">
+          {!config && <div className={`land-message${configError?"":" land-message-info"}`} role={configError?"alert":"status"}>{configError ?? "Loading spatial configuration\u2026"}{configError && <button type="button" className="secondary-button" onClick={()=>setConfigAttempt(n=>n+1)}>Retry</button>}</div>}
+          {land.review && land.result ? <>
+            <dl className="summary-list review-summary">
+              <div><dt>Land area</dt><dd>{(area(land.doc.boundary)/100).toFixed(1)} m²</dd></div>
+              <div><dt>Buildable area</dt><dd>{(area(land.result.buildable_boundary)/100).toFixed(1)} m²</dd></div>
+              <div className="summary-usable"><dt>Usable area</dt><dd>{(area(land.result.usable_boundary)/100).toFixed(1)} m²</dd></div>
+              <div><dt>Available width</dt><dd>{(land.result.floor_width/10).toFixed(1)} m</dd></div>
+              <div><dt>Available length</dt><dd>{(land.result.floor_length/10).toFixed(1)} m</dd></div>
+              <div><dt>Width alignment</dt><dd>{label(land.result.floor_width_alignment)}</dd></div>
+            </dl>
+            <p className="land-hint review-note">Setbacks are not included in this result.</p>
+          </>
+          : <fieldset className="land-form" disabled={!config || busy || generationActive}>
+            <section className="settings-group"><h3 className="group-title">Boundary</h3><p className="land-stat"><span>Land area</span><strong>{(area(land.doc.boundary)/100).toFixed(1)} <small>m²</small></strong></p>
+              <form className="area-form" onSubmit={e=>{e.preventDefault(); const value=Number(new FormData(e.currentTarget).get("area")); if(config)dispatch({type:"area",target:value*100,limits:config});}}><label className="setting-field">Target area (m²)<input name="area" type="number" min="0.01" step="any" placeholder={(area(land.doc.boundary)/100).toFixed(1)} required /></label><button type="submit" className="secondary-button">Apply</button></form>
+              <div className="vertex-picker"><label className="visually-hidden" htmlFor="land-vertex">Selected vertex</label><select id="land-vertex" value={land.selectedVertex ?? ""} onChange={e=>{if(e.target.value!=="")dispatch({type:"select",index:Number(e.target.value)});}}><option value="">Select a vertex</option>{land.doc.boundary.map((_,i)=><option key={i} value={i}>Vertex {i+1}</option>)}</select><button type="button" className="icon-button" title="Add vertex" aria-label="Add vertex" onClick={()=>config&&dispatch({type:"add",limits:config})}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" className="icon-button destructive-button" title="Remove selected vertex" aria-label="Remove selected vertex" disabled={land.selectedVertex===null || land.doc.boundary.length<=3} onClick={()=>config&&dispatch({type:"remove",limits:config})}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 7h14M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div>
+              {land.selectedVertex!==null && <form className="vertex-form" key={`${land.selectedVertex}-${land.doc.boundary[land.selectedVertex].x}-${land.doc.boundary[land.selectedVertex].y}`} onSubmit={e=>{e.preventDefault(); const values=new FormData(e.currentTarget); if(config)dispatch({type:"move",index:land.selectedVertex!,point:{x:Number(values.get("x"))*10,y:Number(values.get("y"))*10},limits:config});}}><div className="coordinate-row"><label>X (m)<input name="x" type="number" step="any" defaultValue={land.doc.boundary[land.selectedVertex].x/10} required /></label><label>Y (m)<input name="y" type="number" step="any" defaultValue={land.doc.boundary[land.selectedVertex].y/10} required /></label><button type="submit" className="icon-button" title="Apply coordinates" aria-label="Apply coordinates"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></button></div></form>}
+            </section>
+            <section className="settings-group"><h3 className="group-title">Entry road</h3><div className="road-tabs" role="radiogroup" aria-label="Road type">{config?.road_types.map(type=><label key={type}><input type="radio" name="road-type" value={type} checked={roadType===type} onChange={()=>changeRoad(type)}/><span>{label(type)}</span></label>)}</div>
+              <button type="button" className={`secondary-button place-road${land.pickingRoad?" is-active":""}`} aria-pressed={land.pickingRoad} onClick={()=>dispatch({type:"pick",active:!land.pickingRoad})}>{land.pickingRoad?"Cancel placement":road?"Place road again":"Place road"}</button>
+            </section>
+            <label className="setting-row land-grid">Grid<input type="checkbox" checked={settings.grid} onChange={e=>update({grid:e.target.checked})}/></label>
+            {invalid && <p className="land-message" role="alert">{invalid}</p>}
+          </fieldset>}
+          {busy && <p className="land-message land-message-info" role="status">Finding buildable space\u2026</p>}{land.feedback && <p className="land-message" role="alert">{land.feedback}</p>}
+        </div>
+        <footer className="land-footer">
+          {land.review && land.result ? <div className="review-actions">
+            <button type="button" className="primary-button" disabled={generationActive} onClick={()=>{if(land.result){setPrepared({doc:land.doc,result:land.result});setPreparedDimensions({width:String(land.result.floor_width/10),length:String(land.result.floor_length/10)});setApproach("prepared");setMode("floor");}}}>Use prepared space</button>
+            <button type="button" className="secondary-button review-back" disabled={generationActive} onClick={()=>dispatch({type:"edit"})}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M7 12h12"/></svg>Return to land editing</button>
+          </div> : <button type="button" className="primary-button" disabled={!!invalid || land.doc.roads.length!==1 || road?.role!=="main_entry" || busy || generationActive} onClick={()=>void prepare()}>{busy?"Finding buildable space?":"Find buildable space"}</button>}
+        </footer>
+      </div>}
     </aside>
   </div>;
 }
