@@ -12,7 +12,7 @@ function polygon(group: THREE.Group, points: Point[], color: number, height: num
   mesh.rotation.x=-Math.PI/2; mesh.position.y=height; group.add(mesh);
   group.add(line([...points.map(p=>vector(p,height+.05)),vector(points[0],height+.05)],color===0xdce9dd?0x668e76:0x5b7770));
 }
-export interface LandView { doc: LandDocument; selectedVertex: number | null; selectedEdge: number | null; previewEdge: number | null; result: SpatialResult | null; editing: boolean }
+export interface LandView { doc: LandDocument; selectedVertex: number | null; selectedEdge: number | null; previewEdge: number | null; result: SpatialResult | null; editing: boolean; suppressSummary?: boolean }
 export function buildLand(view: LandView) {
   const group=new THREE.Group(), {boundary,roads}=view.doc;
   polygon(group,boundary,0xe0ebe2,.02,1);
@@ -34,10 +34,10 @@ export function buildLand(view: LandView) {
       circle.rotation.x=-Math.PI/2; circle.position.copy(vector(a,.8)); circle.renderOrder=20; circle.userData.handle=true; group.add(circle);
     }
   });
-  if(view.result) {
+  if(view.result && !view.suppressSummary) {
     const c=view.result.usable_boundary.reduce((s,p)=>({x:s.x+p.x/view.result!.usable_boundary.length,y:s.y+p.y/view.result!.usable_boundary.length}),{x:0,y:0});
     group.add(label(`Usable space  ${(view.result.floor_width/10).toFixed(1)} x ${(view.result.floor_length/10).toFixed(1)} m`,c.x,c.y,.6,3));
-  } else {
+  } else if (!view.suppressSummary) {
     const c=boundary.reduce((s,p)=>({x:s.x+p.x/n,y:s.y+p.y/n}),{x:0,y:0}); group.add(label(`${(area(boundary)/100).toFixed(1)} m²`,c.x,c.y,.6,3));
   }
   return group;

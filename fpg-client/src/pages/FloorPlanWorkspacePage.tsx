@@ -4,6 +4,10 @@ import { PlanViewport, type ViewSettings } from "../visualization/plan-viewport"
 import { getConfiguration, prepareSpatial, type Configuration } from "../land/api";
 import { area, validateBoundary } from "../land/geometry";
 import { initialState, landReducer } from "../land/state";
+import type { SpatialResult } from "../land/api";
+import type { LandDocument } from "../land/geometry";
+import { GenerationPanel, type Dimensions } from "../generation/GenerationPanel";
+import { buildGenerationRequest, fromMeters, isPreparedCurrent, type GenerationRequest, type RoomSelection } from "../generation/requirements";
 
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28 };
 const label = (value: string) => value.replaceAll("_", " ").replace(/^./, s => s.toUpperCase());
@@ -15,7 +19,13 @@ export default function FloorPlanWorkspacePage() {
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
   const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
   const [roadType,setRoadType]=useState(""), [roadRole,setRoadRole]=useState("");
+  const [approach,setApproach]=useState<"direct"|"prepared">("direct");
+  const [directDimensions,setDirectDimensions]=useState<Dimensions>({width:"12",length:"10"});
+  const [preparedDimensions,setPreparedDimensions]=useState<Dimensions>({width:"",length:""});
+  const [prepared,setPrepared]=useState<{doc:LandDocument;result:SpatialResult}|null>(null);
+  const [rooms,setRooms]=useState<RoomSelection[]|null>(null), [ratio,setRatio]=useState(""), [numericRatio,setNumericRatio]=useState(""), [budget,setBudget]=useState("");
   const previousReview=useRef(false), settingsRef=useRef(settings);
+  const framedFloor=useRef<{approach:"direct"|"prepared";result:SpatialResult|null}|null>(null);
   useEffect(()=>{
     if(!container.current) return;
     try { viewport.current=new PlanViewport(container.current,sampleFloorPlan,initialSettings); } catch { setViewError(true); return; }
@@ -27,6 +37,25 @@ export default function FloorPlanWorkspacePage() {
     return ()=>controller.abort();
   },[configAttempt]);
   useEffect(()=>{
+    if(!config) return;
+    setRooms(current=>current ?? config.room_types.map(type=>({room_type:type.room_type,count:type.minimum,size:null})));
+    setRatio(current=>current || config.aspect_ratios[0]);
+    setBudget(current=>current || String(config.default_budget_seconds));
+  },[config]);
+  const preparedValid=isPreparedCurrent(prepared,land.doc,land.result);
+  const dimensions=approach==="direct"?directDimensions:preparedDimensions;
+  const width=fromMeters(dimensions.width), length=fromMeters(dimensions.length);
+  const maximum=preparedValid && prepared?{width:prepared.result.floor_width,length:prepared.result.floor_length}:undefined;
+  const envelopeValid=width!==null && length!==null && (approach==="direct" || (!!maximum && width<=maximum.width && length<=maximum.length));
+  let generationRequest: GenerationRequest|null=null, generationError:string|null=null;
+  if(config) {
+    try { generationRequest=buildGenerationRequest({approach,width:width ?? NaN,length:length ?? NaN,aspectRatio:ratio==="__numeric__"?(numericRatio.trim()?Number(numericRatio):NaN):ratio,rooms:rooms ?? [],budget:budget.trim()?Number(budget):NaN,...(approach==="prepared"?{spatialValid:preparedValid,maximum,placement:preparedValid?prepared?.result.placement:undefined}:{})},config); }
+    catch(error) { generationError=error instanceof Error?error.message:"Configuration is invalid."; }
+  }
+  useEffect(()=>{
+    viewport.current?.setEnvelope(envelopeValid && width!==null && length!==null ? {width,length,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})}:null);
+  },[approach,envelopeValid,width,length,prepared,preparedValid]);
+  useEffect(()=>{
     viewport.current?.setLand({doc:land.doc,selectedVertex:land.selectedVertex,selectedEdge:land.selectedEdge,previewEdge:land.pickingRoad?(land.previewEdge ?? land.selectedEdge):land.previewEdge,result:land.review?land.result:null,editing:!land.review},land.pickingRoad,busy || !config,{
       selectVertex:index=>dispatch({type:"select",index}),
       moveVertex:(index,point)=>{if(config)dispatch({type:"move",index,point,limits:config});},
@@ -37,6 +66,12 @@ export default function FloorPlanWorkspacePage() {
   useEffect(()=>{viewport.current?.setWorkspace(mode,settingsRef.current);},[mode]);
   useEffect(()=>{viewport.current?.setSettings(mode==="land"?{...settings,mode:"2d",projection:"orthographic"}:settings);},[settings,mode]);
   useEffect(()=>{ if(mode==="land" && land.review && !previousReview.current) viewport.current?.frameContent(); if(mode==="land") previousReview.current=land.review; },[land.review,mode]);
+  useEffect(()=>{
+    if(mode!=="floor") return;
+    const result=approach==="prepared" && preparedValid ? prepared?.result ?? null : null;
+    const previous=framedFloor.current;
+    if(envelopeValid && (!previous || previous.approach!==approach || previous.result!==result)) { viewport.current?.frameContent(); framedFloor.current={approach,result}; }
+  },[mode,approach,prepared,preparedValid,envelopeValid]);
   const update=(change:Partial<ViewSettings>)=>setSettings(current=>({...current,...change}));
   const invalid=config?validateBoundary(land.doc.boundary,config):"Load spatial configuration to edit the land.";
   const road=land.doc.roads[0];
@@ -60,12 +95,10 @@ export default function FloorPlanWorkspacePage() {
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review · scroll to zoom":land.pickingRoad?"Select an edge, then attach the road in the panel":"Drag a vertex to edit · drag empty space to pan"):settings.mode==="2d"?"Sample floor plan · drag to pan · scroll to zoom":"Sample floor plan · drag to orbit · right-drag to pan"}</p>
     </section>
     <aside className="workspace-panel" aria-labelledby="properties-title">
-      {mode==="floor" ? <><div className="panel-heading"><p className="eyebrow">Floor plan</p><h2 id="properties-title">Visualization</h2><p>Adjust how the sample plan is displayed.</p></div>
-        <fieldset className="settings-group"><legend>Display</legend><label className="setting-row">Room labels<input type="checkbox" checked={settings.labels} onChange={e=>update({labels:e.target.checked})}/></label>{settings.mode==="2d" && <label className="setting-row">Dimensions<input type="checkbox" checked={settings.dimensions} onChange={e=>update({dimensions:e.target.checked})}/></label>}<label className="setting-row">Grid<input type="checkbox" checked={settings.grid} onChange={e=>update({grid:e.target.checked})}/></label></fieldset>
-        {settings.mode==="3d" && <fieldset className="settings-group"><legend>3D view</legend><label className="setting-field">Projection<select value={settings.projection} onChange={e=>update({projection:e.target.value as ViewSettings["projection"]})}><option value="orthographic">Orthographic</option><option value="perspective">Perspective</option></select></label><label className="setting-field">Wall height <span>{(settings.wallHeight/10).toFixed(1)} m</span><input type="range" min="22" max="40" value={settings.wallHeight} onChange={e=>update({wallHeight:Number(e.target.value)})}/></label></fieldset>}</>
+      {mode==="floor" ? <GenerationPanel config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
       : <><div className="panel-heading"><p className="eyebrow">Land</p><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2><p>{land.review?"Prepared spaces from the server.":"Shape the parcel and attach its entry road."}</p></div>
         {!config && <div className="land-message" role={configError?"alert":"status"}>{configError ?? "Loading spatial configuration…"}{configError && <button type="button" className="secondary-button" onClick={()=>setConfigAttempt(n=>n+1)}>Retry</button>}</div>}
-        {land.review && land.result ? <><dl className="summary-list"><div><dt>Land area</dt><dd>{(area(land.doc.boundary)/100).toFixed(1)} m²</dd></div><div><dt>Buildable area</dt><dd>{(area(land.result.buildable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Usable area</dt><dd>{(area(land.result.usable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Available width</dt><dd>{(land.result.floor_width/10).toFixed(1)} m</dd></div><div><dt>Available length</dt><dd>{(land.result.floor_length/10).toFixed(1)} m</dd></div><div><dt>Width alignment</dt><dd>{label(land.result.floor_width_alignment)}</dd></div></dl><p className="land-hint">Setback distances are not included in the server response. The buildable boundary is shown on the plan.</p><button type="button" className="secondary-button" onClick={()=>dispatch({type:"edit"})}>Return to land editing</button></>
+        {land.review && land.result ? <><dl className="summary-list"><div><dt>Land area</dt><dd>{(area(land.doc.boundary)/100).toFixed(1)} m²</dd></div><div><dt>Buildable area</dt><dd>{(area(land.result.buildable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Usable area</dt><dd>{(area(land.result.usable_boundary)/100).toFixed(1)} m²</dd></div><div><dt>Available width</dt><dd>{(land.result.floor_width/10).toFixed(1)} m</dd></div><div><dt>Available length</dt><dd>{(land.result.floor_length/10).toFixed(1)} m</dd></div><div><dt>Width alignment</dt><dd>{label(land.result.floor_width_alignment)}</dd></div></dl><p className="land-hint">Setback distances are not included in the server response. The buildable boundary is shown on the plan.</p><div className="button-row"><button type="button" className="primary-button" onClick={()=>{if(land.result){setPrepared({doc:land.doc,result:land.result});setPreparedDimensions({width:String(land.result.floor_width/10),length:String(land.result.floor_length/10)});setApproach("prepared");setMode("floor");}}}>Use prepared space</button><button type="button" className="secondary-button" onClick={()=>dispatch({type:"edit"})}>Return to land editing</button></div></>
         : <fieldset className="land-form" disabled={!config || busy}>
           <div className="settings-group"><p className="group-title">Boundary</p><p className="land-stat">{(area(land.doc.boundary)/100).toFixed(1)} <small>m² land area</small></p>
             <form onSubmit={e=>{e.preventDefault(); const value=Number(new FormData(e.currentTarget).get("area")); if(config)dispatch({type:"area",target:value*100,limits:config});}}><label className="setting-field">Target area (m²)<input name="area" type="number" min="0.01" step="any" placeholder={(area(land.doc.boundary)/100).toFixed(1)} required /></label><button type="submit" className="secondary-button">Apply area</button></form>

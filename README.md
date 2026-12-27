@@ -7,13 +7,13 @@
 [![License MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 ![Development status Alpha](https://img.shields.io/badge/Status-Alpha-orange)
 
-FPG App is an early-stage project for residential floor-plan planning. The client supports land editing and spatial preparation, plus a sample floor plan in 2D and 3D; floor-plan generation is pending. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; generation integration remains pending.
+FPG App is an early-stage project for residential floor-plan planning. The client supports land editing and spatial preparation, plus floor-plan configuration from direct dimensions or prepared space; job submission is pending. The FastAPI backend exposes spatial preparation and background generation jobs over HTTP; generation integration remains pending.
 
 The application is built for early-stage residential planning, rather than replacing architectural design or producing construction drawings.
 
 ## What it does
 
-- Edit a land parcel, prepare its buildable space, and inspect a sample floor plan in 2D or 3D.
+- Edit a land parcel, prepare its buildable space, and configure a floor envelope and room requirements.
 - The HTTP backend provides spatial preparation, generation jobs, configuration discovery, health and readiness.
 
 ## How it works
@@ -24,7 +24,7 @@ The former computational pipeline was removed as part of the backend reset. The 
 
 | Component | Responsibility |
 | --- | --- |
-| [FPG Client](fpg-client/README.md) | Browser land editing, spatial preparation and sample-plan visualization. React, TypeScript, Vite, Tailwind CSS and Three.js. |
+| [FPG Client](fpg-client/README.md) | Browser land editing, spatial preparation and floor-plan configuration. React, TypeScript, Vite, Tailwind CSS and Three.js. |
 | [FPG Server](fpg-server/README.md) | FastAPI host with spatial preparation and background generation APIs backed by Core 0.3.0. |
 | [FPG Core](https://github.com/Mithila001/fpg-core) | Independent Python package providing computational algorithms and domain contracts. |
 

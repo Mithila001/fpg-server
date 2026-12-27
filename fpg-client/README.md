@@ -1,6 +1,6 @@
 # FPG Client
 
-React, TypeScript and Vite application for residential floor-plan planning. The workspace provides land editing and server-backed spatial preparation alongside a static sample floor plan in 2D and 3D. Floor-plan generation is not yet integrated.
+React, TypeScript and Vite application for residential floor-plan planning. The workspace supports land editing, server-backed spatial preparation, and floor-plan generation configuration using direct dimensions or prepared land. Job submission and generation are not yet implemented.
 
 ## Development
 
@@ -25,3 +25,7 @@ The [legacy frontend migration reference](docs/legacy-frontend-migration.md) rec
 The sample geometry and visualization modules are in `src/visualization/`. Run `node --experimental-strip-types scripts/check-visualization.mjs` for the focused fixture and wall-opening check.
 
 Land edits are session-only. Spatial preparation currently requires exactly one main-entry road; boundary edits clear its edge association and any prior result. Run `node --experimental-strip-types scripts/check-land.mjs` for the focused land geometry and state check.
+
+Floor Plan mode displays the configured floor envelope; choose **Use prepared space** in spatial review to configure from a prepared parcel. Requests are validated locally but not submitted in this phase. The configuration API does not expose the separate mandatory-room list or attached-bathroom policy; the client uses published room-count limits and conservatively applies the server default bathroom rule, so server validation remains authoritative. Minimum-area estimates are advisory only.
+
+Run `node --experimental-strip-types scripts/check-generation-config.mjs` for the focused generation configuration check.

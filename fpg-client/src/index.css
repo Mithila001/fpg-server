@@ -80,3 +80,20 @@ a:focus-visible { outline: 2px solid #477f7a; outline-offset: 4px; }
 .summary-list div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #edf1ef; padding: 10px 0; font-size: 12px; }
 .summary-list dt { color: #788b81; } .summary-list dd { text-align: right; margin: 0; color: #294b40; font-weight: 600; }
 @media (max-width: 700px) { .viewport-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } }
+.room-dialog { width: min(720px, calc(100vw - 32px)); max-height: min(760px, calc(100dvh - 32px)); padding: 0; border: 1px solid #dce6e1; border-radius: 10px; color: #192831; background: #fff; box-shadow: 0 20px 70px #142e2540; }
+.room-dialog::backdrop { background: #203a34a0; }
+.room-dialog form { padding: 26px; }
+.dialog-header { display: flex; justify-content: space-between; gap: 20px; border-bottom: 1px solid #e4ece8; padding-bottom: 18px; }
+.dialog-header h2 { margin: 7px 0 0; font-size: 21px; letter-spacing: -.03em; }
+.dialog-header p:last-child, .dialog-hint { color: #71857b; font-size: 12px; line-height: 1.5; margin: 8px 0 0; }
+.dialog-close { align-self: start; border: 0; background: transparent; color: #587267; font-size: 24px; cursor: pointer; }
+.room-list { margin-top: 8px; }
+.room-row { display: grid; grid-template-columns: minmax(120px,1fr) 90px 140px; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid #edf1ef; }
+.room-row strong, .room-row small { display: block; }
+.room-row strong { font-size: 13px; } .room-row small { color: #84948d; font-size: 11px; margin-top: 4px; }
+.room-row label { color: #6c8076; font-size: 11px; }
+.room-row input, .room-row select { display: block; width: 100%; margin-top: 5px; border: 1px solid #dce6e1; border-radius: 5px; padding: 8px; background: white; color: #263e36; font: inherit; font-size: 12px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.dialog-actions .primary-button { width: auto; margin: 0; }
+.ready-message { color: #315e4f; background: #eef6f1; border-radius: 5px; padding: 11px; font-size: 12px; line-height: 1.5; }
+@media (max-width: 540px) { .room-dialog form { padding: 18px; } .room-row { grid-template-columns: 1fr 72px 112px; gap: 8px; } }

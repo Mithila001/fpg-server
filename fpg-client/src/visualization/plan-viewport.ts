@@ -4,6 +4,7 @@ import type { FloorPlan } from "./floor-plan";
 import { buildPlan, disposeTree } from "./plan-geometry";
 import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
+import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number }
 
@@ -24,6 +25,8 @@ export class PlanViewport {
   private span: number;
   private plan: FloorPlan;
   private land: THREE.Group | null = null;
+  private envelope: THREE.Group | null = null;
+  private envelopeBoundary: Point[] | null = null;
   private landView: LandView | null = null;
   private workspace: "land" | "floor" = "floor";
   private views: Partial<Record<"land" | "floor", {position: THREE.Vector3; target: THREE.Vector3; zoom: number; center: THREE.Vector3; span: number}>> = {};
@@ -90,10 +93,18 @@ export class PlanViewport {
     this.camera.updateProjectionMatrix(); this.render();
   }
   private applyVisibility() {
-    this.model.two.visible = this.workspace === "floor" && this.settings.mode === "2d"; this.model.three.visible = this.workspace === "floor" && this.settings.mode === "3d";
+    this.model.two.visible = false; this.model.three.visible = false;
+    if (this.envelope) this.envelope.visible = this.workspace === "floor";
     if (this.land) this.land.visible = this.workspace === "land";
     this.model.labels2.visible = this.settings.labels; this.model.labels3.visible = this.settings.labels;
     this.model.dimensions.visible = this.settings.dimensions; this.grid.visible = this.settings.grid;
+  }
+  setEnvelope(view: EnvelopeView | null) {
+    if (this.envelope) { this.scene.remove(this.envelope); disposeTree(this.envelope); }
+    const built = view ? buildEnvelope(view) : null;
+    this.envelope = built?.group ?? null; this.envelopeBoundary = built?.boundary ?? null;
+    if (this.envelope) this.scene.add(this.envelope);
+    this.applyVisibility(); this.render();
   }
   setLand(view: LandView, roadPicking: boolean, locked: boolean, callbacks: NonNullable<PlanViewport["callbacks"]>) {
     this.landView = view; this.roadPicking = roadPicking; this.locked = locked; this.callbacks = callbacks;
@@ -114,7 +125,7 @@ export class PlanViewport {
     this.applyVisibility(); this.render();
   }
   frameContent() {
-    const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.plan.boundary;
+    const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.envelopeBoundary ?? this.plan.boundary;
     const xs=boundary.map(p=>p.x), ys=boundary.map(p=>p.y);
     this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,(Math.min(...ys)+Math.max(...ys))/2);
     this.span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),10);
@@ -206,6 +217,7 @@ export class PlanViewport {
     this.renderer.domElement.removeEventListener("pointercancel", this.pointerUp, true);
     this.renderer.domElement.removeEventListener("pointerleave", this.pointerLeave);
     if(this.land) disposeTree(this.land);
+    if(this.envelope) disposeTree(this.envelope);
     this.controls.removeEventListener("change", this.render); this.controls.dispose();
     disposeTree(this.model.two); disposeTree(this.model.three); disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();
