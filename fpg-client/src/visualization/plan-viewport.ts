@@ -63,18 +63,43 @@ export class PlanViewport {
     const camera = this.settings.mode === "3d" && this.settings.projection === "perspective"
       ? new THREE.PerspectiveCamera(40, this.width / this.height, 0.1, 3000)
       : new THREE.OrthographicCamera(-this.span, this.span, this.span, -this.span, 0.1, 3000);
-    if (this.settings.mode === "2d") camera.up.set(0, 0, -1);
+    if (this.settings.mode === "2d") camera.up.set(0, 0, 1);
     return camera;
   }
   private makeControls() {
     const controls = new OrbitControls(this.camera, this.renderer.domElement);
     controls.enableDamping = false; controls.screenSpacePanning = true;
-    controls.target.copy(this.center); controls.minDistance = 10; controls.maxDistance = 1000;
-    controls.minZoom = 0.2; controls.maxZoom = 8;
+    controls.target.copy(this.center); controls.minDistance = 10; controls.maxDistance = Math.max(800, this.span * 8);
+    controls.minZoom = 0.25; controls.maxZoom = 8;
     if (this.settings.mode === "2d") { controls.enableRotate = false; controls.mouseButtons.LEFT = THREE.MOUSE.PAN; }
     else { controls.maxPolarAngle = Math.PI / 2 - 0.06; }
-    controls.addEventListener("change", this.render); return controls;
+    controls.addEventListener("change", this.updateGrid); controls.addEventListener("change", this.render); return controls;
   }
+  private updateGrid = () => {
+    const distance = this.camera.position.distanceTo(this.controls.target);
+    const extent = this.camera instanceof THREE.OrthographicCamera
+      ? Math.max(this.camera.right - this.camera.left, this.camera.top - this.camera.bottom) / this.camera.zoom
+      : distance * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.max(1, this.camera.aspect) * 1.25;
+    const size = Math.max(400, Math.ceil((extent + 100) / 100) * 100);
+    if (size !== this.grid.userData.size) {
+      const previous = this.grid.geometry;
+      const replacement = new THREE.GridHelper(size, size / 10, visualizationColor("grid-major", this.settings.appearance), visualizationColor("grid-minor", this.settings.appearance));
+      this.grid.geometry = replacement.geometry;
+      replacement.material.dispose();
+      const colors = this.grid.geometry.getAttribute("color");
+      const centerLine = (colors.count / 4 - 1) / 2;
+      const major = new THREE.Color(visualizationColor("grid-major", this.settings.appearance));
+      const minor = new THREE.Color(visualizationColor("grid-minor", this.settings.appearance));
+      for (let i = 0; i < colors.count / 4; i++) for (let j = 0; j < 4; j++) {
+        const color = i === centerLine ? major : minor;
+        colors.setXYZ(i * 4 + j, color.r, color.g, color.b);
+      }
+      colors.needsUpdate = true;
+      previous.dispose();
+      this.grid.userData.size = size;
+    }
+    this.grid.position.set(this.controls.target.x, -0.15, this.controls.target.z);
+  };
   private render = () => {
     if (this.frame !== null) return;
     this.frame = requestAnimationFrame(() => { this.frame = null;
@@ -91,7 +116,7 @@ export class PlanViewport {
     if (this.camera instanceof THREE.PerspectiveCamera) this.camera.aspect = this.width / this.height;
     else { const h = this.span * .8; this.camera.left = -h * this.width / this.height; this.camera.right = h * this.width / this.height; this.camera.top = h; this.camera.bottom = -h; }
     this.camera.far = Math.max(3000, this.span * 10);
-    this.camera.updateProjectionMatrix(); this.render();
+    this.camera.updateProjectionMatrix(); this.updateGrid(); this.render();
   }
   private applyVisibility() {
     if(this.model) { this.model.two.visible=this.workspace==="floor" && this.settings.mode==="2d"; this.model.three.visible=this.workspace==="floor" && this.settings.mode==="3d"; this.model.labels2.visible=this.settings.labels; this.model.labels3.visible=this.settings.labels; this.model.dimensions.visible=this.settings.dimensions; }
@@ -119,7 +144,7 @@ export class PlanViewport {
     this.setSettings(mode === "land" ? {...settings,mode:"2d",projection:"orthographic"} : settings);
     const saved = this.views[mode];
     if (saved) {
-      this.center.copy(saved.center); this.span=saved.span; this.controls.maxDistance=Math.max(1000,this.span*10);
+      this.center.copy(saved.center); this.span=saved.span; this.controls.maxDistance=Math.max(800,this.span*8);
       this.resize(); this.camera.position.copy(saved.position); this.camera.zoom=saved.zoom; this.camera.updateProjectionMatrix(); this.controls.target.copy(saved.target); this.controls.update();
     } else this.frameContent();
     this.applyVisibility(); this.render();
@@ -129,7 +154,7 @@ export class PlanViewport {
     const xs=boundary.map(p=>p.x), ys=boundary.map(p=>p.y);
     this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,(Math.min(...ys)+Math.max(...ys))/2);
     this.span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),10);
-    this.controls.maxDistance = Math.max(1000, this.span * 10);
+    this.controls.maxDistance = Math.max(800, this.span * 8);
     this.resize(); this.fit();
   }
   private screenPoint(p: Point) {
@@ -192,11 +217,11 @@ export class PlanViewport {
     }
     if (appearanceChanged) this.applyAppearance(next.appearance);
     if (cameraChanged) {
-      this.controls.removeEventListener("change", this.render); this.controls.dispose();
-      this.camera = this.makeCamera(); if (next.mode === "2d") this.camera.up.set(0, 0, -1);
-      if (next.mode === "2d") this.camera.position.copy(target).add(new THREE.Vector3(0, Math.max(oldDistance, 1), 0));
+      this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
+      this.camera = this.makeCamera(); if (next.mode === "2d") this.camera.up.set(0, 0, 1);
+      if (next.mode === "2d") this.camera.position.copy(target).add(new THREE.Vector3(0, -Math.max(oldDistance, 1), 0));
       else if (previousMode === "3d") this.camera.position.copy(oldCamera.position);
-      else { this.camera.up.set(0, 1, 0); this.camera.position.copy(target).add(new THREE.Vector3(oldDistance * .5, oldDistance * .65, oldDistance * .5)); }
+      else { this.camera.up.set(0, 1, 0); this.camera.position.copy(target).add(new THREE.Vector3(oldDistance * .5, oldDistance * .65, -oldDistance * .5)); }
       if (oldCamera instanceof THREE.OrthographicCamera && this.camera instanceof THREE.OrthographicCamera) this.camera.zoom = oldCamera.zoom;
       this.controls = this.makeControls(); this.controls.target.copy(target); this.resize(); this.controls.update();
     }
@@ -218,16 +243,16 @@ export class PlanViewport {
   }
   fit() {
     this.controls.target.copy(this.center);
-    this.camera.up.set(0, this.settings.mode === "2d" ? 0 : 1, this.settings.mode === "2d" ? -1 : 0);
+    this.camera.up.set(0, this.settings.mode === "2d" ? 0 : 1, this.settings.mode === "2d" ? 1 : 0);
     const aspect = this.width / this.height, extent = this.span * 1.3 * Math.max(1, 1 / aspect);
     if (this.camera instanceof THREE.OrthographicCamera) { this.camera.zoom = this.span * 1.6 / extent; this.camera.updateProjectionMatrix(); }
     const d = this.camera instanceof THREE.PerspectiveCamera ? extent / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) * 1.25 : this.span * 2;
-    this.camera.position.copy(this.center).add(this.settings.mode === "2d" ? new THREE.Vector3(0, d, 0) : new THREE.Vector3(d * .65, d * .8, d * .65));
+    this.camera.position.copy(this.center).add(this.settings.mode === "2d" ? new THREE.Vector3(0, -d, 0) : new THREE.Vector3(d * .65, d * .8, -d * .65));
     this.controls.update(); this.render();
   }
   zoom(factor: number) {
-    if (this.camera instanceof THREE.OrthographicCamera) { this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, .2, 8); this.camera.updateProjectionMatrix(); }
-    else { const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(1 / factor); this.camera.position.copy(this.controls.target).add(offset); }
+    if (this.camera instanceof THREE.OrthographicCamera) { this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, .25, 8); this.camera.updateProjectionMatrix(); }
+    else { const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(1 / factor); offset.clampLength(this.controls.minDistance, this.controls.maxDistance); this.camera.position.copy(this.controls.target).add(offset); }
     this.controls.update(); this.render();
   }
   dispose() {
@@ -239,7 +264,7 @@ export class PlanViewport {
     this.renderer.domElement.removeEventListener("pointerleave", this.pointerLeave);
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
-    this.controls.removeEventListener("change", this.render); this.controls.dispose();
+    this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
     if(this.model) {disposeTree(this.model.two);disposeTree(this.model.three);} disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();
   }

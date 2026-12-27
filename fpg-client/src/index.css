@@ -238,16 +238,16 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .workspace-viewport[data-canvas-appearance="dark"] .viewport-caption { color: var(--viz-dark-label); }
 .workspace-viewport[data-canvas-appearance="light"] .viewport-error { color: var(--viz-error); }
 .workspace-viewport[data-canvas-appearance="dark"] .viewport-error { color: var(--viz-dark-error); }
-.viewport-controls { position: absolute; top: 20px; left: 20px; display: flex; align-items: center; gap: 5px; padding: 5px; background: var(--surface-structural); border: 1px solid var(--border-default); border-radius: 8px; box-shadow: 0 4px 16px color-mix(in srgb, var(--foundation-navy-deep) 30%, transparent); }
-.viewport-appearance { position: absolute; top: 20px; right: 20px; z-index: 1; display: grid; width: 38px; height: 38px; place-items: center; padding: 0; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-structural); color: var(--text-on-dark); box-shadow: 0 4px 16px color-mix(in srgb, var(--foundation-navy-deep) 30%, transparent); cursor: pointer; }
-.viewport-appearance:hover { background: var(--surface-panel); }
-.viewport-appearance:active { background: var(--foundation-navy-deep); }
-.viewport-appearance svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.viewport-controls button { border: 0; border-radius: 5px; padding: 8px 11px; background: transparent; color: var(--text-on-dark-muted); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
-.viewport-controls button:hover, .viewport-controls button[aria-pressed="true"] { color: var(--text-on-dark); background: var(--action-primary); }
-.viewport-controls button:active { color: var(--text-on-dark); background: var(--action-pressed); }
-.viewport-controls button:focus-visible, .settings-group :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.mode-controls { display: flex; border-right: 1px solid var(--border-default); padding-right: 5px; }
+.workspace-controls { position: absolute; top: 20px; left: 20px; display: flex; align-items: center; gap: 3px; padding: 5px; background: var(--surface-structural); border: 1px solid var(--border-default); border-radius: 8px; box-shadow: 0 4px 16px color-mix(in srgb, var(--foundation-navy-deep) 30%, transparent); }
+.viewport-controls { position: absolute; top: 20px; right: 20px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px; background: var(--surface-structural); border: 1px solid var(--border-default); border-radius: 8px; box-shadow: 0 4px 16px color-mix(in srgb, var(--foundation-navy-deep) 30%, transparent); }
+.workspace-controls button, .viewport-controls button { display: grid; width: 36px; height: 36px; place-items: center; border: 0; border-radius: 5px; padding: 0; background: transparent; color: var(--text-on-dark-muted); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.workspace-controls button { width: auto; padding: 0 11px; }
+.workspace-controls button:not(:disabled):hover, .viewport-controls button:not(:disabled):hover, .workspace-controls button[aria-pressed="true"] { color: var(--text-on-dark); background: var(--action-primary); }
+.workspace-controls button:not(:disabled):active, .viewport-controls button:not(:disabled):active { color: var(--text-on-dark); background: var(--action-pressed); }
+.viewport-controls button:focus-visible, .workspace-controls button:focus-visible, .settings-group :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.viewport-controls svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.toolbar-separator { width: 22px; height: 1px; margin: 2px 0; background: var(--border-default); }
+.viewport-controls button:disabled, .workspace-controls button:disabled { color: var(--state-disabled-text); opacity: .7; cursor: not-allowed; }
 .viewport-caption { position: absolute; left: 24px; bottom: 18px; margin: 0; color: var(--text-muted); font-size: 11px; pointer-events: none; }
 .viewport-caption span { padding: 0 4px; }
 .viewport-error { position: absolute; inset: 45% 20px auto; text-align: center; color: var(--state-error); font-size: 13px; }
@@ -326,7 +326,7 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .review-back { display: flex; width: 100%; min-height: 38px; align-items: center; justify-content: center; gap: 7px; margin: 0; border-color: transparent; background: transparent; color: var(--text-muted); }
 .review-back svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .review-back:not(:disabled):hover { background: var(--surface-selected); color: var(--text-primary); }
-@media (max-width: 700px) { .viewport-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-appearance { top: 8px; right: 8px; } .viewport-caption { left: 12px; bottom: 8px; } }
+@media (max-width: 700px) { .workspace-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls { top: 8px; right: 8px; left: auto; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } }
 .room-dialog { position: fixed; inset: 0; width: min(640px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); margin: auto; overflow: hidden; padding: 0; border: 1px solid var(--border-default); border-radius: 10px; color: var(--text-primary); background: var(--surface-panel); box-shadow: 0 20px 70px color-mix(in srgb, var(--foundation-navy-deep) 45%, transparent); }
 .room-dialog[open] { display: flex; flex-direction: column; }
 .room-dialog::backdrop { background: color-mix(in srgb, var(--foundation-navy-deep) 62%, transparent); }

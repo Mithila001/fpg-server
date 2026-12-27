@@ -22,6 +22,10 @@ npm run build
 
 The [legacy frontend migration reference](docs/legacy-frontend-migration.md) records geometry and workflow decisions for future redevelopment. The [server HTTP API](../fpg-server/docs/API.md) is authoritative for future integration. Project units remain 10 per meter and 100 square units per square meter.
 
+## Architectural coordinates
+
+Domain coordinates use Front = −Y, Back = +Y, Left = −X and Right = +X. The default 2D viewport places Front at the bottom and Back at the top while preserving left/right orientation. Three.js mapping and camera up/orientation must preserve these meanings across 2D and 3D views; do not mirror or arbitrarily rotate domain geometry to correct a visualization. Land-specific orientation transforms remain governed by the spatial preparation contract. Project units remain 10 units per metre.
+
 The sample geometry and visualization modules are in `src/visualization/`. Run `node --experimental-strip-types scripts/check-visualization.mjs` for the focused fixture and wall-opening check.
 
 Land edits are session-only. Spatial preparation currently requires exactly one main-entry road; boundary edits clear its edge association and any prior result. Run `node --experimental-strip-types scripts/check-land.mjs` for the focused land geometry and state check.

@@ -189,14 +189,20 @@ export default function FloorPlanWorkspacePage() {
     <section className="workspace-viewport" data-canvas-appearance={settings.appearance} aria-label={mode==="land"?"Land viewport":"Floor plan viewport"}>
       <div ref={container} className="viewport-surface" />
       {viewError && <p className="viewport-error" role="alert">The visualization could not start. Check that WebGL is available in your browser.</p>}
-      <div className="viewport-controls" aria-label="View controls">
-        <div className="mode-controls" role="group" aria-label="Workspace mode"><button type="button" aria-pressed={mode==="land"} onClick={()=>setMode("land")}>Land</button><button type="button" aria-pressed={mode==="floor"} onClick={()=>setMode("floor")}>Floor Plan</button></div>
-        {mode==="floor" && <div className="mode-controls" role="group" aria-label="View mode"><button type="button" aria-pressed={settings.mode==="2d"} onClick={()=>update({mode:"2d"})}>2D</button><button type="button" aria-pressed={settings.mode==="3d"} onClick={()=>update({mode:"3d"})}>3D</button></div>}
-        <button type="button" onClick={()=>viewport.current?.frameContent()}>Fit view</button><button type="button" aria-label="Zoom in" onClick={()=>viewport.current?.zoom(1.25)}>+</button><button type="button" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}>−</button>
+      <div className="workspace-controls" role="group" aria-label="Workspace mode"><button type="button" aria-pressed={mode==="land"} onClick={()=>setMode("land")}>Land</button><button type="button" aria-pressed={mode==="floor"} onClick={()=>setMode("floor")}>Floor Plan</button></div>
+      <div className="viewport-controls" role="group" aria-label="Canvas controls">
+        <button type="button" title={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} aria-label={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} onClick={()=>update({appearance:settings.appearance==="light"?"dark":"light"})}>
+          {settings.appearance==="light"?<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.2 15.3A8.5 8.5 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z" /></svg>:<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}
+        </button>
+        {mode==="floor" && <button type="button" title={`Switch to ${settings.mode==="2d"?"3D":"2D"} view`} aria-label={`Switch to ${settings.mode==="2d"?"3D":"2D"} view`} onClick={()=>update({mode:settings.mode==="2d"?"3d":"2d"})}>
+          {settings.mode==="2d"?<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4.5 7.5 7.5 4.2 7.5-4.2M12 11.7V21"/></svg>:<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5 12 3l8 2.5v12L12 21l-8-3.5v-12Z"/><path d="M4 5.5 12 9l8-3.5M12 9v12"/></svg>}
+        </button>}
+        <span className="toolbar-separator" aria-hidden="true" />
+        <button type="button" title="Fit view" aria-label="Fit view" onClick={()=>viewport.current?.frameContent()}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 8l6-5m12 5-6-5M3 16l6 5m12-5-6 5"/></svg></button>
+        <span className="toolbar-separator" aria-hidden="true" />
+        <button type="button" title="Zoom in" aria-label="Zoom in" onClick={()=>viewport.current?.zoom(1.25)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" title="Zoom out" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       </div>
-      <button className="viewport-appearance" type="button" title={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} aria-label={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} onClick={()=>update({appearance:settings.appearance==="light"?"dark":"light"})}>
-        {settings.appearance==="light"?<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.2 15.3A8.5 8.5 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z" /></svg>:<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}
-      </button>
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result||savedResult?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className={mode==="land"||job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">

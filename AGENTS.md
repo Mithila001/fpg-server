@@ -9,6 +9,7 @@ The repository contains two independently runnable projects: `fpg-server/` and `
 - The server uses Python 3.11 or newer. Keep deployment settings in environment variables and computational configuration separate from deployment settings. Prefer static inspection and focused verification. Run expensive parity, lifecycle, benchmark, or deployment evaluations only when explicitly authorized.
 - The client uses React, TypeScript, Vite and Konva. Retain port 5173 and strictPort; investigate a conflict rather than terminating unrelated processes. Keep transport and API mapping separate from UI and geometry.
 - Preserve the canonical unit convention: 10 project units per meter; 100 square project units per square meter.
+- Architectural coordinates: Front = −Y, Back = +Y, Left = −X, Right = +X; default 2D places Front at screen bottom. Preserve these semantics in Three.js mapping and camera orientation. Never mirror or arbitrarily rotate domain geometry to fix visualization; project units remain 10 per metre. See `fpg-client/README.md` for details.
 - Do not commit virtual environments, Node dependencies, caches, local configuration, generated runtime data or worktrees.
 
 ## Engineering approach
