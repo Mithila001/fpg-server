@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
-import { Raycaster, Vector3 } from "three";
+import { Box3, Raycaster, Vector3 } from "three";
 
 const bundle = await build({
-  stdin: { contents: 'export { buildPlan, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts";', resolveDir: process.cwd() },
+  stdin: { contents: 'export { buildPlan, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
 });
 globalThis.document = { documentElement: {}, createElement: () => ({ getContext: () => ({ fillText() {}, clearRect() {}, measureText(text) { return { width: text.length * 55 }; } }) }) };
 globalThis.HTMLCanvasElement = class {};
 globalThis.getComputedStyle = () => ({ getPropertyValue: name => name.startsWith("--viz-dark-") ? "#303030" : "#808080" });
-const { buildPlan, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+const { buildPlan, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
 const model = buildPlan(sampleFloorPlan);
 assert.ok(model.foundation.children.length > 0, "foundation is part of the shared model");
 const arch = model.details.children.find(mesh => mesh.userData.arch);
@@ -19,7 +19,7 @@ model.root.updateMatrixWorld(true);
 assert.equal(new Raycaster(new Vector3(65, 20, -38.5), new Vector3(1, 0, 0)).intersectObject(arch).length, 0, "arch center remains open");
 assert.ok(new Raycaster(new Vector3(65, 20, -34.2), new Vector3(1, 0, 0)).intersectObject(arch).length, "arch shoulder contains wall");
 applyVisualizationAppearance(model.root, "dark");
-assert.equal(model.walls.children[0].material.color.getHexString(), "303030", "theme updates wall materials");
+assert.equal(model.walls.children[0].material[0].color.getHexString(), "303030", "theme updates wall materials");
 assert.equal(model.foundation.children[0].material.color.getHexString(), "303030", "theme updates foundation materials");
 const root = model.root, wallMeshes = [...model.walls.children], wallGeometries = wallMeshes.map(mesh => mesh.geometry);
 const roomLabels = [...model.labels.children];
@@ -45,7 +45,7 @@ const doorwayRay = new Raycaster(new Vector3(45, 100, -28), new Vector3(0, -1, 0
 assert.equal(doorwayRay.intersectObjects(model.walls.children).length, 0, "the doorway must remain open in plan view");
 presentPlan(model, "3d", 28, true, true, .25);
 assert.equal(model.walls.scale.y * model.constructionHeight, 7);
-assert.equal(arch.material.clippingPlanes[0].constant, 7, "the arch is cut at the visible wall height");
+assert.equal(arch.material[0].clippingPlanes[0].constant, 7, "the arch is cut at the visible wall height");
 assert.ok(model.symbols.visible && model.symbols.children[0].material.opacity > 0 && model.symbols.children[0].material.opacity < 1);
 for (const detail of model.details.children.filter(mesh => mesh.visible && mesh.userData.verticalRange)) {
   const [bottom, top] = detail.userData.verticalRange;
@@ -64,7 +64,7 @@ const wallBeforeLabel = sightline.intersectObjects(model.walls.children)[0];
 const seenLabel = sightline.intersectObject(firstLabel)[0];
 assert.ok(wallBeforeLabel && seenLabel && wallBeforeLabel.distance < seenLabel.distance, "a wall must occlude a room label behind it");
 const windowRay = new Raycaster(new Vector3(18, 15, 10), new Vector3(0, 0, -1));
-assert.ok(windowRay.intersectObjects(model.details.children).some(hit => hit.object.material.transparent), "window glazing must remain in the opening");
+assert.ok(windowRay.intersectObjects(model.details.children).some(hit => (Array.isArray(hit.object.material) ? hit.object.material[hit.face.materialIndex] : hit.object.material).transparent), "window glazing must remain in the opening");
 for (const lintel of model.details.children.filter(mesh => mesh.userData.lintelBottom !== undefined && !mesh.userData.arch)) {
   assert.equal(lintel.position.y + (model.constructionHeight - lintel.userData.lintelBottom) * lintel.scale.y / 2, 35);
 }
@@ -76,7 +76,7 @@ for (const height of [5, 15, 22, 40]) {
     assert.equal(detail.visible, height > bottom);
     if (detail.visible) assert.ok(detail.position.y + (top-bottom)*detail.scale.y/2 <= height+1e-9);
   }
-  assert.equal(arch.material.clippingPlanes[0].constant, height);
+  assert.equal(arch.material[0].clippingPlanes[0].constant, height);
   for (const cap of model.details.children.filter(mesh => mesh.userData.archCap && mesh.visible)) {
     assert.equal(cap.position.y, height, "arch cut caps follow the selected height");
     assert.ok(cap.scale.x > 0);
@@ -154,11 +154,158 @@ const tee = buildPlan({ ...sampleFloorPlan, rooms: [], openings: [], walls: [
   { id:"stem", kind:"shared", room_ids:[], start:{x:10,y:0}, end:{x:10,y:10} },
 ] });
 tee.root.updateMatrixWorld(true);
-for (const x of [9.8, 10.2]) {
-  const hits = new Raycaster(new Vector3(x, 50, 0), new Vector3(0,-1,0)).intersectObjects(tee.walls.children);
-  assert.equal(new Set(hits.map(hit => hit.object)).size, 1, "collinear walls do not overlap at a T-junction");
+for (const x of [9.5, 9.8, 10, 10.2, 10.5]) for (const y of [-.4, 0, .4]) {
+  const hits = new Raycaster(new Vector3(x, 50, -y), new Vector3(0,-1,0)).intersectObjects(tee.walls.children);
+  assert.equal(new Set(hits.map(hit => hit.object)).size, 1, "collinear continuation fills the complete T-junction without overlap");
 }
 disposeTree(tee.root);
+// Compare complete sampled footprints across input permutations and reversed endpoints.
+for (const [name, walls] of Object.entries({
+  cross: [{id:"a",kind:"exterior",start:{x:-10,y:0},end:{x:10,y:0}},{id:"b",kind:"shared",start:{x:0,y:-10},end:{x:0,y:10}}],
+  elbow: [{id:"a",kind:"exterior",start:{x:-10,y:0},end:{x:0,y:0}},{id:"b",kind:"shared",start:{x:0,y:0},end:{x:0,y:10}}],
+  close: [{id:"a",kind:"exterior",start:{x:-10,y:0},end:{x:10,y:0}},{id:"b",kind:"shared",start:{x:0,y:0},end:{x:0,y:10}},{id:"c",kind:"shared",start:{x:1.5,y:0},end:{x:1.5,y:10}}],
+})) {
+  let reference;
+  for (const reverse of [false, true]) for (const reorder of [false, true]) {
+    let list = walls.map(w => ({...w,room_ids:[],start:reverse ? w.end : w.start,end:reverse ? w.start : w.end}));
+    if (reorder) list = list.reverse();
+    const scene = buildPlan({...sampleFloorPlan,rooms:[],openings:[],walls:list}); scene.root.updateMatrixWorld(true);
+    const footprint=[];
+    for (let x=-2; x<=2; x+=.2) for (let y=-2; y<=2; y+=.2) {
+      const hits = new Raycaster(new Vector3(x+.013,30,-y-.017),new Vector3(0,-1,0)).intersectObjects(scene.walls.children);
+      const owners = new Set(hits.map(hit=>hit.object));
+      assert.ok(owners.size<=1, `${name} junction overlaps at ${x},${y}`);
+      footprint.push(owners.size);
+    }
+    if (reference) assert.deepEqual(footprint,reference,`${name} footprint must not depend on ordering`); else reference=footprint;
+    disposeTree(scene.root);
+  }
+}
+// Opening solids and ordinary wall solids must share junction ownership.
+{
+  const scene = buildPlan({...sampleFloorPlan, rooms:[], walls:[
+    {id:"primary",kind:"exterior",room_ids:[],start:{x:0,y:-10},end:{x:0,y:10}},
+    {id:"secondary",kind:"shared",room_ids:[],start:{x:-10,y:0},end:{x:10,y:0}},
+  ],openings:[{id:"window",opening_type:"window",purpose:"window",start:{x:-3,y:0},end:{x:3,y:0},connected_room_ids:[]}]});
+  presentPlan(scene,"3d",40,true,true); scene.root.updateMatrixWorld(true);
+  for (const height of [4,30]) {
+    const point = new Vector3(.1,height,-.1);
+    const owners = [...scene.walls.children,...scene.details.children].filter(mesh => mesh.visible && new Box3().setFromObject(mesh).containsPoint(point));
+    assert.ok(owners.length <= 1,"opening wall solids do not overlap a crossing wall");
+  }
+  disposeTree(scene.root);
+}
+// An arch remains one opening while its wall material yields to a crossing wall.
+{
+  const scene = buildPlan({...sampleFloorPlan,rooms:[],walls:[
+    {id:"primary",kind:"exterior",room_ids:[],start:{x:0,y:-10},end:{x:0,y:10}},
+    {id:"secondary",kind:"shared",room_ids:[],start:{x:-10,y:0},end:{x:10,y:0}},
+  ],openings:[{id:"arch",opening_type:"door",purpose:"cased_opening",start:{x:-3,y:0},end:{x:3,y:0},connected_room_ids:[]}]});
+  presentPlan(scene,"3d",40,true,true); scene.root.updateMatrixWorld(true);
+  assert.equal(scene.details.children.filter(mesh=>mesh.userData.arch).length,1);
+  const hits = new Raycaster(new Vector3(.1,50,-.1),new Vector3(0,-1,0)).intersectObjects([...scene.walls.children,...scene.details.children]);
+  assert.equal(new Set(hits.map(hit=>hit.object)).size,1,"arch lintel does not overlap crossing wall");
+  disposeTree(scene.root);
+}
+// A segmented wall renders fragments of the same full-width arch curve.
+for (const reverse of [false,true]) {
+  const walls = [[0,10],[10,20]].map(([a,b],i) => ({id:`w${i}`,kind:"shared",room_ids:[],start:{x:reverse?b:a,y:0},end:{x:reverse?a:b,y:0}}));
+  const scene=buildPlan({...sampleFloorPlan,rooms:[],walls,openings:[{id:"arch",opening_type:"door",purpose:"cased_opening",start:{x:6,y:0},end:{x:14,y:0},connected_room_ids:[]}]});
+  presentPlan(scene,"3d",40,true,true); scene.root.updateMatrixWorld(true);
+  const hit=(x,height)=>new Raycaster(new Vector3(x,height,3),new Vector3(0,0,-1)).intersectObjects(scene.details.children).some(h=>h.object.userData.arch);
+  assert.ok(hit(6.5,20.5),"outer shoulder uses the full opening radius");
+  assert.ok(!hit(9,20.5) && !hit(11,20.5),"arch stays open across the segment boundary");
+  disposeTree(scene.root);
+}
+// Fragmented windows do not gain a false jamb at the wall segment boundary.
+{
+  const walls=[[0,10],[10,20]].map(([a,b],i)=>({id:`w${i}`,kind:"shared",room_ids:[],start:{x:a,y:0},end:{x:b,y:0}}));
+  const scene=buildPlan({...sampleFloorPlan,rooms:[],walls,openings:[{id:"window",opening_type:"window",purpose:"window",start:{x:6,y:0},end:{x:14,y:0},connected_room_ids:[]}]});
+  assert.equal(scene.symbols.children.length,6,"only the two real window endpoints have jamb strokes");
+  disposeTree(scene.root);
+}
+// Overlapping compatible windows render their union once.
+{
+  const walls=[{id:"w",kind:"shared",room_ids:[],start:{x:0,y:0},end:{x:20,y:0}}];
+  const openings=[[4,12],[8,16]].map(([a,b],i)=>({id:`o${i}`,opening_type:"window",purpose:i ? "ventilation" : "window",start:{x:a,y:0},end:{x:b,y:0},connected_room_ids:[]}));
+  const scene=buildPlan({...sampleFloorPlan,rooms:[],walls,openings});
+  assert.ok(scene.symbols.children.length <= 8,"overlapping windows do not duplicate endpoint symbols");
+  assert.ok(scene.details.children.filter(mesh=>mesh.material?.userData?.vizColor==="window").length <= 3,"overlapping windows form one non-overlapping pane union");
+  disposeTree(scene.root);
+}
+// Passage openings take precedence over overlapping glazing regardless of input order.
+for (const reverse of [false,true]) {
+  const wall={id:"w",kind:"shared",room_ids:[],start:{x:0,y:0},end:{x:20,y:0}};
+  const openings=[
+    {id:"window",opening_type:"window",purpose:"window",start:{x:4,y:0},end:{x:14,y:0},connected_room_ids:[]},
+    {id:"door",opening_type:"door",purpose:"door",start:{x:10,y:0},end:{x:18,y:0},connected_room_ids:[]},
+  ]; if (reverse) openings.reverse();
+  const scene=buildPlan({...sampleFloorPlan,rooms:[],walls:[wall],openings}); scene.root.updateMatrixWorld(true);
+  const paneAt=x=>new Raycaster(new Vector3(x,15,2),new Vector3(0,0,-1)).intersectObjects(scene.details.children).some(hit=>hit.object.material.userData.vizColor==="window");
+  assert.ok(paneAt(7),"window portion outside the doorway remains glazed");
+  assert.ok(!paneAt(12),"doorway wins the conflicting window span");
+  assert.ok(!paneAt(16),"door remains clear outside the window span");
+  disposeTree(scene.root);
+}
+// Physical side material must remain stable when endpoints are reversed.
+for (const reverse of [false, true]) for (const kind of ["outside", "garage", "veranda"]) {
+  const rooms = [{id:"inside", name:"Inside", room_type:"living_room", boundary:[{x:0,y:0},{x:20,y:0},{x:20,y:10},{x:0,y:10}]}];
+  if (kind !== "outside") rooms.push({id:"other", name:"Other", room_type:kind, boundary:[{x:0,y:10},{x:20,y:10},{x:20,y:20},{x:0,y:20}]});
+  const ends = [{x:0,y:10},{x:20,y:10}]; if (reverse) ends.reverse();
+  const scene = buildPlan({...sampleFloorPlan, rooms, openings:[], walls:[{id:"wall", kind:kind === "outside" ? "exterior" : "shared", room_ids:rooms.map(room => room.id), start:ends[0], end:ends[1]}]});
+  scene.root.updateMatrixWorld(true);
+  const face = (y, direction) => {
+    const hit = new Raycaster(new Vector3(10,10,-y),new Vector3(0,0,direction)).intersectObjects(scene.walls.children)[0];
+    return hit.object.material[hit.face.materialIndex].userData.vizColor;
+  };
+  assert.equal(face(5,-1), "wall-interior", `inside face ${kind} reversed=${reverse}`);
+  assert.equal(face(15,1), kind === "garage" ? "wall-interior" : "wall-exterior", `opposite face ${kind} reversed=${reverse}`);
+  disposeTree(scene.root);
+}
+// Local face orientation also holds for vertical walls and reversed endpoints.
+for (const reverse of [false,true]) {
+  const rooms=[{id:"r",name:"Room",room_type:"living_room",boundary:[{x:0,y:0},{x:10,y:0},{x:10,y:20},{x:0,y:20}]}];
+  const ends=[{x:10,y:0},{x:10,y:20}]; if (reverse) ends.reverse();
+  const scene=buildPlan({...sampleFloorPlan,rooms,openings:[],walls:[{id:"w",kind:"exterior",room_ids:["r"],start:ends[0],end:ends[1]}]}); scene.root.updateMatrixWorld(true);
+  const materialAt=(x,direction) => { const hit=new Raycaster(new Vector3(x,10,-10),new Vector3(direction,0,0)).intersectObjects(scene.walls.children)[0]; return hit.object.material[hit.face.materialIndex].userData.vizColor; };
+  assert.equal(materialAt(5,1),"wall-interior"); assert.equal(materialAt(15,-1),"wall-exterior"); disposeTree(scene.root);
+}
+// One authoritative wall can border a veranda and a garage at different positions.
+for (const reverse of [false,true]) for (const purpose of ["window","cased_opening"]) {
+  const rooms = [
+    {id:"inside",name:"Inside",room_type:"living_room",boundary:[{x:0,y:0},{x:20,y:0},{x:20,y:10},{x:0,y:10}]},
+    {id:"veranda",name:"Veranda",room_type:"veranda",boundary:[{x:0,y:10},{x:10,y:10},{x:10,y:20},{x:0,y:20}]},
+    {id:"garage",name:"Garage",room_type:"garage",boundary:[{x:10,y:10},{x:20,y:10},{x:20,y:20},{x:10,y:20}]},
+  ];
+  const ends = [{x:0,y:10},{x:20,y:10}]; if (reverse) ends.reverse();
+  const opening = {id:"o",opening_type:purpose === "window" ? "window" : "door",purpose,start:{x:2,y:10},end:{x:18,y:10},connected_room_ids:["inside"]};
+  const scene = buildPlan({...sampleFloorPlan,rooms,walls:[{id:"wall",kind:"shared",room_ids:rooms.map(room=>room.id),start:ends[0],end:ends[1]}],openings:[opening]});
+  presentPlan(scene,"3d",40,true,true); scene.root.updateMatrixWorld(true);
+  const token = (x,y,height) => {
+    const hit = new Raycaster(new Vector3(x,height,-y),new Vector3(0,0,y<10 ? -1 : 1)).intersectObjects([...scene.walls.children,...scene.details.children])[0];
+    assert.ok(hit, `wall face at ${x},${y},${height}`);
+    return (Array.isArray(hit.object.material) ? hit.object.material[hit.face.materialIndex] : hit.object.material).userData.vizColor;
+  };
+  for (const x of [5,15]) {
+    assert.equal(token(x,5,30),"wall-interior","opening wall faces inside");
+    assert.equal(token(x,15,30),x===5 ? "wall-exterior" : "wall-interior","opening wall follows adjacent region");
+  }
+  assert.equal(token(1,15,30),"wall-exterior"); assert.equal(token(19,15,30),"wall-interior");
+  disposeTree(scene.root);
+}
+// All openings in both supplied plans associate to one authoritative wall.
+for (const id of ["4f54d50e-50b4-49d4-be1e-570b5fcefcb9","ec725bac-cee0-474d-a939-cfeb5ff9a22e"]) {
+  const plan = JSON.parse(await readFile(`dev/fixtures/floor-plans/floor-plan-${id}.json`,"utf8")).result.floor_plan;
+  for (const opening of plan.openings) assert.equal(plan.walls.filter(wall => openingsOnWall(wall,[opening]).length).length,1,`${opening.id} has exactly one supporting wall`);
+}
+// Endpoint openings retain their full projected interval; excluded walls emit no details.
+{
+  const opening={id:"o",opening_type:"window",purpose:"window",start:{x:0,y:0},end:{x:4,y:0},connected_room_ids:["v"]};
+  const wall={id:"w",kind:"exterior",room_ids:["v"],start:{x:0,y:0},end:{x:10,y:0}};
+  assert.deepEqual(openingsOnWall(wall,[opening]).map(({start,end})=>[start,end]),[[0,4]]);
+  const scene=buildPlan({...sampleFloorPlan,rooms:[{id:"v",name:"Veranda",room_type:"veranda",boundary:[{x:0,y:0},{x:10,y:0},{x:10,y:10},{x:0,y:10}]}],walls:[wall],openings:[opening]});
+  assert.equal(scene.walls.children.length,0); assert.equal(scene.details.children.length,0); assert.equal(scene.symbols.children.length,0); disposeTree(scene.root);
+}
 const saved = JSON.parse(await readFile("dev/fixtures/floor-plans/floor-plan-ec725bac-cee0-474d-a939-cfeb5ff9a22e.json", "utf8")).result.floor_plan;
 const savedModel = buildPlan(saved);
 presentPlan(savedModel, "3d", 28, true, true);
@@ -166,7 +313,7 @@ savedModel.root.updateMatrixWorld(true);
 const wallAt = (x,y) => new Raycaster(new Vector3(x,50,-y),new Vector3(0,-1,0)).intersectObjects(savedModel.walls.children);
 assert.ok(wallAt(55.5,117.5).length, "collinear thickness transition keeps its perpendicular junction filled");
 assert.ok(wallAt(81.5,117.5).length, "stepped exterior corner stays connected");
-assert.equal(wallAt(70,66)[0]?.object.material.userData.vizColor, "wall-interior", "garage-to-kitchen wall remains interior");
-assert.equal(wallAt(20,22)[0]?.object.material.userData.vizColor, "wall-exterior", "living-to-veranda wall is presented as exposed exterior");
+assert.equal(wallAt(70,66)[0]?.object.material[wallAt(70,66)[0].face.materialIndex].userData.vizColor, "wall-interior", "garage-to-kitchen wall remains interior");
+assert.equal(wallAt(20,22)[0]?.object.material[wallAt(20,22)[0].face.materialIndex].userData.vizColor, "wall-exterior", "living-to-veranda wall is presented as exposed exterior");
 disposeTree(savedModel.root);
 console.log("Shared plan presentation checks passed.");

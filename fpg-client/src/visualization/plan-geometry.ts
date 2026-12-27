@@ -86,7 +86,7 @@ function roomLabel(id: string, name: string, dimensions: string, points: Point[]
   mesh.userData.roomLabel = { id, name, lines:best.lines, dimensions:best.dimensions, width:best.width * best.scale };
   return mesh;
 }
-function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, bottom: number, top: number, thickness: number, material: THREE.Material) {
+function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, bottom: number, top: number, thickness: number, material: THREE.Material | THREE.Material[]) {
   if (end - start < 0.001 || top <= bottom) return;
   const length = distance(wall.start, wall.end), dx = (wall.end.x - wall.start.x) / length, dz = -(wall.end.y - wall.start.y) / length;
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(end - start, top - bottom, thickness), material);
@@ -94,6 +94,44 @@ function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, 
   mesh.position.set(wall.start.x + dx * (start + end) / 2, (bottom + top) / 2, -wall.start.y + dz * (start + end) / 2);
   mesh.rotation.y = -Math.atan2(dz, dx); group.add(mesh);
   return mesh;
+}
+// Split only longitudinal triangles at spatial-region boundaries; caps keep their construction material.
+function assignFaceIntervals(source: THREE.BufferGeometry, origin: number, intervals: { start:number; end:number; sides:THREE.Material[] }[], interior: THREE.Material, exterior: THREE.Material, spans: [number,number][] = [[-Infinity,Infinity]], caps?: {start:THREE.Material;end:THREE.Material}) {
+  const geometry = source.index ? source.toNonIndexed() : source;
+  const positions = geometry.getAttribute("position"), normals = geometry.getAttribute("normal"), uvs = geometry.getAttribute("uv");
+  const buckets: number[][] = [[], [], [], [], []];
+  type Vertex = number[];
+  const clip = (polygon: Vertex[], boundary: number, above: boolean) => polygon.flatMap((a, i) => {
+    const b = polygon[(i + 1) % polygon.length], ain = above ? a[0] >= boundary : a[0] <= boundary, bin = above ? b[0] >= boundary : b[0] <= boundary;
+    if (ain === bin) return ain ? [b] : [];
+    const t = (boundary - a[0]) / (b[0] - a[0]), crossing = a.map((v, j) => v + (b[j]-v)*t);
+    return ain ? [crossing] : [crossing, b];
+  });
+  for (let i = 0; i < positions.count; i += 3) {
+    const triangle = [0,1,2].map(j => [positions.getX(i+j),positions.getY(i+j),positions.getZ(i+j),normals.getX(i+j),normals.getY(i+j),normals.getZ(i+j),uvs.getX(i+j),uvs.getY(i+j)]);
+    const z = normals.getZ(i);
+    const regions = Math.abs(z) > .999 ? intervals : [{start:-Infinity,end:Infinity,sides:[]}];
+    const parts = regions.flatMap(region => spans.map(([start,end]) => ({...region,start:Math.max(region.start,start),end:Math.min(region.end,end)})).filter(part => part.end > part.start));
+    for (const part of parts) {
+      let polygon = triangle;
+      if (Number.isFinite(part.start)) polygon = clip(polygon, part.start-origin, true);
+      if (polygon.length && Number.isFinite(part.end)) polygon = clip(polygon, part.end-origin, false);
+      const x = normals.getX(i);
+      const endpoint = caps && Math.abs(x) > .999 ? (x > 0 ? caps.end : caps.start) : null;
+      const face = Math.abs(z) > .999 ? part.sides[z > 0 ? 0 : 1] : null;
+      const bucket = endpoint ? endpoint === caps?.start ? buckets[3] : buckets[4] : buckets[face === interior ? 1 : face === exterior ? 2 : 0];
+      for (let j=1;j+1<polygon.length;j++) bucket.push(...polygon[0],...polygon[j],...polygon[j+1]);
+    }
+  }
+  const result = new THREE.BufferGeometry(), pos:number[] = [], normal:number[] = [], uv:number[] = [];
+  let offset=0;
+  buckets.forEach((bucket, materialIndex) => {
+    for (let i=0;i<bucket.length;i+=8) { pos.push(...bucket.slice(i,i+3)); normal.push(...bucket.slice(i+3,i+6)); uv.push(...bucket.slice(i+6,i+8)); }
+    const count=bucket.length/8; if (count) result.addGroup(offset,count,materialIndex); offset+=count;
+  });
+  result.setAttribute("position",new THREE.Float32BufferAttribute(pos,3)); result.setAttribute("normal",new THREE.Float32BufferAttribute(normal,3)); result.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  if (geometry !== source) geometry.dispose(); source.dispose();
+  return result;
 }
 function symbolStroke(group: THREE.Group, start: THREE.Vector3, end: THREE.Vector3, token: string, appearance: CanvasAppearance, width = .32) {
   const dx = end.x-start.x, dz = end.z-start.z, length = Math.hypot(dx, dz);
@@ -104,7 +142,7 @@ function symbolStroke(group: THREE.Group, start: THREE.Vector3, end: THREE.Vecto
   stroke.position.set((start.x+end.x)/2, start.y, (start.z+end.z)/2);
   stroke.rotation.set(-Math.PI/2, 0, -Math.atan2(dz, dx)); group.add(stroke);
 }
-function addOpeningSymbol(group: THREE.Group, start: THREE.Vector3, end: THREE.Vector3, opening: FloorPlan["openings"][number], appearance: CanvasAppearance, wallThickness = 1.8) {
+function addOpeningSymbol(group: THREE.Group, start: THREE.Vector3, end: THREE.Vector3, opening: FloorPlan["openings"][number], appearance: CanvasAppearance, wallThickness = 1.8, showStart = true, showEnd = true) {
   if (opening.opening_type === "door" && opening.purpose === "cased_opening") return;
   if (opening.opening_type !== "door" && opening.opening_type !== "window") return;
   const dx = end.x - start.x, dz = end.z - start.z, length = Math.hypot(dx, dz);
@@ -114,12 +152,12 @@ function addOpeningSymbol(group: THREE.Group, start: THREE.Vector3, end: THREE.V
   if (opening.opening_type === "window") {
     symbolStroke(group, offset(start, -half), offset(end, -half), "window", appearance);
     symbolStroke(group, offset(start, half), offset(end, half), "window", appearance);
-    symbolStroke(group, offset(start, -half), offset(start, half), "window", appearance);
-    symbolStroke(group, offset(end, -half), offset(end, half), "window", appearance);
+    if (showStart) symbolStroke(group, offset(start, -half), offset(start, half), "window", appearance);
+    if (showEnd) symbolStroke(group, offset(end, -half), offset(end, half), "window", appearance);
   } else {
     symbolStroke(group, start, end, "door", appearance, .45);
-    symbolStroke(group, offset(start, -half), offset(start, half), "door", appearance, .45);
-    symbolStroke(group, offset(end, -half), offset(end, half), "door", appearance, .45);
+    if (showStart) symbolStroke(group, offset(start, -half), offset(start, half), "door", appearance, .45);
+    if (showEnd) symbolStroke(group, offset(end, -half), offset(end, half), "door", appearance, .45);
   }
 }
 
@@ -217,6 +255,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   }
   const exterior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior",appearance), roughness: 1 }); exterior.userData.vizColor="wall-exterior";
   const interior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-interior",appearance), roughness: 1 }); interior.userData.vizColor="wall-interior";
+  const hiddenJunctionCap = new THREE.MeshBasicMaterial({ transparent:true, opacity:0, depthWrite:false });
   const door = plan.walls.length && plan.openings.some(opening => opening.opening_type === "door" && opening.purpose !== "cased_opening")
     ? new THREE.MeshStandardMaterial({ color: visualizationColor("door",appearance), roughness: .8 }) : null;
   if (door) door.userData.vizColor="door";
@@ -235,7 +274,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const exposed = wall.kind === "exterior" || (types.includes("veranda") && types.some(type => type !== "veranda"));
     return {...wall, presentationKind: exposed ? "exterior" : "shared"} as Wall & {presentationKind:"exterior"|"shared"};
   });
-  const joins = retainedWalls.map(() => ({ cuts: [] as [number, number][], before: 0, after: 0 }));
+  const joins = retainedWalls.map(() => ({ cuts: [] as [number, number][], before: 0, after: 0, hiddenBefore:false, hiddenAfter:false }));
   const thicknessOf = (wall: Wall & {presentationKind?:string}) => wall.presentationKind === "exterior" ? 1.8 : 1.05;
   // ponytail: quadratic perpendicular-junction scan; use polygon union if larger or non-orthogonal plans require it.
   for (let i = 0; i < retainedWalls.length; i++) for (let j = i + 1; j < retainedWalls.length; j++) {
@@ -251,9 +290,11 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const second = first === i ? j : i, primary = retainedWalls[first], secondary = retainedWalls[second];
     const pt = first === i ? at : bt, st = first === i ? bt : at, plen = first === i ? al : bl;
     const halfPrimary = thicknessOf(primary)/2, halfSecondary = thicknessOf(secondary)/2;
-    joins[second].cuts.push([st-halfPrimary, st+halfPrimary]);
-    if (pt < .001) { joins[first].before = Math.max(joins[first].before, halfSecondary); }
-    if (pt > plen-.001) { joins[first].after = Math.max(joins[first].after, halfSecondary); }
+    // Stop caps just inside the crossing wall to avoid visible coplanar seams.
+    const junctionInset = .03;
+    joins[second].cuts.push([st-halfPrimary+junctionInset, st+halfPrimary-junctionInset]);
+    if (pt < .001) { joins[first].before = Math.max(joins[first].before, halfSecondary-junctionInset); }
+    if (pt > plen-.001) { joins[first].after = Math.max(joins[first].after, halfSecondary-junctionInset); }
   }
   for (const [index, wall] of retainedWalls.entries()) {
     const length = distance(wall.start, wall.end), ux = (wall.end.x-wall.start.x)/length, uy = (wall.end.y-wall.start.y)/length;
@@ -266,6 +307,36 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     if (joins[index].before && adjacentThickness(wall.start,-1) >= thicknessOf(wall)) joins[index].before = 0;
     if (joins[index].after && adjacentThickness(wall.end,1) >= thicknessOf(wall)) joins[index].after = 0;
   }
+  // Restore the small overlap for exact collinear continuations after endpoint cleanup.
+  for (let i=0;i<retainedWalls.length;i++) for (let j=i+1;j<retainedWalls.length;j++) {
+    const a=retainedWalls[i],b=retainedWalls[j],al=distance(a.start,a.end),bl=distance(b.start,b.end);
+    const ax=(a.end.x-a.start.x)/al,ay=(a.end.y-a.start.y)/al,bx=(b.end.x-b.start.x)/bl,by=(b.end.y-b.start.y)/bl;
+    if (Math.abs(ax*by-ay*bx)>.0001 || Math.abs((b.start.x-a.start.x)*ay-(b.start.y-a.start.y)*ax)>.001) continue;
+    for (const [aEnd,aPoint] of [["start",a.start],["end",a.end]] as const) for (const [bEnd,bPoint] of [["start",b.start],["end",b.end]] as const) if (distance(aPoint,bPoint)<.001) {
+      let overlap=.03;
+      for (const other of retainedWalls) {
+        if (other===a || other===b) continue;
+        const ol=distance(other.start,other.end),ox=(other.end.x-other.start.x)/ol,oy=(other.end.y-other.start.y)/ol;
+        if (Math.abs(ax*oy-ay*ox)<.9999) continue;
+        const along=(aPoint.x-other.start.x)*ox+(aPoint.y-other.start.y)*oy;
+        const across=Math.abs((aPoint.x-other.start.x)*oy-(aPoint.y-other.start.y)*ox);
+        if (across<.001 && along>=-.001 && along<=ol+.001) overlap=Math.max(overlap,thicknessOf(other)/2-.03);
+      }
+      const owner = a.id.localeCompare(b.id) <= 0 ? i : j;
+      const ownerEnd = owner === i ? aEnd : bEnd, otherEnd = owner === i ? bEnd : aEnd;
+      const otherIndex = owner === i ? j : i;
+      joins[owner][ownerEnd==="start"?"before":"after"]=Math.max(joins[owner][ownerEnd==="start"?"before":"after"],overlap);
+      joins[owner][ownerEnd==="start"?"hiddenBefore":"hiddenAfter"]=true;
+      const otherLength=distance(retainedWalls[otherIndex].start,retainedWalls[otherIndex].end);
+      joins[otherIndex].cuts.push(otherEnd==="start" ? [0,overlap] : [otherLength-overlap,otherLength]);
+    }
+  }
+  for (const [index, wall] of retainedWalls.entries()) {
+    const length=distance(wall.start,wall.end), join=joins[index];
+    if (join.before || join.after) join.cuts = join.cuts.filter(([from,to]) =>
+      !(join.before > 0 && from <= join.before && to >= -join.before) &&
+      !(join.after > 0 && to >= length-join.after && from <= length+join.after));
+  }
   const apron = new THREE.Group();
   if (!provisional) {
     const footprintWalls = retainedWalls.filter(wall => wall.presentationKind === "exterior").map(wall => ({...wall, start:{...wall.start}, end:{...wall.end}}));
@@ -276,52 +347,119 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const length = distance(wall.start, wall.end); if (length < 0.001) continue;
     const dx = (wall.end.x - wall.start.x) / length, dz = -(wall.end.y - wall.start.y) / length;
     const thickness = thicknessOf(wall), material = wall.presentationKind === "exterior" ? exterior : interior;
+    // Local +Z is the right-hand side in plan coordinates after the Y-to-Z mapping.
+    const adjacent = wall.room_ids.map(id => roomById.get(id)).filter((room): room is FloorPlan["rooms"][number] => !!room);
+    const contains = (point: Point, polygon: Point[]) => {
+      let inside = false;
+      for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const a = polygon[i], b = polygon[j];
+        if ((a.y > point.y) !== (b.y > point.y) && point.x < (b.x-a.x)*(point.y-a.y)/(b.y-a.y)+a.x) inside = !inside;
+      }
+      return inside;
+    };
+    const boundaries = [0, length, ...adjacent.flatMap(room => room.boundary.map(point => (point.x-wall.start.x)*dx-(point.y-wall.start.y)*dz))]
+      .filter(value => value >= 0 && value <= length).sort((a,b) => a-b).filter((value,i,all) => i === 0 || value-all[i-1] > .001);
+    const at = (along:number, side:number) => adjacent.filter(room => contains({
+      x:wall.start.x+dx*along-side*dz*.01, y:wall.start.y-dz*along-side*dx*.01,
+    },room.boundary));
+    const samples = boundaries.slice(1).map((end,i) => ({start:boundaries[i],end,rooms:[at((boundaries[i]+end)/2,1),at((boundaries[i]+end)/2,-1)]}));
+    const unresolved = adjacent.filter(room => !samples.some(sample => sample.rooms.some(rooms => rooms.includes(room))));
+    // An unlocated associated internal room is safer than guessing that side is outside.
+    const fallback = unresolved.some(room => room.room_type !== "veranda") ? interior : unresolved.length ? exterior : adjacent.length ? exterior : material;
+    const intervals: {start:number;end:number;sides:THREE.Material[]}[] = [];
+    for (const sample of samples) {
+      const sides = sample.rooms.map(rooms => rooms.some(room => room.room_type !== "veranda") ? interior : rooms.length ? exterior : fallback);
+      const previous = intervals[intervals.length-1];
+      if (previous && previous.sides.every((side,i) => side === sides[i])) previous.end = sample.end;
+      else intervals.push({start:sample.start,end:sample.end,sides});
+    }
+    if (intervals.length) { intervals[0].start = -Infinity; intervals[intervals.length-1].end = Infinity; }
+    const sides = intervals[0]?.sides ?? [fallback,fallback];
+    const wallBox = (group:THREE.Group, start:number, end:number, bottom:number, top:number) => {
+      const atJunction = (value:number) => joins[index].cuts.some(([from,to]) => Math.abs(value-from)<.001 || Math.abs(value-to)<.001);
+      const startCap = atJunction(start) || (start<0 && joins[index].hiddenBefore) ? hiddenJunctionCap : material;
+      const endCap = atJunction(end) || (end>length && joins[index].hiddenAfter) ? hiddenJunctionCap : material;
+      const mesh = boxBetween(group,wall,start,end,bottom,top,thickness,[endCap,startCap,material,material,sides[0],sides[1]]);
+      if (mesh && intervals.length > 1) {
+        (mesh as THREE.Mesh<THREE.BufferGeometry>).geometry = assignFaceIntervals(mesh.geometry,(start+end)/2,intervals,interior,exterior,[[ -Infinity,Infinity ]],{start:startCap,end:endCap});
+        mesh.material = [material,interior,exterior,startCap,endCap];
+      }
+      return mesh;
+    };
     if (!provisional) boxBetween(foundation, wall, -joins[index].before, length + joins[index].after, -1.21, -.02, thickness, foundationMaterial);
+    const junctionSpans = (start:number, end:number) => {
+      let spans: [number, number][] = [[start,end]];
+      for (const [from,to] of joins[index].cuts) spans = spans.flatMap(([a,b]) =>
+        to <= a || from >= b ? [[a,b]] : [[a,Math.min(b,from)],[Math.max(a,to),b]]);
+      return spans.filter(([a,b]) => b-a >= .001);
+    };
     const addSolid = (start: number, end: number) => {
       if (end - start < .001) return;
       if (start === 0) start -= joins[index].before;
       if (end === length) end += joins[index].after;
-      let spans: [number, number][] = [[start, end]];
-      for (const [from, to] of joins[index].cuts) spans = spans.flatMap(([a, b]) =>
-        to <= a || from >= b ? [[a, b]] : [[a, Math.min(b, from)], [Math.max(a, to), b]]);
-      for (const [a, b] of spans) boxBetween(walls, wall, a, b, 0, constructionHeight, thickness, material);
+      for (const [a, b] of junctionSpans(start,end)) wallBox(walls, a, b, 0, constructionHeight);
     };
+    const sourceOpenings = openingsOnWall(wall, plan.openings);
+    const cuts = [...new Set(sourceOpenings.flatMap(({start,end}) => [start,end]))].sort((a,b) => a-b);
+    const openings: ReturnType<typeof openingsOnWall> = [];
+    for (let i=1;i<cuts.length;i++) {
+      const start=cuts[i-1], end=cuts[i]; if (end-start < .001) continue;
+      const midpoint=(start+end)/2;
+      const candidates=sourceOpenings.filter(item => item.start <= midpoint && item.end >= midpoint);
+      if (!candidates.length) continue;
+      // Passage openings own conflicts with windows; ties stay deterministic by opening id.
+      candidates.sort((a,b) => Number(b.opening.opening_type === "door" || b.opening.purpose === "cased_opening") - Number(a.opening.opening_type === "door" || a.opening.purpose === "cased_opening") || a.opening.id.localeCompare(b.opening.id));
+      const chosen=candidates[0], previous=openings[openings.length-1];
+      if (previous && previous.opening.id === chosen.opening.id && Math.abs(previous.end-start)<.001) previous.end=end;
+      else openings.push({start,end,opening:chosen.opening});
+    }
     let cursor = 0;
-    for (const { start, end, opening } of openingsOnWall(wall, plan.openings)) {
+    for (const { start, end, opening } of openings) {
       addSolid(cursor, start);
+      const endpoint = (along:number) => [opening.start,opening.end].some(point => Math.abs((point.x-wall.start.x)*dx-(point.y-wall.start.y)*dz-along) < .001);
       const isWindow = opening.opening_type === "window";
       if (isWindow) {
         const sill = 9, head = 21;
-        boxBetween(details, wall, start, end, 0, sill, thickness, material);
+        for (const [a,b] of junctionSpans(start,end)) wallBox(details, a, b, 0, sill);
         if (head > sill && window) boxBetween(details, wall, start, end, sill, head, Math.min(.35, thickness * .4), window);
         const startPoint = new THREE.Vector3(wall.start.x + dx * start, .25, -wall.start.y + dz * start), endPoint = new THREE.Vector3(wall.start.x + dx * end, .25, -wall.start.y + dz * end);
-        addOpeningSymbol(symbols, startPoint, endPoint, opening, appearance, thickness);
+        addOpeningSymbol(symbols, startPoint, endPoint, opening, appearance, thickness, endpoint(start), endpoint(end));
       }
       const lintelBottom = isWindow ? 21 : 22;
       let lintel: THREE.Mesh | undefined;
       if (opening.purpose === "cased_opening") {
-        const radius = Math.min((end - start) / 2, lintelBottom);
+        // Build the curve from the complete opening, even when this wall covers only a fragment.
+        const project = (point:Point) => (point.x-wall.start.x)*dx-(point.y-wall.start.y)*dz;
+        const fullStart = Math.min(project(opening.start),project(opening.end));
+        const fullEnd = Math.max(project(opening.start),project(opening.end)), width = fullEnd-fullStart;
+        const radius = Math.min(width / 2, lintelBottom);
         const shape = new THREE.Shape();
         shape.moveTo(0, lintelBottom - radius);
-        shape.absarc((end - start) / 2, lintelBottom - radius, radius, Math.PI, 0, true);
-        shape.lineTo(end - start, constructionHeight); shape.lineTo(0, constructionHeight); shape.closePath();
-        const archMaterial = material.clone();
-        archMaterial.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), constructionHeight)];
-        lintel = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 32 }), archMaterial);
-        lintel.position.set(wall.start.x + dx * start + dz * thickness / 2, 0, -wall.start.y + dz * start - dx * thickness / 2);
+        shape.absarc(width / 2, lintelBottom - radius, radius, Math.PI, 0, true);
+        shape.lineTo(width, constructionHeight); shape.lineTo(0, constructionHeight); shape.closePath();
+        const clippingPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), constructionHeight);
+        const archMaterials = [material, interior, exterior].map(source => {
+          const clone = source.clone(); clone.clippingPlanes = [clippingPlane]; return clone;
+        });
+        const geometry = assignFaceIntervals(new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 32 }), fullStart, intervals, interior, exterior, junctionSpans(start,end));
+        lintel = new THREE.Mesh(geometry, archMaterials);
+        lintel.position.set(wall.start.x + dx * fullStart + dz * thickness / 2, 0, -wall.start.y + dz * fullStart - dx * thickness / 2);
         lintel.rotation.y = -Math.atan2(dz, dx); lintel.userData.arch = true; details.add(lintel);
         // Close the clipped arch at the cut height without filling its opening.
-        for (const side of [0, 1]) {
+        for (const side of [0, 1]) for (const [from,to] of junctionSpans(start,end)) {
           const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, thickness), material);
           cap.rotation.set(-Math.PI/2, 0, -Math.atan2(dz, dx));
-          cap.userData.archCap = { side, radius, width:end-start, base:lintelBottom-radius, x:wall.start.x+dx*start, z:-wall.start.y+dz*start, dx, dz };
+          cap.userData.archCap = { side, radius, width, base:lintelBottom-radius, x:wall.start.x+dx*fullStart, z:-wall.start.y+dz*fullStart, dx, dz, from:from-fullStart, to:to-fullStart };
           details.add(cap);
         }
-      } else lintel = boxBetween(details, wall, start, end, lintelBottom, constructionHeight, thickness, material);
+      } else for (const [a,b] of junctionSpans(start,end)) {
+        const part = wallBox(details, a, b, lintelBottom, constructionHeight);
+        if (part) part.userData.lintelBottom = lintelBottom;
+      }
       if (lintel) lintel.userData.lintelBottom = lintelBottom;
       if (opening.opening_type === "door" && opening.purpose !== "cased_opening") {
         const startPoint = new THREE.Vector3(wall.start.x + dx * start, .25, -wall.start.y + dz * start), endPoint = new THREE.Vector3(wall.start.x + dx * end, .25, -wall.start.y + dz * end);
-        addOpeningSymbol(symbols, startPoint, endPoint, opening, appearance, thickness);
+        addOpeningSymbol(symbols, startPoint, endPoint, opening, appearance, thickness, endpoint(start), endpoint(end));
         if (door) boxBetween(details, wall, start, end, .04, .16, .2, door);
       }
       cursor = Math.max(cursor, end);
@@ -365,18 +503,17 @@ export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3
   });
   model.details.traverse(object => {
     if (object instanceof THREE.Mesh && object.userData.archCap) {
-      const cap = object.userData.archCap as {side:number; radius:number; width:number; base:number; x:number; z:number; dx:number; dz:number};
+      const cap = object.userData.archCap as {side:number; radius:number; width:number; base:number; x:number; z:number; dx:number; dz:number; from:number; to:number};
       const rise = visibleHeight-cap.base;
       const halfOpening = rise <= 0 ? cap.radius : rise >= cap.radius ? 0 : Math.sqrt(cap.radius**2-rise**2);
       const edge = cap.width/2 + (cap.side ? halfOpening : -halfOpening);
-      const from = cap.side ? edge : 0, to = cap.side ? cap.width : edge;
+      const from = Math.max(cap.from, cap.side ? edge : 0), to = Math.min(cap.to, cap.side ? cap.width : edge);
       object.visible = rise >= 0 && visibleHeight < model.constructionHeight && to-from > .001;
       object.scale.x = Math.max(0,to-from);
       object.position.set(cap.x+cap.dx*(from+to)/2, visibleHeight, cap.z+cap.dz*(from+to)/2);
     }
     if (object instanceof THREE.Mesh && object.userData.arch) {
-      const material = object.material as THREE.Material;
-      material.clippingPlanes![0].constant = visibleHeight;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) material.clippingPlanes![0].constant = visibleHeight;
       object.visible = visibleHeight > 0;
     }
     const range = object.userData.verticalRange as [number, number] | undefined;
@@ -399,3 +536,5 @@ export function disposeTree(root: THREE.Object3D) {
   });
   geometries.forEach(x => x.dispose()); materials.forEach(x => x.dispose()); textures.forEach(x => x.dispose());
 }
+
+
