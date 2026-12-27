@@ -1,0 +1,50 @@
+{
+  "floor_limits": {
+    "max_width": 100,
+    "max_length": 100
+  },
+  "aspect_ratio": "1:1",
+  "rooms": [
+    {
+      "room_type": "bedroom",
+      "id": "bedroom-1",
+      "name": "Bedroom 1"
+    },
+    {
+      "room_type": "bathroom",
+      "id": "bathroom-1",
+      "name": "Bathroom 1"
+    },
+    {
+      "room_type": "attached_bathroom",
+      "id": "attached_bathroom-1",
+      "name": "Attached bathroom 1"
+    },
+    {
+      "room_type": "living_room",
+      "id": "living_room-1",
+      "name": "Living room 1"
+    },
+    {
+      "room_type": "kitchen",
+      "id": "kitchen-1",
+      "name": "Kitchen 1"
+    },
+    {
+      "room_type": "dining_room",
+      "id": "dining_room-1",
+      "name": "Dining room 1"
+    },
+    {
+      "room_type": "veranda",
+      "id": "veranda-1",
+      "name": "Veranda 1"
+    },
+    {
+      "room_type": "garage",
+      "id": "garage-1",
+      "name": "Garage 1"
+    }
+  ],
+  "budget_seconds": 120
+}
