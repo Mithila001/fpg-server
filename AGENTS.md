@@ -20,4 +20,4 @@ Preserve trust-boundary validation, data-loss prevention, security, accessibilit
 
 ## UI refinement
 
-For frontend UI design, refinement, or visual review, use `.agents/skills/fpg-ui-inspector/SKILL.md` if it exists. Follow its bounded inspection workflow and optional Impeccable guidance. If the skill is absent, continue normally.
+For frontend UI design, refinement, visual review, Three.js/canvas debugging, or interactive visualization testing, use `.agents/skills/fpg-ui-inspector/SKILL.md` if it exists. Follow its bounded inspection workflow and optional Impeccable guidance. If the skill is absent, continue normally.
