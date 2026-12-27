@@ -16,8 +16,28 @@ export function visualizationColor(name: string, appearance: CanvasAppearance = 
   return value;
 }
 
+export function drawRoomLabel(canvas: HTMLCanvasElement, name: string, dimensions: string, appearance: CanvasAppearance) {
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.textAlign = "center"; context.textBaseline = "middle";
+  context.fillStyle = visualizationColor("room-label", appearance);
+  context.font = "600 54px system-ui, sans-serif";
+  context.fillText(name, 256, dimensions ? 56 : 80, 480);
+  if (dimensions) {
+    context.fillStyle = visualizationColor("room-dimension", appearance);
+    context.font = "500 38px system-ui, sans-serif";
+    context.fillText(dimensions, 256, 112, 480);
+  }
+}
+
 export function applyVisualizationAppearance(root: THREE.Object3D, appearance: CanvasAppearance) {
   root.traverse(object => {
+    if (object instanceof THREE.Mesh && object.userData.roomLabel && object.material instanceof THREE.MeshBasicMaterial && object.material.map?.image instanceof HTMLCanvasElement) {
+      const { name, dimensions } = object.userData.roomLabel as { name: string; dimensions: string };
+      drawRoomLabel(object.material.map.image, name, dimensions, appearance);
+      object.material.map.needsUpdate = true;
+    }
     const token = object.userData.vizColor as string | undefined;
     if (token && (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Sprite)) {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { FloorPlan } from "./floor-plan";
-import { buildPlan, disposeTree } from "./plan-geometry";
+import { buildPlan, disposeTree, presentPlan } from "./plan-geometry";
 import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
 import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
@@ -13,12 +13,16 @@ export class PlanViewport {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
+  private rendererId = THREE.MathUtils.generateUUID();
   private camera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private grid: THREE.GridHelper;
   private model: ReturnType<typeof buildPlan> | null = null;
   private observer: ResizeObserver;
   private frame: number | null = null;
+  private transitionFrame: number | null = null;
+  private presentation = 0;
+  private transitionOverlay: HTMLImageElement | null = null;
   private settings: ViewSettings;
   private width = 1;
   private height = 1;
@@ -38,7 +42,7 @@ export class PlanViewport {
   private callbacks: { selectVertex: (index: number) => void; moveVertex: (index: number, point: Point) => void; edge: (index: number | null, commit: boolean) => void } | null = null;
 
   constructor(container: HTMLElement, plan: FloorPlan, settings: ViewSettings) {
-    this.container = container; this.plan = plan; this.settings = settings;
+    this.container = container; this.plan = plan; this.settings = settings; this.presentation = settings.mode === "3d" ? 1 : 0;
     const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y);
     this.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...ys) + Math.max(...ys)) / 2);
     this.span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 10);
@@ -121,8 +125,11 @@ export class PlanViewport {
     this.camera.updateProjectionMatrix(); this.updateGrid(); this.render();
   }
   private applyVisibility() {
-    if(this.model) { this.model.two.visible=this.workspace==="floor" && this.settings.mode==="2d"; this.model.three.visible=this.workspace==="floor" && this.settings.mode==="3d"; this.model.labels2.visible=this.settings.labels; this.model.labels3.visible=this.settings.labels; this.model.dimensions.visible=this.settings.dimensions; }
-    if (this.envelope) { this.envelope.visible = this.workspace === "floor" && (!this.model || this.provisional); this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model || this.provisional; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.model?.two ? .12 : .32; }); }
+    if(this.model) {
+      this.model.root.visible = this.workspace === "floor";
+      presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, this.settings.dimensions, this.presentation);
+    }
+    if (this.envelope) { this.envelope.visible = this.workspace === "floor" && (!this.model || this.provisional); this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model || this.provisional; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.model ? .12 : .32; }); }
     if (this.land) this.land.visible = this.workspace === "land";
     this.grid.visible = this.settings.grid;
   }
@@ -141,9 +148,10 @@ export class PlanViewport {
   }
   setWorkspace(mode: "land" | "floor", settings: ViewSettings) {
     if (mode === this.workspace) return;
+    this.finishTransition();
     this.views[this.workspace] = {position:this.camera.position.clone(),target:this.controls.target.clone(),zoom:this.camera.zoom,center:this.center.clone(),span:this.span};
     this.workspace = mode;
-    this.setSettings(mode === "land" ? {...settings,mode:"2d",projection:"orthographic"} : settings);
+    this.setSettings(mode === "land" ? {...settings,mode:"2d",projection:"orthographic"} : settings, false);
     const saved = this.views[mode];
     if (saved) {
       this.center.copy(saved.center); this.span=saved.span; this.controls.maxDistance=Math.max(800,this.span*8);
@@ -192,31 +200,29 @@ export class PlanViewport {
   };
   private pointerLeave = () => { if(this.dragging===null && this.roadPicking) this.callbacks?.edge(null,false); };
   setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null, provisional=false) {
-    if(this.model) { this.scene.remove(this.model.two,this.model.three); disposeTree(this.model.two); disposeTree(this.model.three); }
+    if(this.model) { this.scene.remove(this.model.root); disposeTree(this.model.root); }
     this.model=null;
     this.provisional=!!plan&&provisional;
     if(plan) {
-      this.plan=plan; this.model=buildPlan(plan,this.settings.wallHeight,this.provisional,this.settings.appearance);
-      if(placement) for(const group of [this.model.two,this.model.three]) { group.position.set(placement.origin.x,0,placement.origin.y); group.rotation.y=-Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
-      this.scene.add(this.model.two,this.model.three);
+      this.plan=plan; this.model=buildPlan(plan,this.provisional,this.settings.appearance);
+      if(placement) { this.model.root.position.set(placement.origin.x,0,placement.origin.y); this.model.root.rotation.y=-Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
+      this.scene.add(this.model.root);
     }
     this.applyVisibility(); this.render();
   }
-  setSettings(next: ViewSettings) {
+  setSettings(next: ViewSettings, animate = true) {
     const cameraChanged = next.mode !== this.settings.mode || (next.mode === "3d" && next.projection !== this.settings.projection);
-    const rebuild = next.wallHeight !== this.settings.wallHeight;
+    if (animate && next.mode !== this.settings.mode && this.workspace === "floor" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.startTransition(next);
+      return;
+    }
+    if (animate && cameraChanged) this.finishTransition();
     const target = this.controls.target.clone();
     const previousMode = this.settings.mode;
     const appearanceChanged = next.appearance !== this.settings.appearance;
     const oldCamera = this.camera; const oldDistance = oldCamera.position.distanceTo(target);
     this.settings = next;
-    if (rebuild && this.model) {
-      const old=this.model, position=old.two.position.clone(), rotation=old.two.rotation.y;
-      this.scene.remove(old.two,old.three); disposeTree(old.two); disposeTree(old.three);
-      this.model=buildPlan(this.plan,next.wallHeight,this.provisional,next.appearance);
-      for(const group of [this.model.two,this.model.three]) {group.position.copy(position);group.rotation.y=rotation;}
-      this.scene.add(this.model.two,this.model.three);
-    }
+    if (this.transitionFrame === null) this.presentation = next.mode === "3d" ? 1 : 0;
     if (appearanceChanged) this.applyAppearance(next.appearance);
     if (cameraChanged) {
       this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
@@ -225,9 +231,99 @@ export class PlanViewport {
       else if (previousMode === "3d") this.camera.position.copy(oldCamera.position);
       else { this.camera.up.set(0, 1, 0); this.camera.position.copy(target).add(new THREE.Vector3(oldDistance * .5, oldDistance * .65, -oldDistance * .5)); }
       if (oldCamera instanceof THREE.OrthographicCamera && this.camera instanceof THREE.OrthographicCamera) this.camera.zoom = oldCamera.zoom;
+      else if (oldCamera instanceof THREE.OrthographicCamera && this.camera instanceof THREE.PerspectiveCamera) {
+        const distance = (oldCamera.top - oldCamera.bottom) / oldCamera.zoom / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+        this.camera.position.sub(target).setLength(distance).add(target);
+      } else if (oldCamera instanceof THREE.PerspectiveCamera && this.camera instanceof THREE.OrthographicCamera) {
+        this.camera.zoom = this.span * 1.6 / (2 * oldDistance * Math.tan(THREE.MathUtils.degToRad(oldCamera.fov / 2)));
+      }
       this.controls = this.makeControls(); this.controls.target.copy(target); this.resize(); this.controls.update();
     }
     this.applyVisibility(); this.render();
+  }
+  private removeTransitionOverlay() {
+    this.transitionOverlay?.remove(); this.transitionOverlay = null;
+  }
+  private captureTransition() {
+    this.renderer.render(this.scene, this.camera);
+    const canvas = document.createElement("canvas");
+    canvas.width = this.renderer.domElement.width; canvas.height = this.renderer.domElement.height;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(this.renderer.domElement, 0, 0);
+    if (this.transitionOverlay?.complete) {
+      context.globalAlpha = Number(this.transitionOverlay.style.opacity);
+      context.drawImage(this.transitionOverlay, 0, 0, canvas.width, canvas.height);
+    }
+    this.removeTransitionOverlay();
+    const image = document.createElement("img");
+    image.src = canvas.toDataURL();
+    Object.assign(image.style, {position:"absolute", inset:"0", width:"100%", height:"100%", pointerEvents:"none", opacity:"1"});
+    this.container.appendChild(image); this.transitionOverlay = image;
+  }
+  private finishTransition(keepOverlay = false) {
+    if (this.transitionFrame === null) return;
+    cancelAnimationFrame(this.transitionFrame); this.transitionFrame = null;
+    if (!keepOverlay) this.removeTransitionOverlay();
+    this.presentation = this.settings.mode === "3d" ? 1 : 0;
+    this.controls.enabled = true;
+    // A transition to plan view can still be using the 3D camera.
+    const next = this.settings;
+    this.settings = {...next, mode: next.mode === "2d" ? "3d" : "2d"};
+    this.setSettings(next, false);
+  }
+  private startTransition(next: ViewSettings) {
+    const interrupted = this.transitionFrame !== null;
+    if (interrupted) { this.captureTransition(); this.finishTransition(true); }
+    const target = this.controls.target.clone(); let distance = this.camera.position.distanceTo(target);
+    const from = this.camera.quaternion.clone();
+    const initial = this.presentation;
+    const previousMode = this.settings.mode;
+    this.settings = next;
+    const entering = next.mode === "3d";
+    if (entering) {
+      this.captureTransition();
+      this.settings = {...next, mode: previousMode};
+      this.setSettings(next, false);
+      this.presentation = initial;
+      distance = this.camera.position.distanceTo(target);
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(target).add(new THREE.Vector3(0, distance, -distance * .001));
+      this.camera.lookAt(target);
+    }
+    const start = entering ? this.camera.quaternion.clone() : from;
+    const destination = this.camera.clone();
+    destination.up.set(0, 1, 0);
+    destination.position.copy(target).add(entering ? new THREE.Vector3(.5, .65, -.5).normalize().multiplyScalar(distance) : new THREE.Vector3(0, distance, -distance * .001));
+    destination.lookAt(target);
+    const end = destination.quaternion.clone();
+    const started = performance.now(); let switched = false;
+    this.controls.enabled = false;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - started) / 525), ease = t * t * (3 - 2 * t);
+      if (entering || t < .7) {
+        const orbit = entering ? ease : THREE.MathUtils.smoothstep(t, 0, .7);
+        this.camera.quaternion.slerpQuaternions(start, end, orbit);
+        this.camera.position.copy(target).add(new THREE.Vector3(0, 0, distance).applyQuaternion(this.camera.quaternion));
+        this.presentation = THREE.MathUtils.lerp(initial, entering ? 1 : .001, ease);
+      } else if (!switched) {
+        this.captureTransition();
+        this.transitionFrame = null;
+        const current = this.settings;
+        this.settings = {...current, mode:"3d"}; this.setSettings(current, false);
+        this.controls.enabled = false; switched = true;
+      }
+      if (this.transitionOverlay) this.transitionOverlay.style.opacity = String(entering || (interrupted && !switched) ? 1 - THREE.MathUtils.smoothstep(t, 0, .4) : 1 - THREE.MathUtils.smoothstep(t, .7, 1));
+      this.applyVisibility(); this.render();
+      if (t < 1) this.transitionFrame = requestAnimationFrame(tick);
+      else {
+        this.transitionFrame = null; this.presentation = entering ? 1 : 0;
+        this.removeTransitionOverlay(); this.controls.enabled = true;
+        this.camera.up.set(0, entering ? 1 : 0, entering ? 0 : 1);
+        this.controls.update(); this.applyVisibility(); this.updateGrid(); this.render();
+      }
+    };
+    this.transitionFrame = requestAnimationFrame(tick);
   }
   private applyAppearance(appearance: CanvasAppearance) {
     this.scene.background = new THREE.Color(visualizationColor("canvas",appearance));
@@ -241,9 +337,10 @@ export class PlanViewport {
     gridColors.needsUpdate = true;
     if (this.land) applyVisualizationAppearance(this.land,appearance);
     if (this.envelope) applyVisualizationAppearance(this.envelope,appearance);
-    if (this.model) { applyVisualizationAppearance(this.model.two,appearance); applyVisualizationAppearance(this.model.three,appearance); }
+    if (this.model) applyVisualizationAppearance(this.model.root,appearance);
   }
   fit() {
+    this.finishTransition();
     this.controls.target.copy(this.center);
     this.camera.up.set(0, this.settings.mode === "2d" ? 0 : 1, this.settings.mode === "2d" ? 1 : 0);
     const aspect = this.width / this.height, extent = this.span * 1.3 * Math.max(1, 1 / aspect);
@@ -253,6 +350,7 @@ export class PlanViewport {
     this.controls.update(); this.render();
   }
   zoom(factor: number) {
+    this.finishTransition();
     if (this.camera instanceof THREE.OrthographicCamera) { this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, .25, 8); this.camera.updateProjectionMatrix(); }
     else { const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(1 / factor); offset.clampLength(this.controls.minDistance, this.controls.maxDistance); this.camera.position.copy(this.controls.target).add(offset); }
     this.controls.update(); this.render();
@@ -260,25 +358,25 @@ export class PlanViewport {
   private inspectScene(group?: string) {
     const round = (n: number) => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
     const vector = (v: THREE.Vector3) => v.toArray().map(round);
-    const groups = { land: this.land, envelope: this.envelope, floor2d: this.model?.two, floor3d: this.model?.three, grid: this.grid };
+    const groups = { land: this.land, envelope: this.envelope, floor2d: this.model?.root, floor3d: this.model?.root, grid: this.grid };
     const summarize = (object: THREE.Object3D | null | undefined) => {
       if (!object) return null;
       let objects = 0, meshes = 0, visibleMeshes = 0;
       object.traverse(o => { objects++; if (o instanceof THREE.Mesh) meshes++; });
       object.traverseVisible(o => { if (o instanceof THREE.Mesh) visibleMeshes++; });
       const bounds = new THREE.Box3().setFromObject(object);
-      return { visible: object.visible, objects, meshes, visibleMeshes, position: vector(object.position), scale: vector(object.scale), bounds: bounds.isEmpty() ? null : { min: vector(bounds.min), max: vector(bounds.max) } };
+      return { id: object.uuid, visible: object.visible, objects, meshes, visibleMeshes, position: vector(object.position), scale: vector(object.scale), bounds: bounds.isEmpty() ? null : { min: vector(bounds.min), max: vector(bounds.max) } };
     };
     if (group) {
       if (!Object.prototype.hasOwnProperty.call(groups, group)) throw new Error("Unknown scene group");
       return { group, state: summarize(groups[group as keyof typeof groups]) };
     }
     const { render, memory } = this.renderer.info;
-    return { workspace: this.workspace, settings: { ...this.settings }, camera: { type: this.camera.type, position: vector(this.camera.position), target: vector(this.controls.target), zoom: round(this.camera.zoom), near: this.camera.near, far: this.camera.far }, viewport: { width: this.width, height: this.height, pixelRatio: this.renderer.getPixelRatio() }, groups: Object.fromEntries(Object.entries(groups).map(([name, object]) => [name, summarize(object)])), rendering: { calls: render.calls, triangles: render.triangles, lines: render.lines, geometries: memory.geometries, textures: memory.textures } };
+    return { workspace: this.workspace, settings: { ...this.settings }, camera: { type: this.camera.type, position: vector(this.camera.position), target: vector(this.controls.target), zoom: round(this.camera.zoom), near: this.camera.near, far: this.camera.far }, viewport: { rendererId: this.rendererId, sceneId: this.scene.uuid, width: this.width, height: this.height, pixelRatio: this.renderer.getPixelRatio() }, groups: Object.fromEntries(Object.entries(groups).map(([name, object]) => [name, summarize(object)])), rendering: { calls: render.calls, triangles: render.triangles, lines: render.lines, geometries: memory.geometries, textures: memory.textures } };
   }
   dispose() {
     if (import.meta.env.DEV) Reflect.deleteProperty(this.renderer.domElement, '__fpgInspect');
-    this.observer.disconnect(); if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.finishTransition(); this.observer.disconnect(); if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.renderer.domElement.removeEventListener("pointerdown", this.pointerDown, true);
     this.renderer.domElement.removeEventListener("pointermove", this.pointerMove, true);
     this.renderer.domElement.removeEventListener("pointerup", this.pointerUp, true);
@@ -287,7 +385,7 @@ export class PlanViewport {
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
     this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
-    if(this.model) {disposeTree(this.model.two);disposeTree(this.model.three);} disposeTree(this.grid);
+    if(this.model) disposeTree(this.model.root); disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();
   }
 }

@@ -28,6 +28,14 @@ Domain coordinates use Front = −Y, Back = +Y, Left = −X and Right = +X. The 
 
 The sample geometry and visualization modules are in `src/visualization/`. Run `node --experimental-strip-types scripts/check-visualization.mjs` for the focused fixture and wall-opening check.
 
+## Viewport and architectural presentation
+
+The workspace owns one `PlanViewport`, WebGL renderer and scene across Land and Floor Plan. Land editing, the setup envelope and the architectural result have separate scene groups and domain state. The final result hides the setup envelope; provisional geometry can retain it for context.
+
+The floor plan has one set of floor and wall geometry for both presentation modes. Mode, wall height, projection, labels, overall dimensions, grid and appearance are viewport or presentation settings; changing them does not modify the result or rebuild its architecture. The wall and opening-detail groups adapt to the presentation, while direction-neutral plan symbols and overall dimensions fade during mode changes. A 525 ms transition orbits the 3D camera and blends the existing 2D and 3D views; reduced-motion preferences switch immediately. The blend bridges the existing cameras on opposite sides of the ground plane without rotating domain geometry.
+
+Each room owns a floor-aligned name and dimension texture shared by both modes. Labels use depth testing so walls can occlude them in 3D; their appearance is adjusted in place for the two camera sides. The room-label control is independent of the overall-dimensions control. Replaced scene groups, their materials, geometries and textures are disposed when the result changes. Run `node scripts/check-plan-presentation.mjs` from the client directory for the focused shared-geometry and presentation check.
+
 Land edits are session-only. Spatial preparation currently requires exactly one main-entry road; boundary edits clear its edge association and any prior result. Run `node --experimental-strip-types scripts/check-land.mjs` for the focused land geometry and state check.
 
 Floor Plan mode displays the configured floor envelope; choose **Use prepared space** in spatial review to configure from a prepared parcel. Generation requests are validated and submitted to the backend; the selected result is fetched after successful completion. The configuration API does not expose the separate mandatory-room list or attached-bathroom policy; the client uses published room-count limits and conservatively applies the server default bathroom rule, so server validation remains authoritative. Minimum-area estimates are advisory only.
