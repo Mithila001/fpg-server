@@ -9,6 +9,11 @@ const crossing = [{ x: 20, y: 50 }, { x: 80, y: 50 }];
 assert.equal(routeIsWalkable(crossing, basePlan), false, "a route cannot cross a solid wall");
 const doorPlan = { ...basePlan, openings: [{ id: "door", opening_type: "door", purpose: "passage", start: { x: 50, y: 45 }, end: { x: 50, y: 55 }, connected_room_ids: [room.id] }] };
 assert.equal(routeIsWalkable(crossing, doorPlan), true, "a route may cross at a real door opening");
+assert.equal(routeIsWalkable(crossing.map(point => ({ ...point, y: 45.3 })), doorPlan), false, "the highlighted stroke must clear the door jamb");
+assert.equal(routeIsWalkable(crossing, { ...doorPlan, openings: doorPlan.openings.map(opening => ({
+  ...opening, start: { x: 51, y: 45 }, end: { x: 51, y: 55 },
+})) }), false, "an opening on a different wall cannot grant passage");
+assert.equal(routeIsWalkable([{ x: 49.2, y: 10 }, { x: 49.2, y: 40 }], doorPlan), false, "a wide stroke parallel to a wall must clear its face");
 const dividedPlan = { ...doorPlan, rooms: [
   { ...room, id: "left", boundary: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 100 }, { x: 0, y: 100 }] },
   { ...room, id: "right", boundary: [{ x: 50, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 50, y: 100 }] },
@@ -39,11 +44,26 @@ assert.equal(routeIsWalkable(rounded, openPlan), true, "rounded paths remain in 
 const nearCollinear = [{ x: 5, y: 5 }, { x: 50, y: 50 }, { x: 95, y: 96 }];
 assert.deepEqual(smoothWalkingRoute(nearCollinear, openPlan), nearCollinear, "nearly collinear evaluated segments are preserved");
 
+const elbow = [{ x: 10, y: 20 }, { x: 49, y: 20 }, { x: 49, y: 30 }, { x: 50, y: 30 }];
+const notch = { ...openPlan, rooms: [{ ...room, boundary: [
+  { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 28.5 }, { x: 49.5, y: 28.5 },
+  { x: 49.5, y: 29.5 }, { x: 100, y: 29.5 }, { x: 100, y: 100 }, { x: 0, y: 100 },
+] }] };
+const roundedElbow = smoothWalkingRoute(elbow, notch);
+assert.equal(routeIsWalkable(roundedElbow, notch), true, "short corners may only round inside the walkable envelope");
+assert.equal(routeIsWalkable([{ x: 50, y: 27 }, { x: 50, y: 31 }], notch), false, "a short room notch cannot fall between clearance samples");
+const tightTurn = [{ x: 49, y: 27 }, { x: 49, y: 30 }, { x: 70, y: 30 }];
+const tightRounded = smoothWalkingRoute(tightTurn, notch);
+assert.ok(tightRounded.length > 3 && tightRounded[1].y > 29.25, "a constrained corner retries a smaller fillet");
+assert.equal(routeIsWalkable(tightRounded, notch), true);
+
 const routes = separateSharedRoutes([
   { points: [{ x: 20, y: 30 }, { x: 80, y: 30 }] },
   { points: [{ x: 20, y: 30 }, { x: 50, y: 30 }] },
 ]);
-assert.ok(routes[0].some(point => point.x === 50), "partially overlapping routes are split at another route endpoint");
+assert.ok(routes[0].slice(1, -1).every(point => Math.abs(point.x - 50) <= 2.25), "a partial-overlap lane change stays local to the split");
+assert.equal(routes[0][0].y, routes[0][1].y, "the shared straight run stays parallel");
+assert.equal(routes[0].at(-2).y, routes[0].at(-1).y, "the unshared straight run retains its direction");
 assert.ok(Math.abs(routes[0][0].y - 30) <= 1.2 && Math.abs(routes[1][0].y - 30) <= 1.2, "shared lanes stay within the configured offset bound");
 assert.notEqual(routes[0][0].y, routes[1][0].y, "shared route starts use separate lanes");
 const opposingRoutes = separateSharedRoutes([
@@ -52,6 +72,18 @@ const opposingRoutes = separateSharedRoutes([
 ]);
 assert.ok(Math.abs(opposingRoutes[0][0].y - opposingRoutes[1][1].y) >= 0.79, "opposite-direction routes occupy distinct lanes on a shared segment");
 assert.ok(Math.abs(opposingRoutes[0][1].y - opposingRoutes[1][0].y) >= 0.79, "opposite-direction lane separation stays consistent end to end");
+const neighboringRoutes = separateSharedRoutes([{ points: turn }, { points: [...turn].reverse() }]);
+for (const points of neighboringRoutes) {
+  const ordered = points === neighboringRoutes[0] ? points : [...points].reverse();
+  assert.ok(distanceToLine(ordered[1], ordered[0], turn[1]) > 0.1, "lanes remain laterally displaced at a shared turn");
+  for (let i = 1; i < ordered.length; i++) {
+    assert.ok(Math.abs((ordered[i].y - ordered[i - 1].y) / (ordered[i].x - ordered[i - 1].x) - (i === 1 ? 1 : -1)) < 1e-8,
+      "a shared corner joins parallel diagonal runs");
+  }
+}
+const nearbyPoint = { x: 50, y: 50.15 };
+assert.deepEqual(separateSharedRoutes([{ points: [{ x: 10, y: 50 }, { x: 80, y: 50 }] }, { points: [nearbyPoint, { x: 50, y: 60 }] }])[0],
+  [{ x: 10, y: 50 }, { x: 80, y: 50 }], "a nearby unrelated vertex cannot bend a straight run");
 
 let nextFrame = 0;
 const cancelled = new Set();

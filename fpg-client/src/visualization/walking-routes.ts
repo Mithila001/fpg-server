@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { TrafficRoute } from "../generation/analytics-types";
 import type { CanvasAppearance } from "./colors";
 import type { FloorPlan, Point } from "./floor-plan";
+import { openingsOnWall } from "./wall-openings.ts";
 
 const ROUTE_CONFIG = {
   width: 0.4,
@@ -12,12 +13,10 @@ const ROUTE_CONFIG = {
   maxLaneOffset: 1.2,
   exteriorWallThickness: 1.8,
   interiorWallThickness: 1.05,
-  cornerTrim: 2.25,
+  cornerRadius: 2.25,
   cornerSegmentFraction: 0.25,
   straightCrossTolerance: 0.12,
-  straightDirectionThreshold: 0.98,
   cornerSteps: 5,
-  clearance: 0.35,
   floorHeight: 0.16,
   animationSpeed: 5.2,
   pulseCount: 2,
@@ -55,7 +54,9 @@ const distanceToSegment = (point: Point, a: Point, b: Point) => {
   const t = length2 ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2)) : 0;
   return { distance: Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy), t };
 };
-const wallThickness = (wall: FloorPlan["walls"][number]) => wall.exterior_side ? ROUTE_CONFIG.exteriorWallThickness : ROUTE_CONFIG.interiorWallThickness;
+const cross = (a: Point, b: Point) => a.x * b.y - a.y * b.x;
+const subtract = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
+const add = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
 const visibleInTree = (object: THREE.Object3D) => {
   for (let current: THREE.Object3D | null = object; current; current = current.parent) if (!current.visible) return false;
   return true;
@@ -79,69 +80,104 @@ function segmentIntersection(a: Point, b: Point, c: Point, d: Point) {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? { t, u } : null;
 }
 
-function nearDoor(point: Point, wall: FloorPlan["walls"][number], plan: FloorPlan) {
-  const length = segmentLength(wall.start, wall.end);
-  if (!length) return false;
-  const projection = distanceToSegment(point, wall.start, wall.end);
-  if (projection.distance > wallThickness(wall) / 2 + ROUTE_CONFIG.clearance) return false;
-  return plan.openings.some(opening => {
-    if (opening.opening_type !== "door") return false;
-    const start = distanceToSegment(opening.start, wall.start, wall.end).t * length;
-    const end = distanceToSegment(opening.end, wall.start, wall.end).t * length;
-    const along = projection.t * length;
-    return along >= Math.min(start, end) - ROUTE_CONFIG.clearance && along <= Math.max(start, end) + ROUTE_CONFIG.clearance;
-  });
-}
+const polygonEdges = (polygon: Point[]) => polygon.map((a, index) => [a, polygon[(index + 1) % polygon.length]] as const)
+  .filter(([a, b]) => segmentLength(a, b) > 1e-8);
 
-function walkable(point: Point, plan: FloorPlan) {
-  if (!plan.rooms.some(room => room.boundary.length >= 3 && inside(point, room.boundary)) && !plan.walls.some(wall => nearDoor(point, wall, plan))) return false;
-  return !plan.walls.some(wall => distanceToSegment(point, wall.start, wall.end).distance < wallThickness(wall) / 2 + ROUTE_CONFIG.clearance && !nearDoor(point, wall, plan));
-}
-
-function routeIsWalkable(points: readonly Point[], plan: FloorPlan) {
-  if (points.length < 2 || points.some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y) || !walkable(point, plan))) return false;
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i], length = segmentLength(a, b);
-    if (!length) continue;
-    const steps = Math.max(1, Math.ceil(length / 2));
-    for (let step = 1; step < steps; step++) if (!walkable(mix(a, b, step / steps), plan)) return false;
-    for (const wall of plan.walls) {
-      const crossing = segmentIntersection(a, b, wall.start, wall.end);
-      if (!crossing) continue;
-      const point = mix(a, b, crossing.t);
-      if (!nearDoor(point, wall, plan)) return false;
+function routeClearance(plan: FloorPlan) {
+  const radius = Math.max(ROUTE_CONFIG.highlightWidth / 2, ROUTE_CONFIG.width / 2, ROUTE_CONFIG.pulseRadius);
+  const rooms = plan.rooms.filter(room => room.boundary.length >= 3).map(room => room.boundary);
+  const solids: Point[][] = [];
+  const passages = plan.openings.filter(opening => opening.opening_type === "door");
+  const roomTypes = new Map(plan.rooms.map(room => [room.id, room.room_type]));
+  for (const wall of plan.walls) {
+    const length = segmentLength(wall.start, wall.end);
+    if (length < 0.001) continue;
+    const types = wall.room_ids.map(id => roomTypes.get(id));
+    const exterior = wall.kind === "exterior" || !!wall.exterior_side || (types.includes("veranda") && types.some(type => type !== "veranda"));
+    const half = (exterior ? ROUTE_CONFIG.exteriorWallThickness : ROUTE_CONFIG.interiorWallThickness) / 2;
+    const rectangle = (start: number, end: number, across: number) => {
+      const dx = (wall.end.x - wall.start.x) / length, dy = (wall.end.y - wall.start.y) / length;
+      return [[start, -across], [end, -across], [end, across], [start, across]]
+        .map(([along, offset]) => ({ x: wall.start.x + along * dx - offset * dy, y: wall.start.y + along * dy + offset * dx }));
+    };
+    let cursor = 0;
+    for (const { start, end } of openingsOnWall(wall, passages)) {
+      if (start - cursor >= 0.001) solids.push(rectangle(cursor - radius, start + radius, half + radius));
+      rooms.push(rectangle(start, end, half));
+      cursor = Math.max(cursor, end);
     }
+    if (length - cursor >= 0.001) solids.push(rectangle(cursor - radius, length + radius, half + radius));
   }
-  return true;
+
+  const inRooms = (point: Point) => rooms.some(room => inside(point, room));
+  const edges = rooms.flatMap(polygonEdges);
+  // ponytail: split edges pairwise to find the room union boundary; use a spatial index for larger plans.
+  const boundary = edges.flatMap(([a, b]) => {
+    const cuts = new Set([0, 1]);
+    for (const [c, d] of edges) {
+      const intersection = segmentIntersection(a, b, c, d);
+      if (intersection) cuts.add(intersection.t);
+      for (const point of [c, d]) {
+        const { distance, t } = distanceToSegment(point, a, b);
+        if (distance < 1e-8) cuts.add(t);
+      }
+    }
+    const sorted = [...cuts].sort((x, y) => x - y);
+    const length = segmentLength(a, b);
+    const dx = (b.x - a.x) / length * 1e-6, dy = (b.y - a.y) / length * 1e-6;
+    return sorted.slice(1).flatMap((t, i) => {
+      if ((t - sorted[i]) * length < 1e-8) return [];
+      const { x, y } = mix(a, b, (t + sorted[i]) / 2);
+      return inRooms({ x: x - dy, y: y + dx }) !== inRooms({ x: x + dy, y: y - dx })
+        ? [[mix(a, b, sorted[i]), mix(a, b, t)] as const] : [];
+    });
+  });
+  const walls = solids.map(polygon => ({ polygon, edges: polygonEdges(polygon) }));
+  return (points: readonly Point[]) => {
+    if (points.length < 2 || points.some(point => !inRooms(point))) return false;
+    return points.slice(1).every((b, i) => {
+      const a = points[i];
+      return !walls.some(wall => inside(a, wall.polygon) || inside(b, wall.polygon) ||
+        wall.edges.some(([c, d]) => segmentIntersection(a, b, c, d))) &&
+        !boundary.some(([c, d]) => segmentIntersection(a, b, c, d) ||
+          Math.min(distanceToSegment(a, c, d).distance, distanceToSegment(b, c, d).distance,
+            distanceToSegment(c, a, b).distance, distanceToSegment(d, a, b).distance) < radius);
+    });
+  };
 }
 
-function smooth(points: readonly Point[], plan: FloorPlan) {
+const routeIsWalkable = (points: readonly Point[], plan: FloorPlan) => routeClearance(plan)(points);
+
+function smooth(points: readonly Point[], isWalkable: ReturnType<typeof routeClearance>, transitions: ReadonlySet<Point> = new Set()) {
   if (points.length < 3) return points.map(point => ({ ...point }));
   const result: Point[] = [{ ...points[0] }];
   for (let i = 1; i < points.length - 1; i++) {
     const previous = points[i - 1], corner = points[i], next = points[i + 1];
     const before = segmentLength(previous, corner), after = segmentLength(corner, next);
-    if (before < 0.01 || after < 0.01) { result.push({ ...corner }); continue; }
-    const incomingX = corner.x - previous.x, incomingY = corner.y - previous.y;
-    const outgoingX = next.x - corner.x, outgoingY = next.y - corner.y;
-    const denominator = before * after;
-    const cross = Math.abs(incomingX * outgoingY - incomingY * outgoingX) / denominator;
-    const direction = (incomingX * outgoingX + incomingY * outgoingY) / denominator;
-    if (cross < ROUTE_CONFIG.straightCrossTolerance && direction > ROUTE_CONFIG.straightDirectionThreshold) {
+    if (before < 0.01 || after < 0.01 || transitions.has(corner)) { result.push(corner); continue; }
+    const incoming = subtract(corner, previous), outgoing = subtract(next, corner);
+    const turn = Math.atan2(cross(incoming, outgoing), incoming.x * outgoing.x + incoming.y * outgoing.y);
+    if (Math.abs(Math.sin(turn)) < ROUTE_CONFIG.straightCrossTolerance) {
       result.push({ ...corner }); continue;
     }
-    const trim = Math.min(ROUTE_CONFIG.cornerTrim, before * ROUTE_CONFIG.cornerSegmentFraction, after * ROUTE_CONFIG.cornerSegmentFraction);
-    if (trim < 0.05) { result.push({ ...corner }); continue; }
-    const start = mix(corner, previous, trim / before), end = mix(corner, next, trim / after);
-    const curve: Point[] = [];
-    for (let step = 0; step <= ROUTE_CONFIG.cornerSteps; step++) {
-      const t = step / ROUTE_CONFIG.cornerSteps, u = 1 - t;
-      curve.push({ x: u * u * start.x + 2 * u * t * corner.x + t * t * end.x, y: u * u * start.y + 2 * u * t * corner.y + t * t * end.y });
+    const tangent = Math.tan(Math.abs(turn) / 2);
+    const maxTrim = Math.min(ROUTE_CONFIG.cornerRadius * tangent, ROUTE_CONFIG.cornerRadius,
+      before * ROUTE_CONFIG.cornerSegmentFraction, after * ROUTE_CONFIG.cornerSegmentFraction);
+    let fillet: Point[] | undefined;
+    for (let trim = maxTrim; trim >= 0.05; trim /= 2) {
+      const start = mix(corner, previous, trim / before), end = mix(corner, next, trim / after);
+      const radius = trim / tangent;
+      const angle = Math.atan2(incoming.y, incoming.x) - Math.sign(turn) * Math.PI / 2;
+      const center = { x: start.x - radius * Math.cos(angle), y: start.y - radius * Math.sin(angle) };
+      const curve = [start];
+      for (let step = 1; step < ROUTE_CONFIG.cornerSteps; step++) {
+        const theta = angle + turn * step / ROUTE_CONFIG.cornerSteps;
+        curve.push({ x: center.x + radius * Math.cos(theta), y: center.y + radius * Math.sin(theta) });
+      }
+      curve.push(end);
+      if (isWalkable(curve)) { fillet = curve; break; }
     }
-    if (curve.every(point => walkable(point, plan))) {
-      if (segmentLength(result[result.length - 1], start) > 0.01) result.push(start);
-      result.push(...curve.slice(1));
-    } else result.push({ ...corner });
+    result.push(...(fillet ?? [corner]));
   }
   result.push({ ...points[points.length - 1] });
   return result;
@@ -204,80 +240,117 @@ function sourceColor(sourceId: string, variant: number, appearance: CanvasAppear
   return color.offsetHSL(0, 0, shade).getStyle();
 }
 
-function sharedLanes(routes: readonly { points: Point[] }[]) {
+function sharedLanes(routes: readonly { points: Point[] }[], isWalkable?: ReturnType<typeof routeClearance>) {
   const keyOf = (a: Point, b: Point) => {
-    const ka = `${Math.round(a.x * 2) / 2},${Math.round(a.y * 2) / 2}`, kb = `${Math.round(b.x * 2) / 2},${Math.round(b.y * 2) / 2}`;
+    const pointKey = (p: Point) => `${Math.round(p.x * 1e5)},${Math.round(p.y * 1e5)}`;
+    const ka = pointKey(a), kb = pointKey(b);
     return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-  };
-  const canonicalNormal = (a: Point, b: Point) => {
-    const forward = `${Math.round(a.x * 2) / 2},${Math.round(a.y * 2) / 2}` < `${Math.round(b.x * 2) / 2},${Math.round(b.y * 2) / 2}`;
-    const start = forward ? a : b, end = forward ? b : a;
-    const length = segmentLength(start, end) || 1;
-    return { x: -(end.y - start.y) / length, y: (end.x - start.x) / length };
   };
   const endpoints = routes.flatMap(route => route.points);
   // ponytail: split-point detection scans route endpoints per segment; spatial indexing is the upgrade if analytical route counts grow sharply.
-  const laneRoutes = routes.map(route => {
+  const laneRoutes = routes.map(({ points: original }) => {
     const points: Point[] = [];
-    for (let index = 1; index < route.points.length; index++) {
-      const a = route.points[index - 1], b = route.points[index], cuts = [{ t: 0, point: a }, { t: 1, point: b }];
+    for (let index = 1; index < original.length; index++) {
+      const a = original[index - 1], b = original[index], cuts = [0, 1];
       for (const endpoint of endpoints) {
-        const projection = distanceToSegment(endpoint, a, b);
-        if (projection.t > 1e-5 && projection.t < 1 - 1e-5 && projection.distance < 0.25) cuts.push({ t: projection.t, point: endpoint });
+        const { t, distance } = distanceToSegment(endpoint, a, b);
+        if (t > 0 && t < 1 && distance < 1e-5) cuts.push(t);
       }
-      cuts.sort((first, second) => first.t - second.t);
-      for (const cut of cuts) if (!points.length || segmentLength(points[points.length - 1], cut.point) > 0.01) points.push({ ...cut.point });
+      cuts.sort((first, second) => first - second);
+      for (const t of cuts) {
+        const point = mix(a, b, t);
+        if (!points.length || segmentLength(points[points.length - 1], point) > 1e-8) points.push(point);
+      }
     }
-    return { ...route, points };
+    return points;
   });
-  const segments = new Map<string, number[]>();
-  laneRoutes.forEach((route, routeIndex) => {
-    for (let i = 1; i < route.points.length; i++) {
-      const a = route.points[i - 1], b = route.points[i];
-      const ka = `${Math.round(a.x * 2) / 2},${Math.round(a.y * 2) / 2}`, kb = `${Math.round(b.x * 2) / 2},${Math.round(b.y * 2) / 2}`;
-      const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-      const group = segments.get(key) ?? [];
-      if (!group.includes(routeIndex)) group.push(routeIndex);
-      segments.set(key, group);
-    }
-  });
-  const offsets = new Map<string, number>();
-  for (const [key, members] of segments) if (members.length > 1) {
-    const lane = Math.min(ROUTE_CONFIG.laneSpacing, ROUTE_CONFIG.maxLaneOffset * 2 / (members.length - 1));
-    members.forEach((routeIndex, index) => offsets.set(`${routeIndex}:${key}`, (index - (members.length - 1) / 2) * lane));
-  }
-  return laneRoutes.map((route, routeIndex) => route.points.map((point, index) => {
-    const displacement = (a: Point, b: Point) => {
-      const offset = offsets.get(`${routeIndex}:${keyOf(a, b)}`) ?? 0, normal = canonicalNormal(a, b);
-      return { x: normal.x * offset, y: normal.y * offset };
-    };
-    const before = index > 0 ? displacement(route.points[index - 1], point) : null;
-    const after = index + 1 < route.points.length ? displacement(point, route.points[index + 1]) : null;
-    const count = Number(!!before) + Number(!!after);
-    return { x: point.x + ((before?.x ?? 0) + (after?.x ?? 0)) / (count || 1), y: point.y + ((before?.y ?? 0) + (after?.y ?? 0)) / (count || 1) };
+  const groups = new Map<string, { normal: Point; members: number[]; scale: number }>();
+  const segments = laneRoutes.map((points, routeIndex) => points.slice(1).map((b, i) => {
+    const a = points[i], direction = subtract(b, a), length = segmentLength(a, b);
+    const key = keyOf(a, b);
+    // Orient a shared run by its first route, so reversed routes use the same side
+    // of the centerline through successive bends.
+    const group = groups.get(key) ?? { normal: { x: -direction.y / length, y: direction.x / length }, members: [], scale: 1 };
+    if (!group.members.includes(routeIndex)) group.members.push(routeIndex);
+    groups.set(key, group);
+    return { group, direction, length };
   }));
+  const buildPaths = () => laneRoutes.map((points, routeIndex) => {
+    const shifts = segments[routeIndex].map(({ group }) => {
+      const { normal, members, scale } = group;
+      const spacing = members.length > 1 ? Math.min(ROUTE_CONFIG.laneSpacing, 2 * ROUTE_CONFIG.maxLaneOffset / (members.length - 1)) : 0;
+      const offset = (members.indexOf(routeIndex) - (members.length - 1) / 2) * spacing * scale;
+      return { x: normal.x * offset, y: normal.y * offset };
+    });
+    const transitions = new Set<Point>();
+    const path = points.flatMap((point, i) => {
+      const before = shifts[i - 1], after = shifts[i];
+      if (!before || !after) return [add(point, before ?? after ?? { x: 0, y: 0 })];
+      const start = add(point, before), end = add(point, after);
+      if (segmentLength(start, end) < 1e-5) return [start];
+      const incoming = segments[routeIndex][i - 1], outgoing = segments[routeIndex][i];
+      const limit = Math.min(ROUTE_CONFIG.cornerRadius, incoming.length * ROUTE_CONFIG.cornerSegmentFraction, outgoing.length * ROUTE_CONFIG.cornerSegmentFraction);
+      const determinant = cross(incoming.direction, outgoing.direction);
+      if (Math.abs(determinant) >= ROUTE_CONFIG.straightCrossTolerance * incoming.length * outgoing.length) {
+        const difference = subtract(end, start);
+        const along = cross(difference, outgoing.direction) / determinant;
+        const nextAlong = cross(difference, incoming.direction) / determinant;
+        if (Math.abs(along) * incoming.length <= limit && Math.abs(nextAlong) * outgoing.length <= limit) {
+          return [{ x: start.x + along * incoming.direction.x, y: start.y + along * incoming.direction.y }];
+        }
+      }
+      // Keep an offset change local to the join instead of tilting either entire span.
+      const entry = mix(start, add(points[i - 1], before), limit / incoming.length);
+      const exit = mix(end, add(points[i + 1], after), limit / outgoing.length);
+      transitions.add(entry);
+      transitions.add(exit);
+      return [entry, exit];
+    });
+    return { points: path, transitions };
+  });
+  let paths = buildPaths();
+  if (!isWalkable) return paths;
+  // Shrink a constrained span for every member so one unsafe lane cannot swap sides with its neighbors.
+  for (const factor of [0.5, 0.5, 0]) {
+    const constrained = new Set(paths.flatMap(({ points }, i) => isWalkable(points) ? [] : segments[i].map(({ group }) => group)));
+    if (!constrained.size) break;
+    for (const group of constrained) group.scale *= factor;
+    paths = buildPaths();
+  }
+  return paths;
 }
 
 function strokeShape(points: readonly Point[], width: number) {
   const half = width / 2;
+  const vertices: number[] = [], indices: number[] = [];
   const sides = points.map((_, index) => {
     const previous = points[Math.max(0, index - 1)], next = points[Math.min(points.length - 1, index + 1)];
     const dx = next.x - previous.x, dy = next.y - previous.y, length = Math.hypot(dx, dy) || 1;
     return { x: -dy / length, y: dx / length };
   });
-  const left = points.map((point, index) => ({ x: point.x + sides[index].x * half, y: point.y + sides[index].y * half }));
-  const right = points.map((point, index) => ({ x: point.x - sides[index].x * half, y: point.y - sides[index].y * half }));
-  const shape = new THREE.Shape();
-  shape.moveTo(left[0].x, left[0].y);
-  for (let i = 1; i < left.length; i++) shape.lineTo(left[i].x, left[i].y);
-  const end = points[points.length - 1], endAngle = Math.atan2(points[points.length - 1].y - points[points.length - 2].y, points[points.length - 1].x - points[points.length - 2].x);
-  shape.absarc(end.x, end.y, half, endAngle + Math.PI / 2, endAngle - Math.PI / 2, true);
-  for (let i = right.length - 1; i >= 0; i--) shape.lineTo(right[i].x, right[i].y);
-  const start = points[0], startAngle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
-  shape.absarc(start.x, start.y, half, startAngle - Math.PI / 2, startAngle + Math.PI / 2, true);
-  shape.closePath();
-  const geometry = new THREE.ShapeGeometry(shape, 2);
-  geometry.rotateX(-Math.PI / 2);
+  // Each pair of triangles stays in the swept disk of its own segment, even at a tight turn.
+  points.forEach((point, i) => {
+    const { x, y } = sides[i];
+    vertices.push(point.x + x * half, 0, -(point.y + y * half), point.x - x * half, 0, -(point.y - y * half));
+    if (i > 0) indices.push(2*i-2, 2*i-1, 2*i, 2*i, 2*i-1, 2*i+1);
+  });
+  for (const endpoint of [0, points.length - 1]) {
+    const point = points[endpoint], side = sides[endpoint];
+    const angle = Math.atan2(side.y, side.x) + (endpoint ? Math.PI : 0);
+    const center = vertices.length / 3;
+    vertices.push(point.x, 0, -point.y);
+    let previous = 2 * endpoint + Number(endpoint !== 0);
+    for (let step = 1; step < 6; step++) {
+      const theta = angle + Math.PI * step / 6, current = vertices.length / 3;
+      vertices.push(point.x + half * Math.cos(theta), 0, -(point.y + half * Math.sin(theta)));
+      indices.push(center, previous, current);
+      previous = current;
+    }
+    indices.push(center, previous, 2 * endpoint + Number(endpoint === 0));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
   return geometry;
 }
 
@@ -300,17 +373,20 @@ export class WalkingRouteOverlay {
   setRoutes(routes: readonly TrafficRoute[], plan: FloorPlan, appearance: CanvasAppearance) {
     this.stopAnimation();
     this.clear();
+    const isWalkable = routeClearance(plan);
     const valid = routes.flatMap(route => {
-      const points = route.points.map(([x, y]) => ({ x, y }));
-      return route.points.length >= 2 && routeIsWalkable(points, plan) ? [{ route, points }] : [];
+      const points = route.points.map(([x, y]) => ({ x, y })).filter((point, i, all) => !i || segmentLength(all[i - 1], point) > 1e-5);
+      const trimmed = trimRouteEndpoints(points, route, plan);
+      if (isWalkable(trimmed)) return [{ route, points: trimmed }];
+      return isWalkable(points) ? [{ route, points }] : [];
     });
-    const trimmed = valid.map(({ route, points }) => trimRouteEndpoints(points, route, plan));
-    const paths = sharedLanes(trimmed.map(points => ({ points })));
+    const paths = sharedLanes(valid, isWalkable);
     const shadeBySource = new Map<string, number>();
-    valid.forEach(({ route }, index) => {
-      const separated = routeIsWalkable(paths[index], plan) ? paths[index] : trimmed[index];
-      const rounded = smooth(separated, plan);
-      const points = routeIsWalkable(rounded, plan) ? rounded : separated;
+    valid.forEach(({ route, points: original }, index) => {
+      const lane = paths[index];
+      const separated = isWalkable(lane.points) ? lane.points : original;
+      const rounded = smooth(separated, isWalkable, lane.transitions);
+      const points = isWalkable(rounded) ? rounded : separated;
       const cumulative = [0];
       for (let i = 1; i < points.length; i++) cumulative.push(cumulative[i - 1] + segmentLength(points[i - 1], points[i]));
       const length = cumulative[cumulative.length - 1];
@@ -486,4 +562,6 @@ export class WalkingRouteOverlay {
   }
 }
 
-export { routeIsWalkable, smooth as smoothWalkingRoute, sharedLanes as separateSharedRoutes, trimRouteEndpoints, sourceColor as sourceRouteColor };
+export { routeIsWalkable, trimRouteEndpoints, sourceColor as sourceRouteColor };
+export const smoothWalkingRoute = (points: readonly Point[], plan: FloorPlan) => smooth(points, routeClearance(plan));
+export const separateSharedRoutes = (routes: readonly { points: Point[] }[]) => sharedLanes(routes).map(path => path.points);

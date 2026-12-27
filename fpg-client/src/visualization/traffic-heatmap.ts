@@ -13,10 +13,10 @@ export const HEATMAP_PRESENTATION = {
   transparentBelow: 0.018,
   alphaFalloff: 0.72,
   elevation: 0.125,
-  volumeHeight: 1.2,
-  volumeLayers: 5,
-  volumeOpacity: 0.13,
-  volumeVerticalFalloff: 2.4,
+  volumeHeight: 12,
+  maxSlices: 32,
+  volumeVerticalFalloff: 3,
+  volumeGrazingCosine: 0.35,
   wallClearance: 0.3,
   wallExteriorThickness: 1.8,
   wallInteriorThickness: 1.05,
@@ -26,7 +26,6 @@ const HEATMAP = HEATMAP_PRESENTATION;
 
 type Heatmap = NonNullable<TrafficVisualization["heatmap"]>;
 export type HeatmapBounds = { minX: number; maxX: number; minY: number; maxY: number; width: number; height: number };
-type RenderedField = { width: number; height: number; density: Float32Array; mask: Uint8Array };
 
 const finite = (value: number) => Number.isFinite(value);
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
@@ -174,121 +173,284 @@ export function buildHeatmapDensity(heatmap: Heatmap, bounds: HeatmapBounds, wid
   return values;
 }
 
-function palette(appearance: CanvasAppearance) {
-  return HEATMAP.ramp.map(name => {
-    const color = new THREE.Color(visualizationColor(name, appearance));
-    const value = color.getHex(THREE.SRGBColorSpace);
-    return [value >> 16 & 255, value >> 8 & 255, value & 255] as const;
-  });
-}
+const vertexShader = `
+  attribute float volumeSlice;
+  varying vec3 fieldPosition;
+  varying float slice;
+  void main() {
+    fieldPosition = position;
+    slice = volumeSlice;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
 
-function colorAt(value: number, colors: ReturnType<typeof palette>) {
-  const scaled = value * (colors.length - 1), index = Math.min(colors.length - 2, Math.floor(scaled)), amount = scaled - index;
-  return [0, 1, 2].map(channel => Math.round(colors[index][channel] + (colors[index + 1][channel] - colors[index][channel]) * amount));
-}
+const fragmentShader = `
+  uniform sampler2D field;
+  uniform vec4 footprint;
+  uniform vec3 ramp[${HEATMAP.ramp.length}];
+  uniform vec3 viewDirection;
+  uniform vec3 localEye;
+  uniform float height;
+  uniform float spacing;
+  uniform float progress;
+  varying vec3 fieldPosition;
+  varying float slice;
+  void main() {
+    // Raster rows run from architectural +Y to -Y, or Three.js -Z to +Z.
+    vec2 uv = (fieldPosition.xz - footprint.xy) / footprint.zw;
+    vec2 sampleValue = texture2D(field, uv).rg;
+    float value = clamp((sampleValue.r - ${HEATMAP.transparentBelow}) / (1.0 - ${HEATMAP.transparentBelow}), 0.0, 1.0);
+    if (value <= 0.0 || sampleValue.g <= 0.0) discard;
+    float coverage = sampleValue.g * pow(smoothstep(0.0, 1.0, value), ${HEATMAP.alphaFalloff});
+    float surfaceAlpha = coverage * ${HEATMAP.surfaceOpacity};
+    float opticalDepth = -log(1.0 - surfaceAlpha);
+    float alpha = surfaceAlpha;
+    if (slice > 0.5) {
+      float y = clamp((fieldPosition.y - ${HEATMAP.elevation}) / height, 0.0, 1.0);
+      // A short fade at the floor keeps the hard volume boundary from outlining the slices.
+      float falloff = y * pow(1.0 - y, ${HEATMAP.volumeVerticalFalloff.toFixed(1)});
+      vec3 ray = isOrthographic ? viewDirection : normalize(fieldPosition - localEye);
+      // Correct the slice interval along the ray and temper grazing-angle buildup.
+      float path = spacing * max(abs(ray.y), ${HEATMAP.volumeGrazingCosine}) / max(dot(ray, viewDirection), 0.01);
+      // Integral of y * (1 - y)^n over normalized height is 1 / ((n + 1) * (n + 2)).
+      alpha = 1.0 - exp(-opticalDepth * falloff * path * ${((HEATMAP.volumeVerticalFalloff + 1) * (HEATMAP.volumeVerticalFalloff + 2) / HEATMAP.volumeHeight).toFixed(6)});
+    } else if (progress > 0.0) {
+      // Crossfade optical depth so the two contributions compose without a bright seam.
+      alpha = 1.0 - exp(-opticalDepth * (1.0 - progress));
+    }
+    float colorIndex = pow(value, 0.78) * ${HEATMAP.ramp.length - 1}.0;
+    int lower = min(int(colorIndex), ${HEATMAP.ramp.length - 2});
+    vec3 srgb = mix(ramp[lower], ramp[lower + 1], colorIndex - float(lower));
+    gl_FragColor = vec4(sRGBTransferEOTF(vec4(srgb, 1.0)).rgb, alpha);
+    #include <colorspace_fragment>
+  }
+`;
+
+const surfaceVertices = 6;
+const verticesPerSlice = 12; // A plane intersects a box in at most six vertices (four triangles).
 
 export class TrafficHeatmapOverlay {
   readonly group = new THREE.Group();
-  private mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
-  private volumeMeshes: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
-  private threeDimensional = false;
-  private canvas: HTMLCanvasElement | null = null;
-  private field: RenderedField | null = null;
+  private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
+  private texture: THREE.DataTexture | null = null;
   private heatmapRef: Heatmap | null = null;
   private planRef: FloorPlan | null = null;
   private appearance: CanvasAppearance = "light";
   private visible = false;
 
-  constructor() { this.group.name = "traffic-heatmap"; this.group.visible = false; }
+  private readonly inverseWorld = new THREE.Matrix4();
+  private readonly direction = new THREE.Vector3();
+  private readonly right = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
+  private readonly center = new THREE.Vector3();
+  private readonly corners = Array.from({ length: 8 }, () => new THREE.Vector3());
+  private readonly depths = new Float64Array(8);
+  private readonly polygon = Array.from({ length: 6 }, () => new THREE.Vector3());
+  private readonly angles = new Float64Array(6);
+  private readonly order = new Uint8Array(6);
+
+  constructor() {
+    this.group.name = "traffic-heatmap";
+    this.group.visible = false;
+  }
 
   setHeatmap(heatmap: Heatmap | null, plan: FloorPlan, appearance: CanvasAppearance) {
     if (!heatmap || !heatmapValid(heatmap)) { this.clear(); return; }
     if (heatmap === this.heatmapRef && plan === this.planRef) { this.setAppearance(appearance); return; }
     const bounds = boundsOf(plan);
     if (!bounds) { this.clear(); return; }
-    const size = gridSize(bounds), mask = buildMask(plan, bounds, size.width, size.height), density = buildHeatmapDensity(heatmap, bounds, size.width, size.height);
-    if (!mask || !density) { this.clear(); return; }
+    const { width, height } = gridSize(bounds);
+    const density = buildHeatmapDensity(heatmap, bounds, width, height);
+    const mask = density && buildMask(plan, bounds, width, height);
     this.clear();
-    const canvas = document.createElement("canvas"); canvas.width = size.width; canvas.height = size.height;
-    const context = canvas.getContext("2d");
-    if (!context) { canvas.width = 0; canvas.height = 0; return; }
-    this.canvas = canvas; this.field = { width: size.width, height: size.height, density, mask };
-    this.heatmapRef = heatmap; this.planRef = plan; this.appearance = appearance;
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace; texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter; texture.generateMipmaps = true;
-    const geometry = new THREE.PlaneGeometry(bounds.width, bounds.height);
-    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: HEATMAP.surfaceOpacity, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    const plane = new THREE.Mesh(geometry, material);
-    plane.rotation.x = -Math.PI / 2; plane.position.set((bounds.minX + bounds.maxX) / 2, HEATMAP.elevation, -(bounds.minY + bounds.maxY) / 2);
-    plane.name = "traffic-density-field"; plane.userData.analyticalOverlay = "traffic-heatmap";
-    this.mesh = plane; this.group.add(plane);
-    for (let index = 0; index < HEATMAP.volumeLayers; index++) {
-      const heightRatio = (index + 1) / HEATMAP.volumeLayers;
-      const layerMaterial = new THREE.MeshBasicMaterial({
-        map: texture,
-        transparent: true,
-        opacity: HEATMAP.volumeOpacity * Math.exp(-HEATMAP.volumeVerticalFalloff * heightRatio),
-        depthTest: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const layer = new THREE.Mesh(geometry, layerMaterial);
-      layer.rotation.x = -Math.PI / 2;
-      layer.position.set((bounds.minX + bounds.maxX) / 2, HEATMAP.elevation + HEATMAP.volumeHeight * heightRatio, -(bounds.minY + bounds.maxY) / 2);
-      layer.name = `traffic-density-volume-${index + 1}`;
-      layer.userData.analyticalOverlay = "traffic-heatmap-volume";
-      layer.visible = this.threeDimensional;
-      this.volumeMeshes.push(layer);
-      this.group.add(layer);
+    if (!density || !mask) return;
+
+    const pixels = new Uint8Array(density.length * 2);
+    for (let index = 0; index < density.length; index++) {
+      pixels[index * 2] = Math.round(density[index] * 255);
+      pixels[index * 2 + 1] = mask[index];
     }
-    this.colorize(context, texture);
+    const field = new THREE.DataTexture(pixels, width, height, THREE.RGFormat);
+    field.magFilter = THREE.LinearFilter;
+    field.minFilter = THREE.LinearMipmapLinearFilter;
+    field.generateMipmaps = true;
+    field.needsUpdate = true;
+
+    const vertexCount = surfaceVertices + HEATMAP.maxSlices * verticesPerSlice;
+    const position = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    const slices = new Float32Array(vertexCount).fill(1, surfaceVertices);
+    const { minX, maxX, minY, maxY } = bounds;
+    const floor = HEATMAP.elevation;
+    position.setXYZ(0, minX, floor, -maxY);
+    position.setXYZ(1, minX, floor, -minY);
+    position.setXYZ(2, maxX, floor, -minY);
+    position.setXYZ(3, minX, floor, -maxY);
+    position.setXYZ(4, maxX, floor, -minY);
+    position.setXYZ(5, maxX, floor, -maxY);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", position);
+    geometry.setAttribute("volumeSlice", new THREE.BufferAttribute(slices, 1));
+    geometry.setDrawRange(0, surfaceVertices);
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, floor, -maxY), new THREE.Vector3(maxX, floor, -minY));
+    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+
+    const material = new THREE.ShaderMaterial({
+      vertexShader,
+      fragmentShader,
+      uniforms: {
+        field: { value: field },
+        footprint: { value: new THREE.Vector4(minX, -maxY, bounds.width, bounds.height) },
+        ramp: { value: HEATMAP.ramp.map(() => new THREE.Color()) },
+        viewDirection: { value: new THREE.Vector3() },
+        localEye: { value: new THREE.Vector3() },
+        height: { value: 0 },
+        spacing: { value: 0 },
+        progress: { value: 0 },
+      },
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = "traffic-density-field";
+    mesh.userData.analyticalOverlay = "traffic-heatmap";
+    mesh.renderOrder = -1; // Composite below the walking routes.
+    this.mesh = mesh;
+    this.texture = field;
+    this.heatmapRef = heatmap;
+    this.planRef = plan;
+    this.updatePalette(appearance);
+    this.group.add(mesh);
     this.group.visible = this.visible;
   }
 
   setAppearance(appearance: CanvasAppearance) {
-    if (appearance === this.appearance || !this.field || !this.canvas || !this.mesh) return;
-    const context = this.canvas.getContext("2d");
-    if (!context) return;
-    this.appearance = appearance;
-    this.colorize(context, this.mesh.material.map!);
+    if (appearance !== this.appearance) this.updatePalette(appearance);
   }
 
-  setVisible(visible: boolean) { this.visible = visible; this.group.visible = visible && !!this.mesh; }
-
-  setThreeDimensional(enabled: boolean, progress = enabled ? 1 : 0) {
-    this.threeDimensional = enabled;
-    const amount = THREE.MathUtils.clamp(progress, 0, 1);
-    this.volumeMeshes.forEach((layer, index) => {
-      layer.visible = enabled && amount > 0;
-      layer.material.opacity = HEATMAP.volumeOpacity * Math.exp(-HEATMAP.volumeVerticalFalloff * ((index + 1) / HEATMAP.volumeLayers)) * amount;
+  private updatePalette(appearance: CanvasAppearance) {
+    this.appearance = appearance;
+    const ramp = this.mesh?.material.uniforms.ramp.value as THREE.Color[] | undefined;
+    ramp?.forEach((color, index) => {
+      color.set(visualizationColor(HEATMAP.ramp[index], appearance)).getRGB(color, THREE.SRGBColorSpace);
     });
+  }
+
+  setVisible(visible: boolean) {
+    this.visible = visible;
+    this.group.visible = visible && !!this.mesh;
+  }
+
+  updatePresentation(camera: THREE.Camera, progress: number) {
+    const mesh = this.mesh;
+    if (!this.group.visible || !mesh) return;
+    const { geometry, material: { uniforms } } = mesh;
+    const amount = THREE.MathUtils.clamp(progress, 0, 1);
+    const height = amount * HEATMAP.volumeHeight;
+    const box = geometry.boundingBox!;
+    const heightChanged = amount !== uniforms.progress.value;
+    if (heightChanged) {
+      uniforms.progress.value = amount;
+      uniforms.height.value = height;
+      box.max.y = box.min.y + height;
+      box.getBoundingSphere(geometry.boundingSphere!);
+    }
+    if (amount === 0) {
+      if (heightChanged) geometry.setDrawRange(0, surfaceVertices);
+      return;
+    }
+
+    this.group.updateWorldMatrix(true, false);
+    this.inverseWorld.copy(this.group.matrixWorld).invert();
+    camera.getWorldDirection(this.direction).transformDirection(this.inverseWorld);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      uniforms.localEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.inverseWorld);
+    }
+    const previous = uniforms.viewDirection.value as THREE.Vector3;
+    if (!heightChanged && this.direction.distanceToSquared(previous) < 1e-12) return;
+    previous.copy(this.direction);
+    this.updateSlices(geometry, amount, box, uniforms.spacing);
+  }
+
+  private updateSlices(geometry: THREE.BufferGeometry, progress: number, box: THREE.Box3, spacingUniform: THREE.IUniform<number>) {
+    const { corners, depths, direction, right, up, polygon, center, order, angles } = this;
+    // An orthonormal basis with normal facing the camera defines the polygon winding.
+    right.set(0, 1, 0);
+    if (Math.abs(direction.y) > 0.9) right.set(1, 0, 0);
+    right.cross(direction).normalize();
+    up.crossVectors(right, direction);
+    let front = Infinity;
+    let back = -Infinity;
+    for (let index = 0; index < corners.length; index++) {
+      const point = corners[index].set(index & 1 ? box.max.x : box.min.x, index & 2 ? box.max.y : box.min.y, index & 4 ? box.max.z : box.min.z);
+      const depth = point.dot(direction);
+      depths[index] = depth;
+      front = Math.min(front, depth);
+      back = Math.max(back, depth);
+    }
+
+    const spacing = (back - front) / HEATMAP.maxSlices;
+    spacingUniform.value = spacing;
+    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+    let vertex = surfaceVertices;
+    for (let slice = 0; slice < HEATMAP.maxSlices; slice++) {
+      const depth = back - (slice + 0.5) * spacing;
+      let count = 0;
+      center.set(0, 0, 0);
+      for (let start = 0; start < corners.length; start++) {
+        for (let axis = 1; axis <= 4; axis *= 2) {
+          const end = start | axis;
+          if (end === start || (depths[start] < depth) === (depths[end] < depth)) continue;
+          const point = polygon[count++].lerpVectors(corners[start], corners[end], (depth - depths[start]) / (depths[end] - depths[start]));
+          center.add(point);
+        }
+      }
+      if (count < 3) continue;
+      center.multiplyScalar(1 / count);
+      for (let index = 0; index < count; index++) {
+        const point = polygon[index].sub(center);
+        angles[index] = Math.atan2(point.dot(up), point.dot(right));
+        point.add(center);
+        let slot = index;
+        while (slot > 0 && angles[order[slot - 1]] > angles[index]) {
+          order[slot] = order[slot - 1];
+          slot--;
+        }
+        order[slot] = index;
+      }
+      for (let index = 1; index < count - 1; index++) {
+        const first = polygon[order[0]], second = polygon[order[index]], third = polygon[order[index + 1]];
+        position.setXYZ(vertex++, first.x, first.y, first.z);
+        position.setXYZ(vertex++, second.x, second.y, second.z);
+        position.setXYZ(vertex++, third.x, third.y, third.z);
+      }
+    }
+    const start = progress === 1 ? surfaceVertices : 0;
+    geometry.setDrawRange(start, vertex - start);
+    position.clearUpdateRanges();
+    position.addUpdateRange(surfaceVertices * 3, (vertex - surfaceVertices) * 3);
+    position.needsUpdate = true;
   }
 
   clear() {
     if (this.mesh) {
-      this.group.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.map?.dispose(); this.mesh.material.dispose(); this.mesh = null;
+      this.group.remove(this.mesh);
+      this.mesh.geometry.dispose();
+      this.mesh.material.dispose();
+      this.mesh = null;
     }
-    for (const layer of this.volumeMeshes) { this.group.remove(layer); layer.material.dispose(); }
-    this.volumeMeshes = [];
-    if (this.canvas) { this.canvas.width = 0; this.canvas.height = 0; this.canvas = null; }
-    this.field = null; this.heatmapRef = null; this.planRef = null; this.group.visible = false;
+    this.texture?.dispose();
+    this.texture = null;
+    this.heatmapRef = null;
+    this.planRef = null;
+    this.group.visible = false;
   }
 
-  dispose() { this.clear(); this.group.removeFromParent(); }
-
-  private colorize(context: CanvasRenderingContext2D, texture: THREE.Texture) {
-    const field = this.field;
-    if (!field) return;
-    const image = context.createImageData(field.width, field.height), colors = palette(this.appearance), threshold = HEATMAP.transparentBelow;
-    for (let index = 0; index < field.density.length; index++) {
-      const density = field.density[index], mask = field.mask[index] / 255;
-      if (density <= threshold || !mask) continue;
-      const value = Math.max(0, (density - threshold) / (1 - threshold));
-      const eased = value * value * (3 - 2 * value);
-      const [red, green, blue] = colorAt(Math.pow(value, 0.78), colors), offset = index * 4;
-      image.data[offset] = red; image.data[offset + 1] = green; image.data[offset + 2] = blue;
-      image.data[offset + 3] = Math.round(255 * mask * Math.pow(eased, HEATMAP.alphaFalloff));
-    }
-    context.putImageData(image, 0, 0); texture.needsUpdate = true;
+  dispose() {
+    this.clear();
+    this.group.removeFromParent();
   }
 }

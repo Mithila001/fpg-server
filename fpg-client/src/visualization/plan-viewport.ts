@@ -97,7 +97,7 @@ export class PlanViewport {
     this.applyVisibility(); this.resize(); this.fit();
     if (import.meta.env.DEV) {
       Object.defineProperty(this.renderer.domElement, '__fpgInspect', { configurable: true, value: (group?: string) => this.inspectScene(group) });
-      Object.defineProperty(this.renderer.domElement, '__fpgCapture', { configurable: true, value: () => { this.renderer.render(this.scene,this.camera); return this.renderer.domElement.toDataURL("image/png"); } });
+      Object.defineProperty(this.renderer.domElement, '__fpgCapture', { configurable: true, value: () => { this.renderScene(); return this.renderer.domElement.toDataURL("image/png"); } });
     }
   }
   private makeCamera() {
@@ -148,10 +148,14 @@ export class PlanViewport {
         const radius = (this.camera.top - this.camera.bottom) / this.camera.zoom / this.height * 6;
         this.land.traverse(object => { if (object.userData.handle) object.scale.setScalar(radius); });
       }
-      this.updateCameraDepthRange();
-      this.renderer.render(this.scene, this.camera);
+      this.renderScene();
     });
   };
+  private renderScene() {
+    this.updateCameraDepthRange();
+    this.trafficHeatmap.updatePresentation(this.camera, this.presentation);
+    this.renderer.render(this.scene, this.camera);
+  }
   private updateCameraDepthRange() {
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return;
     const distance = this.camera.position.distanceTo(this.controls.target);
@@ -177,7 +181,6 @@ export class PlanViewport {
     if(this.planTransition?.kind==="crossfade"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if(this.planTransition?.kind==="final"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if (this.land) this.land.visible = this.workspace === "land";
-    this.trafficHeatmap.setThreeDimensional(this.presentation > 0, this.presentation);
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
     this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap);
     this.grid.visible = this.settings.grid;
@@ -462,7 +465,7 @@ export class PlanViewport {
     this.transitionOverlay?.remove(); this.transitionOverlay = null;
   }
   private captureTransition() {
-    this.renderer.render(this.scene, this.camera);
+    this.renderScene();
     const canvas = document.createElement("canvas");
     canvas.width = this.renderer.domElement.width; canvas.height = this.renderer.domElement.height;
     const context = canvas.getContext("2d");
@@ -491,23 +494,23 @@ export class PlanViewport {
   }
   private startTransition(next: ViewSettings) {
     const interrupted = this.transitionFrame !== null;
+    const initial = this.presentation;
     if (interrupted) { this.captureTransition(); this.finishTransition(true); }
     const target = this.controls.target.clone(); let distance = this.camera.position.distanceTo(target);
     const from = this.camera.quaternion.clone();
-    const initial = this.presentation;
     const previousMode = this.settings.mode;
     this.settings = next;
     const entering = next.mode === "3d";
     if (entering) {
-      this.captureTransition();
+      if (!interrupted) this.captureTransition();
       this.settings = {...next, mode: previousMode};
       this.setSettings(next, false);
-      this.presentation = initial;
       distance = this.camera.position.distanceTo(target);
       this.camera.up.set(0, 1, 0);
       this.camera.position.copy(target).add(new THREE.Vector3(0, distance, distance * .001));
       this.camera.lookAt(target);
     }
+    this.presentation = initial;
     const start = entering ? this.camera.quaternion.clone() : from;
     const destination = this.camera.clone();
     destination.up.set(0, 1, 0);
@@ -522,8 +525,9 @@ export class PlanViewport {
         const orbit = entering ? ease : THREE.MathUtils.smoothstep(t, 0, .7);
         this.camera.quaternion.slerpQuaternions(start, end, orbit);
         this.camera.position.copy(target).add(new THREE.Vector3(0, 0, distance).applyQuaternion(this.camera.quaternion));
-        this.presentation = THREE.MathUtils.lerp(initial, entering ? 1 : .001, ease);
+        this.presentation = THREE.MathUtils.lerp(initial, entering ? 1 : 0, orbit);
       } else if (!switched) {
+        this.presentation = 0;
         this.captureTransition();
         this.transitionFrame = null;
         const current = this.settings;
