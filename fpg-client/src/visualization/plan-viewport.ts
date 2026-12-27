@@ -104,7 +104,7 @@ export class PlanViewport {
       previous.dispose();
       this.grid.userData.size = size;
     }
-    this.grid.position.set(this.controls.target.x, -1.25, this.controls.target.z);
+    this.grid.position.set(this.controls.target.x, this.model && this.workspace === "floor" ? -1.55 : -1.25, this.controls.target.z);
   };
   private render = () => {
     if (this.frame !== null) return;
@@ -162,8 +162,9 @@ export class PlanViewport {
   frameContent() {
     const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.model && !this.provisional ? this.plan.boundary : this.envelopeBoundary ?? this.plan.boundary;
     const xs=boundary.map(p=>p.x), ys=boundary.map(p=>p.y);
-    this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,-(Math.min(...ys)+Math.max(...ys))/2);
-    this.span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),10);
+    const padding = this.workspace === "floor" && this.model && !this.provisional && this.settings.dimensions ? 20 : 0;
+    this.center.set((Math.min(...xs)+Math.max(...xs)+padding)/2,0,-(Math.min(...ys)+Math.max(...ys)+padding)/2);
+    this.span=Math.max(Math.max(...xs)-Math.min(...xs)+padding,Math.max(...ys)-Math.min(...ys)+padding,10);
     this.controls.maxDistance = Math.max(800, this.span * 8);
     this.resize(); this.fit();
   }
@@ -208,7 +209,7 @@ export class PlanViewport {
       if(placement) { this.model.root.position.set(placement.origin.x,0,-placement.origin.y); this.model.root.rotation.y=Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
       this.scene.add(this.model.root);
     }
-    this.applyVisibility(); this.render();
+    this.applyVisibility(); this.updateGrid(); this.render();
   }
   setSettings(next: ViewSettings, animate = true) {
     const cameraChanged = next.mode !== this.settings.mode || (next.mode === "3d" && next.projection !== this.settings.projection);

@@ -46,14 +46,14 @@ export function applyVisualizationAppearance(root: THREE.Object3D, appearance: C
         }
       }
     }
-    if (!(object instanceof THREE.Sprite) || !object.userData.vizLabel) return;
+    if (!(object instanceof THREE.Sprite || object instanceof THREE.Mesh) || !object.userData.vizLabel) return;
     const material = object.material;
-    if (!(material instanceof THREE.SpriteMaterial) || !(material.map?.image instanceof HTMLCanvasElement)) return;
+    if (!(material instanceof THREE.SpriteMaterial || material instanceof THREE.MeshBasicMaterial) || !(material.map?.image instanceof HTMLCanvasElement)) return;
     const canvas = material.map.image;
     const context = canvas.getContext("2d");
     if (!context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
-    context.font = "600 34px system-ui, sans-serif";
+    context.font = object instanceof THREE.Mesh ? "600 72px system-ui, sans-serif" : "600 34px system-ui, sans-serif";
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillStyle = visualizationColor(object.userData.vizLabel as string, appearance);

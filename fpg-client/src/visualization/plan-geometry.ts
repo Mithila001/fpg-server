@@ -4,6 +4,7 @@ import { openingsOnWall } from "./wall-openings";
 import { drawRoomLabel, visualizationColor, type CanvasAppearance } from "./colors";
 
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, -p.y);
+const APRON = { width: 6, top: -.5, bottom: -1.5 };
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
 
@@ -122,6 +123,65 @@ function addOpeningSymbol(group: THREE.Group, start: THREE.Vector3, end: THREE.V
   }
 }
 
+
+// Orthogonal cell union keeps the offset watertight, including when narrow recesses close.
+function apronGeometry(rooms: FloorPlan["rooms"], walls: Wall[]) {
+  const polygons = rooms.map(room => room.boundary);
+  if (!polygons.length || polygons.some(p => p.length < 3 || p.some((a, i) => {
+    const b = p[(i + 1) % p.length];
+    return !Number.isFinite(a.x) || !Number.isFinite(a.y) || (a.x !== b.x && a.y !== b.y);
+  })) || walls.some(w => w.start.x !== w.end.x && w.start.y !== w.end.y)) return null;
+  const rects = walls.map(w => { const h = (w.kind === "exterior" ? 1.8 : 1.05) / 2; return [Math.min(w.start.x,w.end.x)-h, Math.max(w.start.x,w.end.x)+h, Math.min(w.start.y,w.end.y)-h, Math.max(w.start.y,w.end.y)+h]; });
+  const x0 = [...polygons.flatMap(p => p.map(v => v.x)), ...rects.flatMap(r => r.slice(0,2))];
+  const y0 = [...polygons.flatMap(p => p.map(v => v.y)), ...rects.flatMap(r => r.slice(2,4))];
+  const coords = (values: number[]) => [...new Set(values.flatMap(v => [v-APRON.width, v, v+APRON.width]))].sort((a,b) => a-b);
+  const xs = coords(x0), ys = coords(y0), nx = xs.length-1, ny = ys.length-1;
+  // ponytail: quadratic coordinate grid; use a polygon union library for unusually complex plans.
+  if (nx * ny > 250000) return null;
+  const inside = (x: number, y: number, p: Point[]) => {
+    let hit = false;
+    for (let i=0,j=p.length-1; i<p.length; j=i++) if ((p[i].y>y)!==(p[j].y>y) && x < (p[j].x-p[i].x)*(y-p[i].y)/(p[j].y-p[i].y)+p[i].x) hit = !hit;
+    return hit;
+  };
+  const occupied = new Uint8Array(nx*ny), expanded = new Uint8Array(nx*ny), exterior = new Uint8Array(nx*ny);
+  for (let j=0;j<ny;j++) for (let i=0;i<nx;i++) {
+    const x=(xs[i]+xs[i+1])/2, y=(ys[j]+ys[j+1])/2;
+    if (polygons.some(p => inside(x,y,p)) || rects.some(r => x>r[0] && x<r[1] && y>r[2] && y<r[3])) occupied[j*nx+i]=1;
+  }
+  // Flood only the exterior, leaving enclosed courtyards untouched.
+  const queue: number[] = [];
+  for (let j=0;j<ny;j++) for (let i=0;i<nx;i++) if ((i===0 || j===0 || i===nx-1 || j===ny-1) && !occupied[j*nx+i]) { exterior[j*nx+i]=1; queue.push(j*nx+i); }
+  for (let q=0;q<queue.length;q++) { const k=queue[q], i=k%nx, j=Math.floor(k/nx); for (const [a,b] of [[i-1,j],[i+1,j],[i,j-1],[i,j+1]]) if (a>=0 && a<nx && b>=0 && b<ny && !occupied[b*nx+a] && !exterior[b*nx+a]) { exterior[b*nx+a]=1; queue.push(b*nx+a); } }
+  for (let j=0;j<ny;j++) for (let i=0;i<nx;i++) if (occupied[j*nx+i]) {
+    for (let b=j;b>=0 && ys[b+1]>ys[j]-APRON.width;b--) for (let a=i;a>=0 && xs[a+1]>xs[i]-APRON.width;a--) expanded[b*nx+a]=1;
+    for (let b=j;b<ny && ys[b]<ys[j+1]+APRON.width;b++) for (let a=i;a<nx && xs[a]<xs[i+1]+APRON.width;a++) expanded[b*nx+a]=1;
+    for (let b=j;b>=0 && ys[b+1]>ys[j]-APRON.width;b--) for (let a=i;a<nx && xs[a]<xs[i+1]+APRON.width;a++) expanded[b*nx+a]=1;
+    for (let b=j;b<ny && ys[b]<ys[j+1]+APRON.width;b++) for (let a=i;a>=0 && xs[a+1]>xs[i]-APRON.width;a--) expanded[b*nx+a]=1;
+  }
+  const slab = (i:number,j:number) => i>=0 && i<nx && j>=0 && j<ny && !!expanded[j*nx+i] && !!exterior[j*nx+i];
+  const vertices:number[]=[];
+  const quad=(a:number[],b:number[],c:number[],d:number[]) => vertices.push(...a,...b,...c,...a,...c,...d);
+  for (let j=0;j<ny;j++) for (let i=0;i<nx;i++) if (slab(i,j)) {
+    const l=xs[i],r=xs[i+1],f=-ys[j],b=-ys[j+1],t=APRON.top,h=APRON.bottom;
+    quad([l,t,f],[r,t,f],[r,t,b],[l,t,b]); quad([l,h,b],[r,h,b],[r,h,f],[l,h,f]);
+    if (!slab(i-1,j)) quad([l,h,f],[l,t,f],[l,t,b],[l,h,b]);
+    if (!slab(i+1,j)) quad([r,h,b],[r,t,b],[r,t,f],[r,h,f]);
+    if (!slab(i,j-1)) quad([r,h,f],[r,t,f],[l,t,f],[l,h,f]);
+    if (!slab(i,j+1)) quad([l,h,b],[l,t,b],[r,t,b],[r,h,b]);
+  }
+  if (!vertices.length) return null;
+  const geometry = new THREE.BufferGeometry(); geometry.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3)); geometry.computeVertexNormals(); return geometry;
+}
+
+function dimensionLabel(text: string, x: number, z: number, appearance: CanvasAppearance, rotated = false) {
+  const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 96;
+  const context = canvas.getContext("2d")!; context.font = "600 72px system-ui, sans-serif"; context.textAlign = "center"; context.textBaseline = "middle"; context.fillStyle = visualizationColor("dimension", appearance); context.fillText(text, 256, 48);
+  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(22, 4.125), new THREE.MeshBasicMaterial({map:texture, transparent:true, depthWrite:false, side:THREE.DoubleSide}));
+  mesh.rotation.x = -Math.PI/2; if (rotated) mesh.rotation.z = Math.PI/2;
+  mesh.position.set(x,.3,z); mesh.userData.vizLabel = "dimension"; mesh.userData.vizText = text; return mesh;
+}
+
 export function buildPlan(plan: FloorPlan, provisional=false, appearance: CanvasAppearance = "light") {
   const constructionHeight = 40;
   const roomTokens = ["room-1","room-2","room-3","room-4","room-5"];
@@ -161,7 +221,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     ? new THREE.MeshStandardMaterial({ color: visualizationColor("door",appearance), roughness: .8 }) : null;
   if (door) door.userData.vizColor="door";
   const window = plan.walls.length && plan.openings.some(opening => opening.opening_type === "window")
-    ? new THREE.MeshStandardMaterial({ color: visualizationColor("window",appearance), transparent: true, opacity: .55, depthWrite: false, roughness: .3, side: THREE.DoubleSide }) : null;
+    ? new THREE.MeshStandardMaterial({ color: visualizationColor("window",appearance), transparent: true, opacity: .55, depthWrite: false, roughness: .3 }) : null;
   if (window) window.userData.vizColor="window";
   const retainedWalls = plan.walls.filter(wall => {
     const rooms = wall.room_ids.map(id => plan.rooms.find(room => room.id === id));
@@ -171,6 +231,11 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
           Math.abs(wall.start.y - Math.min(...room.boundary.map(point => point.y))) < .001)))) return false;
     return distance(wall.start, wall.end) >= .001;
   });
+  const apron = new THREE.Group();
+  if (!provisional) {
+    const geometry = apronGeometry(plan.rooms, retainedWalls);
+    if (geometry) { const material = new THREE.MeshStandardMaterial({color:visualizationColor("apron", appearance), roughness:1}); material.userData.vizColor = "apron"; apron.add(new THREE.Mesh(geometry, material)); }
+  }
   const joins = retainedWalls.map(() => ({ cuts: [] as [number, number][], before: 0, after: 0 }));
   const thicknessOf = (wall: Wall) => wall.kind === "exterior" ? 1.8 : 1.05;
   // ponytail: quadratic perpendicular-junction scan; use polygon union if larger or non-orthogonal plans require it.
@@ -246,6 +311,13 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
         lintel = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 32 }), archMaterial);
         lintel.position.set(wall.start.x + dx * start + dz * thickness / 2, 0, -wall.start.y + dz * start - dx * thickness / 2);
         lintel.rotation.y = -Math.atan2(dz, dx); lintel.userData.arch = true; details.add(lintel);
+        // Close the clipped arch at the cut height without filling its opening.
+        for (const side of [0, 1]) {
+          const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, thickness), material);
+          cap.rotation.set(-Math.PI/2, 0, -Math.atan2(dz, dx));
+          cap.userData.archCap = { side, radius, width:end-start, base:lintelBottom-radius, x:wall.start.x+dx*start, z:-wall.start.y+dz*start, dx, dz };
+          details.add(cap);
+        }
       } else lintel = boxBetween(details, wall, start, end, lintelBottom, constructionHeight, thickness, material);
       if (lintel) lintel.userData.lintelBottom = lintelBottom;
       if (opening.opening_type === "door" && opening.purpose !== "cased_opening") {
@@ -259,15 +331,15 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   }
   const extent = plan.rooms.length ? plan.rooms.flatMap(room => room.boundary) : plan.boundary;
   const xs = extent.map(p => p.x), ys = extent.map(p => p.y), minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  dimensions.add(line([world({x:minX,y:maxY+7}, .3), world({x:maxX,y:maxY+7}, .3)], "dimension", appearance));
-  dimensions.add(line([world({x:maxX+7,y:minY}, .3), world({x:maxX+7,y:maxY}, .3)], "dimension", appearance));
-  for (const x of [minX, maxX]) dimensions.add(line([world({x,y:maxY+5}, .3), world({x,y:maxY+9}, .3)], "dimension", appearance));
-  for (const y of [minY, maxY]) dimensions.add(line([world({x:maxX+5,y}, .3), world({x:maxX+9,y}, .3)], "dimension", appearance));
-  dimensions.add(label(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, -maxY-10, .5, 6.9, "dimension", appearance));
-  dimensions.add(label(`${((maxY-minY)/10).toFixed(1)} m`, maxX+9, -(minY+maxY)/2, .5, 6.9, "dimension", appearance));
+  dimensions.add(line([world({x:minX,y:maxY+13}, .3), world({x:maxX,y:maxY+13}, .3)], "dimension", appearance));
+  dimensions.add(line([world({x:maxX+13,y:minY}, .3), world({x:maxX+13,y:maxY}, .3)], "dimension", appearance));
+  for (const x of [minX, maxX]) dimensions.add(line([world({x,y:maxY+11}, .3), world({x,y:maxY+15}, .3)], "dimension", appearance));
+  for (const y of [minY, maxY]) dimensions.add(line([world({x:maxX+11,y}, .3), world({x:maxX+15,y}, .3)], "dimension", appearance));
+  dimensions.add(dimensionLabel(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, -maxY-16, appearance));
+  dimensions.add(dimensionLabel(`${((maxY-minY)/10).toFixed(1)} m`, maxX+16, -(minY+maxY)/2, appearance, true));
 
-  root.add(foundation, walls, details, symbols, outlines, labels, dimensions);
-  return { root, foundation, walls, details, symbols, outlines, labels, dimensions, constructionHeight, provisionalSymbols: !plan.walls.length };
+  root.add(apron, foundation, walls, details, symbols, outlines, labels, dimensions);
+  return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, constructionHeight, provisionalSymbols: !plan.walls.length };
 }
 
 export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3d", height: number, labels: boolean, dimensions: boolean, progress = mode === "2d" ? 0 : 1) {
@@ -276,7 +348,7 @@ export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3
   model.walls.scale.y = visibleHeight / model.constructionHeight;
   model.details.visible = !planView;
   const opacity = 1 - THREE.MathUtils.smoothstep(progress, 0, .4);
-  for (const [group, value] of [[model.symbols, model.provisionalSymbols ? 1 : opacity], [model.dimensions, dimensions ? opacity : 0]] as const) {
+  for (const [group, value] of [[model.symbols, model.provisionalSymbols ? 1 : opacity]] as const) {
     group.visible = value > 0;
     group.traverse(object => {
       if (!(object instanceof THREE.Line || object instanceof THREE.Sprite || object instanceof THREE.Mesh)) return;
@@ -284,6 +356,7 @@ export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3
       object.material.opacity = value;
     });
   }
+  model.dimensions.visible = dimensions;
   model.symbols.position.y = 0;
   model.outlines.position.y = 0;
   model.labels.visible = labels;
@@ -292,6 +365,16 @@ export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3
     object.scale.x = object.userData.roomLabel.width as number;
   });
   model.details.traverse(object => {
+    if (object instanceof THREE.Mesh && object.userData.archCap) {
+      const cap = object.userData.archCap as {side:number; radius:number; width:number; base:number; x:number; z:number; dx:number; dz:number};
+      const rise = visibleHeight-cap.base;
+      const halfOpening = rise <= 0 ? cap.radius : rise >= cap.radius ? 0 : Math.sqrt(cap.radius**2-rise**2);
+      const edge = cap.width/2 + (cap.side ? halfOpening : -halfOpening);
+      const from = cap.side ? edge : 0, to = cap.side ? cap.width : edge;
+      object.visible = rise >= 0 && visibleHeight < model.constructionHeight && to-from > .001;
+      object.scale.x = Math.max(0,to-from);
+      object.position.set(cap.x+cap.dx*(from+to)/2, visibleHeight, cap.z+cap.dz*(from+to)/2);
+    }
     if (object instanceof THREE.Mesh && object.userData.arch) {
       const material = object.material as THREE.Material;
       material.clippingPlanes![0].constant = visibleHeight;
@@ -300,7 +383,7 @@ export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3
     const range = object.userData.verticalRange as [number, number] | undefined;
     if (!range) return;
     const [bottom, top] = range;
-    const componentHeight = Math.max(0, Math.min(visibleHeight, object.userData.lintelBottom === undefined ? top : height) - bottom);
+    const componentHeight = Math.max(0, Math.min(visibleHeight, top) - bottom);
     object.visible = componentHeight > 0;
     object.scale.y = componentHeight / (top - bottom);
     object.position.y = bottom + componentHeight / 2;

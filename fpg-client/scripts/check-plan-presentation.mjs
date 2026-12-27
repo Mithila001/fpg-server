@@ -52,7 +52,7 @@ for (const detail of model.details.children.filter(mesh => mesh.visible && mesh.
 }
 presentPlan(model, "3d", 35, true, true);
 assert.equal(model.walls.scale.y * model.constructionHeight, 35);
-assert.ok(!model.symbols.visible && model.details.visible && !model.dimensions.visible);
+assert.ok(!model.symbols.visible && model.details.visible && model.dimensions.visible);
 assert.deepEqual(model.labels.children, roomLabels);
 assert.ok(roomLabels.every(label => label.position.y > 0 && label.scale.x > 0));
 model.root.updateMatrixWorld(true);
@@ -66,6 +66,21 @@ const windowRay = new Raycaster(new Vector3(18, 15, 10), new Vector3(0, 0, -1));
 assert.ok(windowRay.intersectObjects(model.details.children).some(hit => hit.object.material.transparent), "window glazing must remain in the opening");
 for (const lintel of model.details.children.filter(mesh => mesh.userData.lintelBottom !== undefined && !mesh.userData.arch)) {
   assert.equal(lintel.position.y + (model.constructionHeight - lintel.userData.lintelBottom) * lintel.scale.y / 2, 35);
+}
+for (const height of [5, 15, 22, 40]) {
+  presentPlan(model, "3d", height, true, true);
+  assert.equal(model.walls.scale.y * model.constructionHeight, height);
+  for (const detail of model.details.children.filter(mesh => mesh.userData.verticalRange)) {
+    const [bottom, top] = detail.userData.verticalRange;
+    assert.equal(detail.visible, height > bottom);
+    if (detail.visible) assert.ok(detail.position.y + (top-bottom)*detail.scale.y/2 <= height+1e-9);
+  }
+  assert.equal(arch.material.clippingPlanes[0].constant, height);
+  for (const cap of model.details.children.filter(mesh => mesh.userData.archCap && mesh.visible)) {
+    assert.equal(cap.position.y, height, "arch cut caps follow the selected height");
+    assert.ok(cap.scale.x > 0);
+  }
+  assert.ok(model.dimensions.visible && model.dimensions.children.slice(-2).every(label => label.isMesh && label.material.depthTest));
 }
 presentPlan(model, "2d", 22, true, true);
 assert.equal(model.root, root);
@@ -90,6 +105,10 @@ const labelHeight = concaveLabel.rotation.z ? concaveLabel.scale.x : concaveLabe
 for (const x of [concaveLabel.position.x-labelWidth/2, concaveLabel.position.x+labelWidth/2]) for (const y of [-concaveLabel.position.z-labelHeight/2, -concaveLabel.position.z+labelHeight/2]) {
   assert.ok(x >= 1.2-1e-8 && y >= 1.2-1e-8 && x <= 18.8+1e-8 && y <= 18.8+1e-8 && (x <= 8.8+1e-8 || y <= 8.8+1e-8), "the complete label stays clear of the concave room boundary");
 }
+assert.ok(concave.apron.children.length, "concave building has a unified apron");
+const apronHit = (x,y) => new Raycaster(new Vector3(x,5,-y),new Vector3(0,-1,0)).intersectObjects(concave.apron.children).length > 0;
+assert.ok(apronHit(-3,5) && apronHit(15,13), "apron follows exterior and concave recess");
+assert.ok(!apronHit(5,5) && !apronHit(19,19), "apron excludes building interior and distant notch");
 assert.ok(new Raycaster(new Vector3(5, 5, -15), new Vector3(0,-1,0)).intersectObjects(concave.foundation.children).length, "foundation covers concave room");
 assert.equal(new Raycaster(new Vector3(15, 5, -15), new Vector3(0,-1,0)).intersectObjects(concave.foundation.children).length, 0, "foundation leaves the notch empty");
 disposeTree(concave.root);
@@ -116,6 +135,9 @@ const special = buildPlan({
   ], openings: [],
 });
 assert.equal(special.walls.children.length, 2, "remove veranda exterior and garage front while preserving shared and rear walls");
+special.root.updateMatrixWorld(true);
+assert.ok(special.apron.children.length, "adjacent rooms get an apron");
+assert.equal(new Raycaster(new Vector3(10,5,-5),new Vector3(0,-1,0)).intersectObjects(special.apron.children).length,0,"no apron on shared room boundaries");
 const dimensionLine = special.dimensions.children[0].geometry.getAttribute("position");
 assert.equal(dimensionLine.getX(0), 0); assert.equal(dimensionLine.getX(1), 20);
 const lengthLine = special.dimensions.children[1].geometry.getAttribute("position");
