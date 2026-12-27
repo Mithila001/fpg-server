@@ -12,8 +12,14 @@ import { previewPlan } from "../generation/job-types";
 import { GenerationPanel, type Dimensions } from "../generation/GenerationPanel";
 import { buildGenerationRequest, fromMeters, isPreparedCurrent, type GenerationRequest, type RoomSelection } from "../generation/requirements";
 
-const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28 };
+const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28, appearance:"light" };
 const setupKey="fpg:generation-setup:v1";
+const readCanvasAppearance = (): ViewSettings["appearance"] => {
+  try {
+    const value=JSON.parse(sessionStorage.getItem(setupKey) ?? "null") as {appearance?:unknown}|null;
+    return value?.appearance==="dark"?"dark":"light";
+  } catch { return "light"; }
+};
 const label = (value: string) => value.replaceAll("_", " ").replace(/^./, s => s.toUpperCase());
 const defaultRooms=(config:Configuration):RoomSelection[]=>config.room_types.map(type=>{
   const requestedDefault=["dining_room","veranda","garage"].includes(type.room_type);
@@ -24,7 +30,8 @@ const defaultRooms=(config:Configuration):RoomSelection[]=>config.room_types.map
 
 export default function FloorPlanWorkspacePage() {
   const container=useRef<HTMLDivElement>(null), viewport=useRef<PlanViewport|null>(null), request=useRef<AbortController|null>(null);
-  const [settings,setSettings]=useState(initialSettings), [mode,setMode]=useState<"land"|"floor">("land");
+  const [settings,setSettings]=useState<ViewSettings>(()=>({...initialSettings,appearance:readCanvasAppearance()})), [mode,setMode]=useState<"land"|"floor">("land");
+  const settingsRef=useRef(settings);
   const [land,dispatch]=useReducer(landReducer,initialState);
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
   const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
@@ -50,11 +57,11 @@ export default function FloorPlanWorkspacePage() {
   const job=generation.state;
   const generationActive=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
   const submitted=job.phase!=="idle"?job.snapshot:null;
-  const previousReview=useRef(false), settingsRef=useRef(settings);
+  const previousReview=useRef(false);
   const framedFloor=useRef<{approach:"direct"|"prepared";result:SpatialResult|null}|null>(null);
   useEffect(()=>{
     if(!container.current) return;
-    try { viewport.current=new PlanViewport(container.current,sampleFloorPlan,initialSettings); } catch { setViewError(true); return; }
+    try { viewport.current=new PlanViewport(container.current,sampleFloorPlan,settingsRef.current); } catch { setViewError(true); return; }
     return ()=>{ viewport.current?.dispose(); viewport.current=null; request.current?.abort(); };
   },[]);
   useEffect(()=>{
@@ -67,7 +74,7 @@ export default function FloorPlanWorkspacePage() {
     if(!restored.current) {
       restored.current=true;
       try {
-        const value=JSON.parse(sessionStorage.getItem(setupKey) ?? "null") as Partial<{approach:"direct"|"prepared";directDimensions:Dimensions;preparedDimensions:Dimensions;rooms:RoomSelection[];ratio:string;numericRatio:string;budget:string;grid:boolean;projection:"orthographic"|"perspective"}>|null;
+        const value=JSON.parse(sessionStorage.getItem(setupKey) ?? "null") as Partial<{approach:"direct"|"prepared";directDimensions:Dimensions;preparedDimensions:Dimensions;rooms:RoomSelection[];ratio:string;numericRatio:string;budget:string;grid:boolean;projection:"orthographic"|"perspective";appearance:"light"|"dark"}>|null;
         if(value) {
           if(value.approach==="direct"||value.approach==="prepared") setApproach(value.approach);
           const dimensions=(candidate:unknown,fallback:Dimensions):Dimensions=>candidate&&typeof candidate==="object"&&typeof (candidate as Dimensions).width==="string"&&typeof (candidate as Dimensions).length==="string"&&(fromMeters((candidate as Dimensions).width)!==null||!(candidate as Dimensions).width.trim())&&(fromMeters((candidate as Dimensions).length)!==null||!(candidate as Dimensions).length.trim())?candidate as Dimensions:fallback;
@@ -78,7 +85,7 @@ export default function FloorPlanWorkspacePage() {
           if(typeof value.ratio==="string"&&config.aspect_ratios.includes(value.ratio))setRatio(value.ratio);
           if(typeof value.numericRatio==="string"&&Number.isFinite(Number(value.numericRatio))&&config.aspect_ratio_values.some(item=>Math.abs(item-Number(value.numericRatio))<=1e-6))setNumericRatio(value.numericRatio);
           if(typeof value.budget==="string"&&Number.isFinite(Number(value.budget))&&Number(value.budget)>0&&Number(value.budget)<=Math.min(600,config.maximum_budget_seconds))setBudget(value.budget);
-          if(typeof value.grid==="boolean"||value.projection==="orthographic"||value.projection==="perspective")setSettings(current=>({...current,...(typeof value.grid==="boolean"?{grid:value.grid}:{}),...(value.projection==="orthographic"||value.projection==="perspective"?{projection:value.projection}:{})}));
+          if(typeof value.grid==="boolean"||value.projection==="orthographic"||value.projection==="perspective"||value.appearance==="light"||value.appearance==="dark")setSettings(current=>({...current,...(typeof value.grid==="boolean"?{grid:value.grid}:{}),...(value.projection==="orthographic"||value.projection==="perspective"?{projection:value.projection}:{}),...(value.appearance==="light"||value.appearance==="dark"?{appearance:value.appearance}:{})}));
         }
       } catch { try {sessionStorage.removeItem(setupKey);} catch { /* Session storage may be unavailable. */ } }
     }
@@ -87,7 +94,8 @@ export default function FloorPlanWorkspacePage() {
     setBudget(current=>current || String(config.default_budget_seconds));
     setSetupReady(true);
   },[config]);
-  useEffect(()=>{if(!setupReady)return;try{sessionStorage.setItem(setupKey,JSON.stringify({approach,directDimensions,preparedDimensions,rooms,ratio,numericRatio,budget,grid:settings.grid,projection:settings.projection}));}catch{/* Session storage is optional. */}},[setupReady,approach,directDimensions,preparedDimensions,rooms,ratio,numericRatio,budget,settings.grid,settings.projection]);
+  useEffect(()=>{try{const stored=JSON.parse(sessionStorage.getItem(setupKey) ?? "null");const value=stored&&typeof stored==="object"&&!Array.isArray(stored)?stored:{};sessionStorage.setItem(setupKey,JSON.stringify({...value,appearance:settings.appearance}));}catch{/* Session storage is optional. */}},[settings.appearance]);
+  useEffect(()=>{if(!setupReady)return;try{sessionStorage.setItem(setupKey,JSON.stringify({approach,directDimensions,preparedDimensions,rooms,ratio,numericRatio,budget,grid:settings.grid,projection:settings.projection,appearance:settings.appearance}));}catch{/* Session storage is optional. */}},[setupReady,approach,directDimensions,preparedDimensions,rooms,ratio,numericRatio,budget,settings.grid,settings.projection,settings.appearance]);
   const preparedValid=isPreparedCurrent(prepared,land.doc,land.result);
   const dimensions=approach==="direct"?directDimensions:preparedDimensions;
   const width=fromMeters(dimensions.width), length=fromMeters(dimensions.length);
@@ -142,7 +150,7 @@ export default function FloorPlanWorkspacePage() {
   };
   const changeRoad=(type:string,role:string)=>{setRoadType(type);setRoadRole(role);if(road)dispatch({type:"road",road:{...road,road_type:type,role}});};
   return <div className="workspace">
-    <section className="workspace-viewport" aria-label={mode==="land"?"Land viewport":"Floor plan viewport"}>
+    <section className="workspace-viewport" data-canvas-appearance={settings.appearance} aria-label={mode==="land"?"Land viewport":"Floor plan viewport"}>
       <div ref={container} className="viewport-surface" />
       {viewError && <p className="viewport-error" role="alert">The visualization could not start. Check that WebGL is available in your browser.</p>}
       <div className="viewport-controls" aria-label="View controls">
@@ -150,6 +158,9 @@ export default function FloorPlanWorkspacePage() {
         {mode==="floor" && <div className="mode-controls" role="group" aria-label="View mode"><button type="button" aria-pressed={settings.mode==="2d"} onClick={()=>update({mode:"2d"})}>2D</button><button type="button" aria-pressed={settings.mode==="3d"} onClick={()=>update({mode:"3d"})}>3D</button></div>}
         <button type="button" onClick={()=>viewport.current?.frameContent()}>Fit view</button><button type="button" aria-label="Zoom in" onClick={()=>viewport.current?.zoom(1.25)}>+</button><button type="button" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}>−</button>
       </div>
+      <button className="viewport-appearance" type="button" title={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} aria-label={`Switch canvas to ${settings.appearance==="light"?"dark":"light"} appearance`} onClick={()=>update({appearance:settings.appearance==="light"?"dark":"light"})}>
+        {settings.appearance==="light"?<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.2 15.3A8.5 8.5 0 0 1 8.7 3.8 8.5 8.5 0 1 0 20.2 15.3Z" /></svg>:<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>}
+      </button>
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Select an edge, then attach the road in the panel":"Drag a vertex to edit - drag empty space to pan"):job.result?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className={mode==="floor"&&job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">

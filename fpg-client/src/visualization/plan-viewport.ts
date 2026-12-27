@@ -5,9 +5,9 @@ import { buildPlan, disposeTree } from "./plan-geometry";
 import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
 import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
-import { visualizationColor } from "./colors";
+import { applyVisualizationAppearance, visualizationColor, type CanvasAppearance } from "./colors";
 
-export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number }
+export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
 
 export class PlanViewport {
   private container: HTMLElement;
@@ -42,14 +42,14 @@ export class PlanViewport {
     const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y);
     this.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...ys) + Math.max(...ys)) / 2);
     this.span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 10);
-    this.scene.background = new THREE.Color(visualizationColor("canvas"));
+    this.scene.background = new THREE.Color(visualizationColor("canvas",settings.appearance));
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "low-power" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
     this.scene.add(new THREE.HemisphereLight(visualizationColor("light-key"), visualizationColor("light-fill"), 2));
     const light = new THREE.DirectionalLight(visualizationColor("light-key"), 1.2); light.position.set(-60, 140, -80); this.scene.add(light);
-    this.grid = new THREE.GridHelper(400, 40, visualizationColor("grid-major"), visualizationColor("grid-minor")); this.grid.position.y = -0.15; this.scene.add(this.grid);
+    this.grid = new THREE.GridHelper(400, 40, visualizationColor("grid-major",settings.appearance), visualizationColor("grid-minor",settings.appearance)); this.grid.position.y = -0.15; this.scene.add(this.grid);
     this.camera = this.makeCamera(); this.controls = this.makeControls();
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container);
     this.renderer.domElement.addEventListener("pointerdown", this.pointerDown, true);
@@ -101,16 +101,16 @@ export class PlanViewport {
   }
   setEnvelope(view: EnvelopeView | null) {
     if (this.envelope) { this.scene.remove(this.envelope); disposeTree(this.envelope); }
-    const built = view ? buildEnvelope(view) : null;
+    const built = view ? buildEnvelope(view,this.settings.appearance) : null;
     this.envelope = built?.group ?? null; this.envelopeBoundary = built?.boundary ?? null;
     if (this.envelope) this.scene.add(this.envelope);
     this.applyVisibility(); this.render();
   }
-  setLand(view: LandView, roadPicking: boolean, locked: boolean, callbacks: NonNullable<PlanViewport["callbacks"]>) {
+  setLand(view: LandView, roadPicking: boolean, locked: boolean, callbacks: NonNullable<PlanViewport["callbacks"]>, appearance?: CanvasAppearance) {
     this.landView = view; this.roadPicking = roadPicking; this.locked = locked; this.callbacks = callbacks;
     // ponytail: rebuilding land annotations is bounded by 100 vertices; update changed objects in place if larger parcels make dragging slow.
     if (this.land) { this.scene.remove(this.land); disposeTree(this.land); }
-    this.land = buildLand(view); this.scene.add(this.land); this.applyVisibility(); this.render();
+    this.land = buildLand(view,appearance ?? this.settings.appearance); this.scene.add(this.land); this.applyVisibility(); this.render();
   }
   setWorkspace(mode: "land" | "floor", settings: ViewSettings) {
     if (mode === this.workspace) return;
@@ -169,7 +169,7 @@ export class PlanViewport {
     this.model=null;
     this.provisional=!!plan&&provisional;
     if(plan) {
-      this.plan=plan; this.model=buildPlan(plan,this.settings.wallHeight,this.provisional);
+      this.plan=plan; this.model=buildPlan(plan,this.settings.wallHeight,this.provisional,this.settings.appearance);
       if(placement) for(const group of [this.model.two,this.model.three]) { group.position.set(placement.origin.x,0,placement.origin.y); group.rotation.y=-Math.atan2(placement.x_axis[1],placement.x_axis[0]); }
       this.scene.add(this.model.two,this.model.three);
     }
@@ -180,15 +180,17 @@ export class PlanViewport {
     const rebuild = next.wallHeight !== this.settings.wallHeight;
     const target = this.controls.target.clone();
     const previousMode = this.settings.mode;
+    const appearanceChanged = next.appearance !== this.settings.appearance;
     const oldCamera = this.camera; const oldDistance = oldCamera.position.distanceTo(target);
     this.settings = next;
     if (rebuild && this.model) {
       const old=this.model, position=old.two.position.clone(), rotation=old.two.rotation.y;
       this.scene.remove(old.two,old.three); disposeTree(old.two); disposeTree(old.three);
-      this.model=buildPlan(this.plan,next.wallHeight,this.provisional);
+      this.model=buildPlan(this.plan,next.wallHeight,this.provisional,next.appearance);
       for(const group of [this.model.two,this.model.three]) {group.position.copy(position);group.rotation.y=rotation;}
       this.scene.add(this.model.two,this.model.three);
     }
+    if (appearanceChanged) this.applyAppearance(next.appearance);
     if (cameraChanged) {
       this.controls.removeEventListener("change", this.render); this.controls.dispose();
       this.camera = this.makeCamera(); if (next.mode === "2d") this.camera.up.set(0, 0, -1);
@@ -199,6 +201,20 @@ export class PlanViewport {
       this.controls = this.makeControls(); this.controls.target.copy(target); this.resize(); this.controls.update();
     }
     this.applyVisibility(); this.render();
+  }
+  private applyAppearance(appearance: CanvasAppearance) {
+    this.scene.background = new THREE.Color(visualizationColor("canvas",appearance));
+    const gridColors = this.grid.geometry.getAttribute("color");
+    const lineCount=gridColors.count/4, centerLine=(lineCount-1)/2;
+    const major=new THREE.Color(visualizationColor("grid-major",appearance)), minor=new THREE.Color(visualizationColor("grid-minor",appearance));
+    for (let lineIndex=0; lineIndex<lineCount; lineIndex++) {
+      const color = lineIndex===centerLine?major:minor;
+      for (let vertex=0; vertex<4; vertex++) gridColors.setXYZ(lineIndex*4+vertex,color.r,color.g,color.b);
+    }
+    gridColors.needsUpdate = true;
+    if (this.land) applyVisualizationAppearance(this.land,appearance);
+    if (this.envelope) applyVisualizationAppearance(this.envelope,appearance);
+    if (this.model) { applyVisualizationAppearance(this.model.two,appearance); applyVisualizationAppearance(this.model.three,appearance); }
   }
   fit() {
     this.controls.target.copy(this.center);

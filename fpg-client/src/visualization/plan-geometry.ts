@@ -1,24 +1,27 @@
 import * as THREE from "three";
 import type { FloorPlan, Point, Wall } from "./floor-plan";
 import { openingsOnWall } from "./wall-openings";
-import { visualizationColor } from "./colors";
+import { visualizationColor, type CanvasAppearance } from "./colors";
 
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, p.y);
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
 
-export function label(text: string, x: number, z: number, y: number, size = 4.5) {
+export function label(text: string, x: number, z: number, y: number, size = 4.5, token = "label", appearance: CanvasAppearance = "light") {
   const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 96;
   const context = canvas.getContext("2d")!;
   context.font = "600 34px system-ui, sans-serif"; context.textAlign = "center"; context.textBaseline = "middle";
-  context.fillStyle = visualizationColor("label"); context.fillText(text, 256, 48);
+  context.fillStyle = visualizationColor(token, appearance); context.fillText(text, 256, 48);
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
   sprite.position.set(x, y, z); sprite.scale.set(size * 5.33, size, 1); sprite.renderOrder = 10;
+  sprite.userData.vizLabel = token; sprite.userData.vizText = text;
   return sprite;
 }
-export function line(points: THREE.Vector3[], color: THREE.ColorRepresentation = visualizationColor("dimension")) {
-  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color }));
+export function line(points: THREE.Vector3[], token = "dimension", appearance: CanvasAppearance = "light") {
+  const material = new THREE.LineBasicMaterial({ color: visualizationColor(token, appearance) });
+  material.userData.vizColor = token;
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), material);
 }
 function roomCenter(points: Point[]) {
   const ys = points.map(p => p.y), min = Math.min(...ys), max = Math.max(...ys);
@@ -57,33 +60,36 @@ function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, 
   mesh.rotation.y = -Math.atan2(dz, dx); group.add(mesh);
 }
 
-export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false) {
-  const colors = ["room-1","room-2","room-3","room-4","room-5"].map(visualizationColor);
+export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false, appearance: CanvasAppearance = "light") {
+  const roomTokens = ["room-1","room-2","room-3","room-4","room-5"];
+  const colors = roomTokens.map(token => visualizationColor(token, appearance));
   const two = new THREE.Group(), three = new THREE.Group(), labels2 = new THREE.Group(), labels3 = new THREE.Group(), dimensions = new THREE.Group();
   plan.rooms.forEach((room) => {
     const colorIndex=Array.from(room.id).reduce((hash,char)=>(hash*31+char.charCodeAt(0))>>>0,0)%colors.length;
     const shape = new THREE.Shape(); room.boundary.forEach((p, i) => i ? shape.lineTo(p.x, -p.y) : shape.moveTo(p.x, -p.y)); shape.closePath();
     for (const [group, height] of [[two, 0.02], [three, 0]] as const) {
-      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: colors[colorIndex], side: THREE.DoubleSide, roughness: 1 }));
+      const material = new THREE.MeshStandardMaterial({ color: colors[colorIndex], side: THREE.DoubleSide, roughness: 1 });
+      material.userData.vizColor = roomTokens[colorIndex];
+      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), material);
       mesh.rotation.x = -Math.PI / 2; mesh.position.y = height; group.add(mesh);
     }
     if (!plan.walls.length) {
       const outline=[...room.boundary.map(p=>world(p,.15)),world(room.boundary[0],.15)];
-      const outlineColor=visualizationColor(provisional?"plan-provisional":"room-outline");
-      two.add(line(outline,outlineColor)); three.add(line(outline,outlineColor));
+      const outlineToken=provisional?"plan-provisional":"room-outline";
+      two.add(line(outline,outlineToken,appearance)); three.add(line(outline,outlineToken,appearance));
     }
-    const center = roomCenter(room.boundary); labels2.add(label(room.name, center.x, center.y, 0.5, 3)); labels3.add(label(room.name, center.x, center.y, 0.5, 2.4));
+    const center = roomCenter(room.boundary); labels2.add(label(room.name, center.x, center.y, 0.5, 3, "label", appearance)); labels3.add(label(room.name, center.x, center.y, 0.5, 2.4, "label", appearance));
     const width = interiorSpan(room.boundary, center, true), length = interiorSpan(room.boundary, center, false);
-    if (width && length) dimensions.add(label(`${(width / 10).toFixed(1)} x ${(length / 10).toFixed(1)} m`, center.x, center.y + 3.5, 0.5, 2.2));
+    if (width && length) dimensions.add(label(`${(width / 10).toFixed(1)} x ${(length / 10).toFixed(1)} m`, center.x, center.y + 3.5, 0.5, 2.2, "dimension", appearance));
   });
   if (!plan.walls.length) for(const opening of plan.openings) {
     const points=[world(opening.start,.25),world(opening.end,.25)];
-    const openingColor=visualizationColor(opening.opening_type === "window" ? "window" : "door");
-    two.add(line(points,openingColor));
-    three.add(line(points,openingColor));
+    const openingToken=opening.opening_type === "window" ? "window" : "door";
+    two.add(line(points,openingToken,appearance));
+    three.add(line(points,openingToken,appearance));
   }
-  const exterior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior"), roughness: 1 });
-  const interior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-interior"), roughness: 1 });
+  const exterior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior",appearance), roughness: 1 }); exterior.userData.vizColor="wall-exterior";
+  const interior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-interior",appearance), roughness: 1 }); interior.userData.vizColor="wall-interior";
   for (const wall of plan.walls) {
     const length = distance(wall.start, wall.end); if (length < 0.001) continue;
     const thickness = wall.kind === "exterior" ? 1.8 : 1.05, material = wall.kind === "exterior" ? exterior : interior;
@@ -102,7 +108,7 @@ export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false
         const hinge = new THREE.Vector3(wall.start.x + dx * start, 0.3, wall.start.y + dz * start);
         const arc: THREE.Vector3[] = [];
         for (let i = 0; i <= 16; i++) { const angle = i * Math.PI / 32; arc.push(hinge.clone().add(new THREE.Vector3((dx * Math.cos(angle) - dz * Math.sin(angle)) * radius, 0, (dz * Math.cos(angle) + dx * Math.sin(angle)) * radius))); }
-        two.add(line(arc, visualizationColor("dimension"))); two.add(line([hinge, arc[arc.length - 1]], visualizationColor("dimension")));
+        two.add(line(arc, "dimension", appearance)); two.add(line([hinge, arc[arc.length - 1]], "dimension", appearance));
       }
       cursor = Math.max(cursor, end);
     }
@@ -110,10 +116,10 @@ export function buildPlan(plan: FloorPlan, wallHeight: number, provisional=false
     boxBetween(three, wall, cursor, length, 0, wallHeight, thickness, material);
   }
   const xs = plan.boundary.map(p => p.x), ys = plan.boundary.map(p => p.y), minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  dimensions.add(line([world({x:minX,y:maxY+7}, .3), world({x:maxX,y:maxY+7}, .3)]));
-  dimensions.add(line([world({x:maxX+7,y:minY}, .3), world({x:maxX+7,y:maxY}, .3)]));
-  dimensions.add(label(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, maxY+10, .5, 3.4));
-  dimensions.add(label(`${((maxY-minY)/10).toFixed(1)} m`, maxX+9, (minY+maxY)/2, .5, 3.4));
+  dimensions.add(line([world({x:minX,y:maxY+7}, .3), world({x:maxX,y:maxY+7}, .3)], "dimension", appearance));
+  dimensions.add(line([world({x:maxX+7,y:minY}, .3), world({x:maxX+7,y:maxY}, .3)], "dimension", appearance));
+  dimensions.add(label(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, maxY+10, .5, 3.4, "dimension", appearance));
+  dimensions.add(label(`${((maxY-minY)/10).toFixed(1)} m`, maxX+9, (minY+maxY)/2, .5, 3.4, "dimension", appearance));
   two.add(labels2, dimensions); three.add(labels3);
   return { two, three, labels2, labels3, dimensions };
 }
