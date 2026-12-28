@@ -29,10 +29,11 @@ const request={floor_limits:{max_width:40,max_length:40},aspect_ratio:"1:1",room
 await controller.start({request});assert.equal(controller.state.phase,"running");assert.ok(source);
 source.onopen();const event={job_id:"job-a",type:"geometry",run:1,stage:"initial_geometry",iteration:null,outcome:null,elapsed_seconds:1,message:null,payload:{kind:"geometry",selected:false,boundary:points,rooms:[{...room,name:"Preview"}],openings:[],placement:null,project_units_per_meter:10}};
 source.fire("geometry",event);assert.equal(controller.state.preview.rooms[0].name,"Preview");
+await new Promise(resolve=>setTimeout(resolve,140));assert.ok(controller.state.elapsed>1,"execution time advances without another server event, after preview geometry arrives");
 source.onerror();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(controller.state.connection,"disconnected");assert.equal(controller.state.phase,"running");assert.ok(statusChecks);
 await controller.cancel();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(controller.state.phase,"result_error");assert.equal(results,1);assert.equal(source.closed,true);
 source.fire("terminal",{...event,type:"terminal",payload:{kind:"terminal",state:"succeeded",termination:"acceptable_fallback",result_available:true,result_url:"/generation/jobs/job-a/result"}});assert.equal(results,1);
-await controller.fetchResult();assert.equal(controller.state.phase,"completed");assert.equal(controller.state.result.floor_plan.rooms[0].name,"Selected");assert.equal(controller.state.preview.rooms[0].name,"Preview");
+await controller.fetchResult();assert.equal(controller.state.phase,"completed");assert.equal(controller.state.elapsed,result.duration_seconds,"the final timer reconciles to authoritative result duration");assert.equal(controller.state.result.floor_plan.rooms[0].name,"Selected");assert.equal(controller.state.preview.rooms[0].name,"Preview");
 controller.reset();source.fire("geometry",event);assert.equal(controller.state.preview,null);controller.dispose();
 assert.ok(states.some(state=>state.phase==="cancelling"));
 console.log("Generation lifecycle simulation passed.");

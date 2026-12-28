@@ -161,8 +161,8 @@ export default function FloorPlanWorkspacePage() {
   },[job.result,savedResult,walkingRoutes,trafficHeatmap,ventilationHeatmap,ventilationMetric,ventilationOpacity,ventilationControls]);
   useEffect(()=>{
     const active=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
-    const workerStarted=job.phase==="running"||(job.phase==="cancelling"&&job.stage!==null);
-    viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,selected:!!job.result||!!job.preview?.selected,preparingFinal:job.phase==="retrieving",run:job.preview?.selected?job.previewRun:job.run,stage:job.stage,elapsed:workerStarted?job.elapsed:null,budget:job.snapshot?.request.budget_seconds??1,alternative:!job.preview?.selected&&job.run!==null&&job.run>1});
+    const executionStarted=job.phase==="running"||job.phase==="cancelling"||job.phase==="retrieving";
+    viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,selected:!!job.result||!!job.preview?.selected,preparingFinal:job.phase==="retrieving",queued:job.phase==="queued",cancelling:job.phase==="cancelling",submitting:job.phase==="submitting",run:job.preview?.selected?job.previewRun:job.run,stage:job.stage,elapsed:executionStarted?job.elapsed:null,budget:job.snapshot?.request.budget_seconds??120,candidate:job.candidate});
   },[job]);
   const fixtureName=import.meta.env.DEV?new URLSearchParams(location.search).get("fixture"):null;
   useEffect(()=>{

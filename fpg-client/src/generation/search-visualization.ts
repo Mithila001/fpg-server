@@ -1,96 +1,185 @@
 import * as THREE from "three";
 import { visualizationColor, type CanvasAppearance } from "../visualization/colors";
 
-export interface SearchPresentation { active:boolean; animated:boolean; disconnected:boolean; hasPreview:boolean; selected:boolean; preparingFinal:boolean; run:number|null; stage:string|null; elapsed:number|null; budget:number; alternative:boolean }
-const stages:Record<string,[string,string]>={
-  run_started:["Initial search","Solving spatial constraints"],requirements_preprocessing:["Preparing layout","Organizing spatial requirements"],solver_attempt:["Initial search","Exploring possible arrangements"],initial_geometry:["Developing layout","Building a first arrangement"],refinement:["Refining geometry","Improving room relationships"],refined_geometry:["Refining geometry","Checking the revised layout"],post_processed_geometry:["Post-processing layout","Resolving architectural details"],openings_geometry:["Generating openings","Placing doors and windows"],architectural_evaluation:["Evaluating candidate","Checking layout quality"],run_outcome:["Reviewing candidate","Comparing this layout"],quality_assessment:["Evaluating candidate","Checking layout quality"],additional_run:["Exploring another layout","Searching a new arrangement"],finished:["Preparing final model","Selecting the best candidate"],selected_floor_plan:["Preparing final model","Loading selected geometry"]
-};
-function drawText(canvas: HTMLCanvasElement, text: string, size: number, color: string, align: CanvasTextAlign) {
-  const ctx = canvas.getContext("2d")!;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = color;
-  ctx.font = `650 ${size}px system-ui, sans-serif`;
-  ctx.textAlign = align;
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, align === "left" ? 8 : canvas.width / 2, canvas.height / 2, canvas.width - 24);
+export interface SearchPresentation { active:boolean; animated:boolean; disconnected:boolean; hasPreview:boolean; selected:boolean; preparingFinal:boolean; queued:boolean; cancelling:boolean; submitting:boolean; run:number|null; stage:string|null; elapsed:number|null; budget:number; candidate:{score:number|null;run:number|null;kind:"first"|"better"|"target"}|null }
+const stages:Record<string,[string,string]>={run_started:["Initial search","Looking for layouts that fit your needs"],requirements_preprocessing:["Preparing layout","Preparing your requirements"],solver_attempt:["Initial search","Looking for layouts that fit your needs"],initial_geometry:["Developing layout","Arranging the rooms"],refinement:["Refining geometry","Improving the floor plan"],refined_geometry:["Refining geometry","Improving the floor plan"],post_processed_geometry:["Post-processing layout","Fine-tuning the layout"],openings_geometry:["Generating openings","Placing doors and windows"],architectural_evaluation:["Evaluating candidate","Checking floor plan quality"],quality_assessment:["Evaluating candidate","Checking floor plan quality"],run_outcome:["Reviewing candidate","Comparing floor plans"],additional_run:["Exploring another layout","Trying a different arrangement"],finished:["Preparing final model","Finalizing your floor plan"],selected_floor_plan:["Preparing final model","Finalizing your floor plan"]};
+function drawText(canvas:HTMLCanvasElement,text:string,size:number,color:string,align:CanvasTextAlign="left") {
+  const context=canvas.getContext("2d")!;context.clearRect(0,0,canvas.width,canvas.height);context.fillStyle=color;context.font=`650 ${size}px system-ui, sans-serif`;context.textAlign=align;context.textBaseline="middle";context.fillText(text,align==="left"?8:canvas.width-8,canvas.height/2,canvas.width-24);
 }
-
-function textPlane(text:string, width:number, height:number, size:number, token:string, appearance:CanvasAppearance, anisotropy:number, align:CanvasTextAlign="center") {
-  const canvas=document.createElement("canvas"); canvas.width=1024; canvas.height=192;
-  drawText(canvas, text, size, visualizationColor(token, appearance), align);
-  const texture=new THREE.CanvasTexture(canvas); texture.colorSpace=THREE.SRGBColorSpace;
-  // Preserve strokes when the camera compresses the floor along one axis.
-  texture.anisotropy = anisotropy;
+function textPlane(text:string,width:number,height:number,size:number,token:string,appearance:CanvasAppearance,anisotropy:number,align:CanvasTextAlign="left") {
+  const canvas=document.createElement("canvas");canvas.width=1024;canvas.height=192;drawText(canvas,text,size,visualizationColor(token,appearance),align);
+  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=anisotropy;
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
-  mesh.rotation.x=-Math.PI/2; mesh.userData.generationText={text,size,token,align}; return mesh;
+  mesh.rotation.x=-Math.PI/2;mesh.userData.generationText={text,size,token,align};return mesh;
 }
-function line(points:THREE.Vector3[],token:string,appearance:CanvasAppearance,opacity=1) { const material=new THREE.LineBasicMaterial({color:visualizationColor(token,appearance),transparent:opacity<1,opacity,depthWrite:false}); material.userData.vizColor=token; return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),material); }
+function line(points:THREE.Vector3[],token:string,appearance:CanvasAppearance,opacity=1) {
+  const material=new THREE.LineBasicMaterial({color:visualizationColor(token,appearance),transparent:opacity<1,opacity,depthWrite:false});
+  material.userData.vizColor=token;
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),material);
+}
 export class SearchVisualization {
   readonly group=new THREE.Group();
   private readonly timer:THREE.Mesh;
   private readonly description:THREE.Mesh;
-  private readonly run:THREE.Mesh;
-  private readonly heading:THREE.Mesh;
-  private readonly detail:THREE.Mesh;
+  private readonly runText:THREE.Mesh;
+  private readonly elapsedText:THREE.Mesh;
   private readonly budgetText:THREE.Mesh;
   private readonly budgetFill:THREE.Mesh;
+  private readonly timelineGroup=new THREE.Group();
+  private readonly activityGroup=new THREE.Group();
+  private activityKey="";
+  private runKey="RUN 01";
+  private activityCurrent:THREE.Group|null=null;
+  private activityExit:THREE.Group|null=null;
+  private activityFrame:number|null=null;
+  private runFrame:number|null=null;
+  private timelineFrame:number|null=null;
+  private candidateFrame:number|null=null;
+  private timelineTarget:number|null=null;
+  private candidateGroup:THREE.Group|null=null;
+  private candidateKey="";
+  private readonly activityX:number;
+  private readonly activityWidth:number;
+  private readonly activityZ:number;
+  private readonly timelineZ:number;
+  private readonly anisotropy:number;
   private readonly scanner:THREE.Line;
   private readonly trail:THREE.Mesh;
   private readonly rings:THREE.Line[]=[];
   private readonly arc:THREE.Line;
-  private presentation:SearchPresentation={active:false,animated:false,disconnected:false,hasPreview:false,selected:false,preparingFinal:false,run:null,stage:null,elapsed:null,budget:1,alternative:false};
-  private startedAt=0; private elapsedBase=0; private lastText=0; private lastShown=""; private raf:number|null=null; private fadeFrame:number|null=null; private coreFaded=false;
+  private presentation:SearchPresentation={active:false,animated:false,disconnected:false,hasPreview:false,selected:false,preparingFinal:false,queued:false,cancelling:false,submitting:false,run:null,stage:null,elapsed:null,budget:1,candidate:null};
+  private raf:number|null=null;
+  private fadeFrame:number|null=null;
+  private coreFaded=false;
   private reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
   private readonly motionQuery=matchMedia("(prefers-reduced-motion: reduce)");
-  private readonly onMotionChange=(event:MediaQueryListEvent)=>{this.reduced=event.matches;if(this.reduced){this.stop();if(this.presentation.hasPreview){this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;this.restoreCoreOpacity();}}else if(this.presentation.active&&this.presentation.animated&&!document.hidden)this.start();};
+  private readonly onMotionChange=(event:MediaQueryListEvent)=>{this.reduced=event.matches;if(this.reduced){this.stop();this.finishActivityTransition();if(this.runFrame!==null)cancelAnimationFrame(this.runFrame);this.runFrame=null;this.runText.position.z=this.activityZ;this.setOpacity(this.runText,1);for(const frame of [this.timelineFrame,this.candidateFrame])if(frame!==null)cancelAnimationFrame(frame);this.timelineFrame=this.candidateFrame=null;this.timelineGroup.position.z=this.timelineZ+(this.presentation.candidate?this.group.userData.short as number*.14:0);if(this.candidateGroup){this.candidateGroup.scale.setScalar(1);this.setOpacity(this.candidateGroup,1);}if(this.presentation.hasPreview){this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;this.restoreCoreOpacity();}}else if(this.presentation.active&&this.presentation.animated&&!document.hidden)this.start();};
   private readonly onVisibility=()=>{if(document.hidden)this.stop();else if(this.presentation.active&&this.presentation.animated&&!this.reduced)this.start();};
   private appearance:CanvasAppearance;
-  constructor(width:number,length:number,appearance:CanvasAppearance,render:()=>void, anisotropy:number) {
-    this.appearance=appearance; this.group.userData.span=width;
-    const short=Math.min(width,length), centerX=width/2, centerZ=-length/2, radius=short*.36;
+  constructor(width:number,length:number,appearance:CanvasAppearance,render:()=>void,anisotropy:number) {
+    this.appearance=appearance;this.anisotropy=anisotropy;this.group.userData.span=width;
+    const short=Math.min(width,length),centerX=width/2,centerZ=-length/2,radius=short*.36;
+    this.group.userData.short=short;this.activityX=-short*.52;this.activityWidth=short*.42;this.activityZ=centerZ-short*.16;this.timelineZ=this.activityZ+short*.21;
     this.motionQuery.addEventListener("change",this.onMotionChange);document.addEventListener("visibilitychange",this.onVisibility);
     this.group.position.y=1.15;
-    const corner=Math.min(width,length)*.065;for(const [x,z,sx,sz] of [[0,0,1,-1],[width,0,-1,-1],[width,-length,-1,1],[0,-length,1,1]]){this.group.add(line([new THREE.Vector3(x,0,z),new THREE.Vector3(x+sx*corner,0,z)],"generation-strong",appearance,.82),line([new THREE.Vector3(x,0,z),new THREE.Vector3(x,0,z+sz*corner)],"generation-strong",appearance,.82));}
-    this.scanner=line([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-length)],"generation-accent",appearance,.8); this.scanner.position.y=.06; this.group.add(this.scanner);
-    const trailWidth=width*.2, trailCanvas=document.createElement("canvas");trailCanvas.width=256;trailCanvas.height=2;const trailContext=trailCanvas.getContext("2d")!,trailGradient=trailContext.createLinearGradient(0,0,256,0),trailColor=visualizationColor("generation-accent",appearance);trailGradient.addColorStop(0,`${trailColor}00`);trailGradient.addColorStop(1,`${trailColor}33`);trailContext.fillStyle=trailGradient;trailContext.fillRect(0,0,256,2);const trailTexture=new THREE.CanvasTexture(trailCanvas);trailTexture.colorSpace=THREE.SRGBColorSpace;
-    this.trail=new THREE.Mesh(new THREE.PlaneGeometry(trailWidth,length),new THREE.MeshBasicMaterial({map:trailTexture,transparent:true,depthWrite:false,side:THREE.DoubleSide,opacity:0}));this.trail.rotation.x=-Math.PI/2;this.trail.position.set(trailWidth/2,0,-length/2);this.trail.userData.searchCore=true;this.group.add(this.trail);
-    for(let i=0;i<3;i++){const points=Array.from({length:97},(_,n)=>new THREE.Vector3(Math.cos(n/96*Math.PI*2)*radius,0,Math.sin(n/96*Math.PI*2)*radius)); const ring=line(points,"generation-accent",appearance,.32); ring.position.set(centerX,.1,centerZ); this.rings.push(ring); this.group.add(ring);}
-    const arcPoints=Array.from({length:34},(_,i)=>{const a=(i/33)*Math.PI*1.15;return new THREE.Vector3(Math.cos(a)*short*.115,0,Math.sin(a)*short*.115);}); this.arc=line(arcPoints,"generation-strong",appearance,.85); this.arc.position.set(centerX, .2, centerZ); this.group.add(this.arc);
-    this.timer=textPlane("Waiting",short*.85,short*.16,96,"generation-primary",appearance,anisotropy); this.timer.position.set(centerX, .3, centerZ); this.group.add(this.timer);
-    this.description=textPlane("Preparing generation",short*.75,short*.07,66,"generation-secondary",appearance,anisotropy); this.description.position.set(centerX,.3,centerZ+short*.19); this.group.add(this.description);
-    const ax=-short*.52, aw=short*.42; this.run=textPlane("RUN 01",aw,short*.08,72,"generation-secondary",appearance,anisotropy,"left"); this.run.position.set(ax,.25,centerZ-short*.14); this.group.add(this.run);
-    this.group.add(line([new THREE.Vector3(ax,.2,centerZ-short*.09),new THREE.Vector3(ax+aw,.2,centerZ-short*.09)],"generation-secondary",appearance,.55));
-    this.heading=textPlane("Preparing generation",aw,short*.09,86,"generation-primary",appearance,anisotropy,"left"); this.heading.position.set(ax,.25,centerZ); this.group.add(this.heading);
-    this.detail=textPlane("Waiting to start",aw,short*.08,72,"generation-secondary",appearance,anisotropy,"left"); this.detail.position.set(ax,.25,centerZ+short*.065); this.group.add(this.detail);
-    const track=new THREE.Mesh(new THREE.PlaneGeometry(aw,Math.max(1,short*.007)),new THREE.MeshBasicMaterial({color:visualizationColor("generation-secondary",appearance),transparent:true,opacity:.25,depthWrite:false})); track.rotation.x=-Math.PI/2; track.position.set(ax+aw/2,.25,centerZ+short*.14); this.group.add(track);
-    this.budgetFill=new THREE.Mesh(new THREE.PlaneGeometry(1,Math.max(1,short*.007)),new THREE.MeshBasicMaterial({color:visualizationColor("generation-strong",appearance),transparent:true,opacity:.8,depthWrite:false})); this.budgetFill.rotation.x=-Math.PI/2; this.budgetFill.position.set(ax,.27,centerZ+short*.14); this.budgetFill.scale.x=0; this.budgetFill.geometry.translate(.5,0,0); this.group.add(this.budgetFill);this.group.userData.budgetWidth=aw;
-    this.budgetText=textPlane("Waiting for worker",aw,short*.08,66,"generation-secondary",appearance,anisotropy,"left"); this.budgetText.position.set(ax,.25,centerZ+short*.205); this.group.add(this.budgetText);
-    this.timer.userData.hideWithPreview=true; this.description.userData.hideWithPreview=true; this.arc.userData.searchCore=true; this.rings.forEach(o=>o.userData.searchCore=true); this.scanner.userData.searchCore=true;
-    this.group.userData.render=render; this.group.traverse(o=>{if(o instanceof THREE.Mesh)o.renderOrder=8;});
+    const corner=short*.065;
+    for(const [x,z,sx,sz] of [[0,0,1,-1],[width,0,-1,-1],[width,-length,-1,1],[0,-length,1,1]]) {
+      this.group.add(line([new THREE.Vector3(x,0,z),new THREE.Vector3(x+sx*corner,0,z)],"generation-strong",appearance,.82),line([new THREE.Vector3(x,0,z),new THREE.Vector3(x,0,z+sz*corner)],"generation-strong",appearance,.82));
+    }
+    this.scanner=line([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-length)],"generation-accent",appearance,.8);this.scanner.position.y=.06;this.group.add(this.scanner);
+    const trailWidth=width*.2,trailCanvas=document.createElement("canvas");trailCanvas.width=256;trailCanvas.height=2;
+    const trailContext=trailCanvas.getContext("2d")!,trailGradient=trailContext.createLinearGradient(0,0,256,0),trailColor=visualizationColor("generation-accent",appearance);
+    trailGradient.addColorStop(0,`${trailColor}00`);trailGradient.addColorStop(1,`${trailColor}33`);trailContext.fillStyle=trailGradient;trailContext.fillRect(0,0,256,2);
+    const trailTexture=new THREE.CanvasTexture(trailCanvas);trailTexture.colorSpace=THREE.SRGBColorSpace;
+    this.trail=new THREE.Mesh(new THREE.PlaneGeometry(trailWidth,length),new THREE.MeshBasicMaterial({map:trailTexture,transparent:true,depthWrite:false,side:THREE.DoubleSide,opacity:0}));
+    this.trail.rotation.x=-Math.PI/2;this.trail.position.set(trailWidth/2,0,-length/2);this.trail.userData.searchCore=true;this.group.add(this.trail);
+    for(let i=0;i<3;i++) {
+      const points=Array.from({length:97},(_,n)=>new THREE.Vector3(Math.cos(n/96*Math.PI*2)*radius,0,Math.sin(n/96*Math.PI*2)*radius));
+      const ring=line(points,"generation-accent",appearance,.32);ring.position.set(centerX,.1,centerZ);this.rings.push(ring);this.group.add(ring);
+    }
+    const arcPoints=Array.from({length:34},(_,i)=>{const a=i/33*Math.PI*1.15;return new THREE.Vector3(Math.cos(a)*short*.115,0,Math.sin(a)*short*.115);});
+    this.arc=line(arcPoints,"generation-strong",appearance,.85);this.arc.position.set(centerX,.2,centerZ);this.arc.userData.searchCore=true;this.group.add(this.arc);
+    this.timer=textPlane("Waiting",short*.85,short*.16,96,"generation-primary",appearance,anisotropy);this.timer.position.set(centerX,.3,centerZ);this.group.add(this.timer);
+    this.description=textPlane("Searching for a layout",short*.75,short*.07,66,"generation-secondary",appearance,anisotropy);this.description.position.set(centerX,.3,centerZ+short*.19);this.group.add(this.description);
+    const ax=this.activityX,aw=this.activityWidth,sz=short;
+    this.runText=textPlane("RUN 01",aw,sz*.055,56,"generation-secondary",appearance,anisotropy);this.runText.position.set(ax+aw/2,.3,this.activityZ);this.group.add(this.runText);
+    this.group.add(line([new THREE.Vector3(ax,.26,this.activityZ+sz*.045),new THREE.Vector3(ax+aw,.26,this.activityZ+sz*.045)],"generation-secondary",appearance,.48));
+    this.activityGroup.position.set(ax+aw/2,.3,this.activityZ+sz*.075);this.activityGroup.userData.generationActivity=true;this.group.add(this.activityGroup);
+    this.elapsedText=textPlane("Waiting",aw*.56,sz*.06,58,"generation-primary",appearance,anisotropy);
+    this.elapsedText.position.set(aw*.28,.3,0);this.timelineGroup.add(this.elapsedText);
+    this.budgetText=textPlane("120 s",aw*.4,sz*.055,48,"generation-secondary",appearance,anisotropy,"right");
+    this.budgetText.position.set(aw*.8,.3,0);this.timelineGroup.add(this.budgetText);
+    const barHeight=Math.max(.7,sz*.006),track=new THREE.Mesh(new THREE.PlaneGeometry(aw,barHeight),new THREE.MeshBasicMaterial({color:visualizationColor("generation-secondary",appearance),transparent:true,opacity:.28,depthWrite:false}));
+    track.rotation.x=-Math.PI/2;track.position.set(aw/2,.26,sz*.045);this.timelineGroup.add(track);
+    this.budgetFill=new THREE.Mesh(new THREE.PlaneGeometry(aw,barHeight),new THREE.MeshBasicMaterial({color:visualizationColor("generation-strong",appearance),transparent:true,opacity:.9,depthWrite:false}));
+    this.budgetFill.rotation.x=-Math.PI/2;this.budgetFill.geometry.translate(aw/2,0,0);this.budgetFill.position.set(0,.28,sz*.045);this.budgetFill.scale.x=0;this.timelineGroup.add(this.budgetFill);
+    (track.material as THREE.MeshBasicMaterial).userData.vizColor="generation-secondary";(this.budgetFill.material as THREE.MeshBasicMaterial).userData.vizColor="generation-strong";
+    this.timelineGroup.position.set(ax,.3,this.timelineZ);this.group.add(this.timelineGroup);
+    this.rings.forEach(object=>object.userData.searchCore=true);this.scanner.userData.searchCore=true;
+    this.group.userData.render=render;this.group.traverse(object=>{if(object instanceof THREE.Mesh)object.renderOrder=8;});
   }
-  set(value:SearchPresentation) { const now=performance.now(), current=this.elapsed(now), starting=!this.presentation.active&&value.active; this.presentation=value; if(starting){this.startedAt=now;this.elapsedBase=value.elapsed??0;} else if(value.elapsed!==null&&value.elapsed>this.elapsedBase){this.elapsedBase=Math.max(value.elapsed,current??0);this.startedAt=now;} this.group.visible=value.active; if(!value.active){this.stop();this.stopFade();} else if(value.preparingFinal){this.stop();this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;} else if(value.hasPreview){this.stop();this.fadeForPreview();} else {this.stopFade();this.coreFaded=false;this.group.traverse(o=>{if(o.userData.searchCore)o.visible=!value.disconnected;if(o.userData.hideWithPreview)o.visible=true;});this.restoreCoreOpacity();} this.updateText(true); if(value.active&&value.animated&&!value.hasPreview&&!value.preparingFinal&&!this.reduced)this.start(); else this.stop(); }
-  private elapsed(now:number){return this.presentation.elapsed===null?null:Math.max(this.elapsedBase,(this.elapsedBase+(now-this.startedAt)/1000));}
-  private updateText(force=false){const p=this.presentation, now=performance.now(); if(!force&&now-this.lastText<125)return; this.lastText=now;
-    const elapsed=this.elapsed(now), stageText=p.preparingFinal?["Preparing final model","Loading authoritative walls"]:p.disconnected?["Connection interrupted","Checking generation status"]:p.stage===null?["Preparing generation","Waiting to start"]:p.alternative?["Exploring another layout","Searching a new arrangement"]:stages[p.stage]??["Initial search","Solving spatial constraints"], shown=elapsed===null?"Waiting":`${elapsed.toFixed(1)} s`, run=`RUN ${(p.run??1).toString().padStart(2,"0")}`, desc=p.preparingFinal?"Preparing final model":p.disconnected?"Connection interrupted":p.alternative?"Exploring another layout":p.active&&p.elapsed===null?"Preparing generation":"Searching for a layout", budget=elapsed===null?"Waiting for worker":`${elapsed.toFixed(1)} / ${Math.max(1,p.budget).toFixed(0)} s`;
-    if(shown!==this.lastShown){this.lastShown=shown;this.draw(this.timer,shown);}
-    this.draw(this.description,desc);this.draw(this.run,run);this.draw(this.heading,stageText[0]);this.draw(this.detail,p.elapsed===null?"Waiting to start":stageText[1]);this.draw(this.budgetText,budget);
-    this.budgetFill.scale.x=(this.group.userData.budgetWidth as number)*(elapsed===null?0:Math.min(1,elapsed/Math.max(1,p.budget)));
+  set(value:SearchPresentation) {
+    this.presentation=value;this.group.visible=value.active;
+    if(!value.active){this.stop();this.stopFade();}
+    else if(value.preparingFinal){this.stop();this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;}
+    else if(value.hasPreview){this.stop();this.fadeForPreview();}
+    else {this.stopFade();this.coreFaded=false;this.group.traverse(object=>{if(object.userData.searchCore)object.visible=!value.disconnected;});this.restoreCoreOpacity();}
+    this.draw(this.timer,value.elapsed===null?"Waiting":`${value.elapsed.toFixed(1)} s`);
+    this.draw(this.description,value.preparingFinal?"Preparing final model":value.disconnected?"Checking connection":"Searching for a layout");
+    this.updateInformation(value);
+    if(value.active&&value.animated&&!value.hasPreview&&!value.preparingFinal&&!this.reduced)this.start();else this.stop();
   }
-  private draw(mesh: THREE.Mesh, text: string) {
-    const data = mesh.userData.generationText as { text: string; size: number; token: string; align: CanvasTextAlign };
-    if (data.text === text) return;
-    data.text = text;
-    const texture = (mesh.material as THREE.MeshBasicMaterial).map!;
-    drawText(texture.image as HTMLCanvasElement, text, data.size, visualizationColor(data.token, this.appearance), data.align);
-    texture.needsUpdate = true;
+  private activity(value:SearchPresentation):[string,string] {
+    if(value.preparingFinal)return ["Preparing final model","Finalizing your floor plan"];
+    if(value.disconnected)return ["Connection interrupted","Checking connection"];
+    if(value.submitting)return ["Preparing generation","Getting things ready"];
+    if(value.queued)return ["Waiting in queue","Waiting to start"];
+    if(value.cancelling)return ["Cancellation requested","Stopping generation"];
+    return value.stage===null?["Preparing generation","Getting things ready"]:stages[value.stage]??["Initial search","Looking for layouts that fit your needs"];
   }
-  private coreObjects(){return this.group.children.filter(object=>object.userData.searchCore||object.userData.hideWithPreview);}
+  private updateInformation(value:SearchPresentation) {
+    const [heading,detail]=this.activity(value),key=`${heading}\u0000${detail}`;
+    if(key!==this.activityKey){this.activityKey=key;this.updateActivity(heading,detail);}
+    const run=`RUN ${(value.run??1).toString().padStart(2,"0")}`;
+    if(run!==this.runKey){this.runKey=run;this.draw(this.runText,run);this.animateRun();}
+    this.draw(this.elapsedText,value.elapsed===null?"Waiting":`${value.elapsed.toFixed(1)} s`);
+    this.draw(this.budgetText,`${value.budget.toFixed(0)} s`);
+    const ratio=value.elapsed===null?0:Math.min(1,value.elapsed/Math.max(1,value.budget));
+    this.budgetFill.scale.x=ratio;
+    this.updateCandidate(value.candidate);
+    this.animateTimeline(value.candidate!==null);
+  }
+  private updateActivity(heading:string,detail:string) {
+    const next=new THREE.Group(),size=this.group.userData.short as number,width=this.activityWidth;
+    const title=textPlane(heading,width,size*.07,64,"generation-primary",this.appearance,this.anisotropy);
+    const desc=textPlane(detail,width,size*.055,48,"generation-secondary",this.appearance,this.anisotropy);
+    title.position.set(0,0,0);desc.position.set(0,0,size*.062);next.add(title,desc);
+    if(this.activityFrame!==null)cancelAnimationFrame(this.activityFrame);this.activityFrame=null;
+    if(this.activityExit){this.activityGroup.remove(this.activityExit);this.disposeGroup(this.activityExit);}this.activityExit=null;
+    const previous=this.activityCurrent;this.activityCurrent=next;this.activityGroup.add(next);
+    if(!previous||this.reduced){if(previous){this.activityGroup.remove(previous);this.disposeGroup(previous);}return;}
+    this.activityExit=previous;next.position.z=size*.025;this.setOpacity(next,0);
+    const start=performance.now(),tick=(now:number)=>{this.activityFrame=null;const t=Math.min(1,(now-start)/350),ease=1-(1-t)**3;next.position.z=size*.025*(1-ease);this.setOpacity(next,ease);previous.position.z=-size*.02*ease;this.setOpacity(previous,1-ease);(this.group.userData.render as ()=>void)();if(t<1)this.activityFrame=requestAnimationFrame(tick);else{this.activityGroup.remove(previous);this.disposeGroup(previous);this.activityExit=null;this.setOpacity(next,1);}};
+    this.activityFrame=requestAnimationFrame(tick);
+  }
+  private animateRun(){
+    if(this.runFrame!==null)cancelAnimationFrame(this.runFrame);this.runFrame=null;
+    if(this.reduced){this.setOpacity(this.runText,1);return;}
+    const size=this.group.userData.short as number,start=performance.now();this.runText.position.z=this.activityZ+size*.012;this.setOpacity(this.runText,0);
+    const tick=(now:number)=>{this.runFrame=null;const t=Math.min(1,(now-start)/180),ease=1-(1-t)**3;this.runText.position.z=this.activityZ+size*.012*(1-ease);this.setOpacity(this.runText,ease);(this.group.userData.render as ()=>void)();if(t<1)this.runFrame=requestAnimationFrame(tick);};this.runFrame=requestAnimationFrame(tick);
+  }
+  private updateCandidate(candidate:SearchPresentation["candidate"]) {
+    const key=candidate?`${candidate.kind}:${candidate.run}:${candidate.score}`:"";
+    if(key===this.candidateKey)return;this.candidateKey=key;if(this.candidateFrame!==null)cancelAnimationFrame(this.candidateFrame);this.candidateFrame=null;
+    if(this.candidateGroup){this.group.remove(this.candidateGroup);this.disposeGroup(this.candidateGroup);this.candidateGroup=null;}
+    if(!candidate)return;
+    const size=this.group.userData.short as number,iconSize=size*.035,title=candidate.kind==="target"?"Target quality reached":candidate.kind==="better"?"Better layout found":"Suitable layout found",detail=candidate.kind==="better"?"Exploring further options":candidate.kind==="first"?"Looking for better options":null;
+    const group=new THREE.Group(),circle=Array.from({length:49},(_,i)=>new THREE.Vector3(Math.cos(i/48*Math.PI*2)*iconSize,0,Math.sin(i/48*Math.PI*2)*iconSize));
+    const mark=line(circle,"generation-success",this.appearance,1),check=line([new THREE.Vector3(-iconSize*.48,0,0),new THREE.Vector3(-iconSize*.08,0,iconSize*.38),new THREE.Vector3(iconSize*.56,0,-iconSize*.4)],"generation-success",this.appearance,1);
+    group.add(mark,check);const x=iconSize*1.8,width=this.activityWidth-x;
+    const titleMesh=textPlane(title,width,size*.06,55,"generation-success",this.appearance,this.anisotropy);titleMesh.position.set(x+width/2,.01,0);group.add(titleMesh);
+    if(detail){const detailMesh=textPlane(detail,width,size*.05,44,"generation-success",this.appearance,this.anisotropy);detailMesh.position.set(x+width/2,.01,size*.055);group.add(detailMesh);}
+    group.position.set(this.activityX,.3,this.timelineZ);this.group.add(group);this.candidateGroup=group;
+    if(!this.reduced){if(this.candidateFrame!==null)cancelAnimationFrame(this.candidateFrame);const start=performance.now();group.scale.setScalar(.94);this.setOpacity(group,0);const tick=(now:number)=>{this.candidateFrame=null;const t=Math.min(1,(now-start)/220),ease=1-(1-t)**3;group.scale.setScalar(.94+.06*ease);this.setOpacity(group,ease);(this.group.userData.render as ()=>void)();if(t<1)this.candidateFrame=requestAnimationFrame(tick);};this.candidateFrame=requestAnimationFrame(tick);}
+  }
+  private animateTimeline(hasCandidate:boolean){
+    const size=this.group.userData.short as number,target=this.timelineZ+(hasCandidate?size*.14:0);
+    if(this.reduced){if(this.timelineFrame!==null)cancelAnimationFrame(this.timelineFrame);this.timelineFrame=null;this.timelineGroup.position.z=target;return;}
+    if(this.timelineTarget===target)return;this.timelineTarget=target;
+    if(Math.abs(this.timelineGroup.position.z-target)<.01)return;
+    if(this.timelineFrame!==null)cancelAnimationFrame(this.timelineFrame);const from=this.timelineGroup.position.z,start=performance.now(),tick=(now:number)=>{this.timelineFrame=null;const t=Math.min(1,(now-start)/270),ease=1-(1-t)**3;this.timelineGroup.position.z=from+(target-from)*ease;(this.group.userData.render as ()=>void)();if(t<1)this.timelineFrame=requestAnimationFrame(tick);};this.timelineFrame=requestAnimationFrame(tick);
+  }
+  private setOpacity(object:THREE.Object3D,opacity:number){object.traverse(child=>{if(child instanceof THREE.Mesh){const materials=Array.isArray(child.material)?child.material:[child.material];materials.forEach(material=>{material.transparent=true;material.opacity=opacity;});}else if(child instanceof THREE.Line){child.material.transparent=true;child.material.opacity=opacity;}});}
+  private disposeGroup(group:THREE.Group){group.traverse(object=>{if(object instanceof THREE.Mesh||object instanceof THREE.Line){object.geometry.dispose();for(const material of Array.isArray(object.material)?object.material:[object.material]){if(material instanceof THREE.MeshBasicMaterial&&material.map)material.map.dispose();material.dispose();}}});}
+  private coreObjects(){return this.group.children.filter(object=>object.userData.searchCore);}
+  private draw(mesh:THREE.Mesh,text:string){const data=mesh.userData.generationText as {text:string;size:number;token:string;align:CanvasTextAlign};if(data.text===text)return;data.text=text;const texture=(mesh.material as THREE.MeshBasicMaterial).map!;drawText(texture.image as HTMLCanvasElement,text,data.size,visualizationColor(data.token,this.appearance),data.align);texture.needsUpdate=true;}
+  private finishActivityTransition(){if(this.activityFrame!==null)cancelAnimationFrame(this.activityFrame);this.activityFrame=null;if(this.activityExit){this.activityGroup.remove(this.activityExit);this.disposeGroup(this.activityExit);this.activityExit=null;}if(this.activityCurrent){this.activityCurrent.position.z=0;this.setOpacity(this.activityCurrent,1);}}
   private coreMaterials(){return this.coreObjects().flatMap(object=>object instanceof THREE.Line||object instanceof THREE.Mesh?(Array.isArray(object.material)?object.material:[object.material]):[]);}
   private restoreCoreOpacity(){for(const material of this.coreMaterials())if(material.userData.searchOpacity!==undefined){material.opacity=material.userData.searchOpacity as number;delete material.userData.searchOpacity;}}
   private fadeForPreview(){if(this.coreFaded)return;if(this.reduced){this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;return;}if(this.fadeFrame!==null)return;const materials=this.coreMaterials();for(const material of materials)if(material.userData.searchOpacity===undefined)material.userData.searchOpacity=material.opacity;const start=performance.now(),tick=(now:number)=>{this.fadeFrame=null;const t=Math.min(1,(now-start)/180),opacity=1-t;for(const material of materials)material.opacity=(material.userData.searchOpacity as number)*opacity;(this.group.userData.render as ()=>void)();if(t<1)this.fadeFrame=requestAnimationFrame(tick);else{this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;}};this.fadeFrame=requestAnimationFrame(tick);}
   private stopFade(){if(this.fadeFrame!==null)cancelAnimationFrame(this.fadeFrame);this.fadeFrame=null;}
-  setAppearance(appearance:CanvasAppearance){if(appearance===this.appearance)return;this.appearance=appearance;this.group.traverse(o=>{if(o instanceof THREE.Line){const m=o.material as THREE.LineBasicMaterial;m.color.set(visualizationColor(m.userData.vizColor as string,appearance));}else if(o instanceof THREE.Mesh){const m=o.material as THREE.MeshBasicMaterial;if(m.color&&m.userData.vizColor)m.color.set(visualizationColor(m.userData.vizColor as string,appearance));const data=o.userData.generationText as {text:string}|undefined;if(data){const old=data.text;data.text="";this.draw(o,old);}}});const trailMaterial=this.trail.material,canvas=trailMaterial instanceof THREE.MeshBasicMaterial?trailMaterial.map?.image as HTMLCanvasElement|null:null;if(canvas&&trailMaterial instanceof THREE.MeshBasicMaterial){const ctx=canvas.getContext("2d")!,gradient=ctx.createLinearGradient(0,0,256,0),color=visualizationColor("generation-accent",appearance);ctx.clearRect(0,0,256,2);gradient.addColorStop(0,`${color}00`);gradient.addColorStop(1,`${color}33`);ctx.fillStyle=gradient;ctx.fillRect(0,0,256,2);trailMaterial.map!.needsUpdate=true;}}
-  private start(){if(this.raf!==null||document.hidden)return;const tick=(now:number)=>{this.raf=null;if(!this.presentation.active||!this.presentation.animated||this.reduced||document.hidden)return;const elapsed=(now-this.startedAt)/1000;const span=this.group.userData.span as number,trailWidth=span*.2,sweep=(elapsed/3.8)%1,x=sweep*span;this.scanner.position.x=x;const edgeFade=Math.min(1,sweep/.04,(1-sweep)/.04);(this.scanner.material as THREE.LineBasicMaterial).opacity=.8*edgeFade;const shownWidth=Math.min(x,trailWidth);this.trail.scale.x=shownWidth/trailWidth;this.trail.position.x=x-shownWidth/2;(this.trail.material as THREE.MeshBasicMaterial).opacity=edgeFade;this.rings.forEach((ring,i)=>{const phase=(elapsed/2.5+i/3)%1;ring.scale.setScalar(.12+phase*.88);(ring.material as THREE.LineBasicMaterial).opacity=.32*(1-phase);});this.arc.rotation.y=-elapsed/3.7*Math.PI*2;this.updateText();(this.group.userData.render as ()=>void)();this.raf=requestAnimationFrame(tick);};this.raf=requestAnimationFrame(tick);}
+  setAppearance(appearance:CanvasAppearance){if(appearance===this.appearance)return;this.appearance=appearance;this.group.traverse(object=>{if(object instanceof THREE.Line){const material=object.material as THREE.LineBasicMaterial;material.color.set(visualizationColor(material.userData.vizColor as string,appearance));}else if(object instanceof THREE.Mesh){const material=object.material as THREE.MeshBasicMaterial;if(material.color&&material.userData.vizColor)material.color.set(visualizationColor(material.userData.vizColor as string,appearance));const data=object.userData.generationText as {text:string}|undefined;if(data){const old=data.text;data.text="";this.draw(object,old);}}});const material=this.trail.material,canvas=material instanceof THREE.MeshBasicMaterial?material.map?.image as HTMLCanvasElement|null:null;if(canvas&&material instanceof THREE.MeshBasicMaterial){const context=canvas.getContext("2d")!,gradient=context.createLinearGradient(0,0,256,0),color=visualizationColor("generation-accent",appearance);context.clearRect(0,0,256,2);gradient.addColorStop(0,`${color}00`);gradient.addColorStop(1,`${color}33`);context.fillStyle=gradient;context.fillRect(0,0,256,2);material.map!.needsUpdate=true;}}
+  private start(){if(this.raf!==null||document.hidden)return;const startedAt=performance.now(),tick=(now:number)=>{this.raf=null;if(!this.presentation.active||!this.presentation.animated||this.reduced||document.hidden)return;const elapsed=(now-startedAt)/1000,span=this.group.userData.span as number,trailWidth=span*.2,sweep=(elapsed/3.8)%1,x=sweep*span;this.scanner.position.x=x;const edgeFade=Math.min(1,sweep/.04,(1-sweep)/.04);(this.scanner.material as THREE.LineBasicMaterial).opacity=.8*edgeFade;const shownWidth=Math.min(x,trailWidth);this.trail.scale.x=shownWidth/trailWidth;this.trail.position.x=x-shownWidth/2;(this.trail.material as THREE.MeshBasicMaterial).opacity=edgeFade;this.rings.forEach((ring,i)=>{const phase=(elapsed/2.5+i/3)%1;ring.scale.setScalar(.12+phase*.88);(ring.material as THREE.LineBasicMaterial).opacity=.32*(1-phase);});this.arc.rotation.y=-elapsed/3.7*Math.PI*2;(this.group.userData.render as ()=>void)();this.raf=requestAnimationFrame(tick);};this.raf=requestAnimationFrame(tick);}
   private stop(){if(this.raf!==null)cancelAnimationFrame(this.raf);this.raf=null;}
-  dispose(){this.stop();this.stopFade();this.motionQuery.removeEventListener("change",this.onMotionChange);document.removeEventListener("visibilitychange",this.onVisibility);this.group.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Line){o.geometry.dispose();for(const material of Array.isArray(o.material)?o.material:[o.material]){if(material instanceof THREE.MeshBasicMaterial&&material.map)material.map.dispose();material.dispose();}}});}
+  dispose(){this.stop();this.stopFade();this.finishActivityTransition();for(const frame of [this.runFrame,this.timelineFrame,this.candidateFrame])if(frame!==null)cancelAnimationFrame(frame);this.runFrame=this.timelineFrame=this.candidateFrame=null;this.motionQuery.removeEventListener("change",this.onMotionChange);document.removeEventListener("visibilitychange",this.onVisibility);this.group.traverse(object=>{if(object instanceof THREE.Mesh||object instanceof THREE.Line){object.geometry.dispose();for(const material of Array.isArray(object.material)?object.material:[object.material]){if(material instanceof THREE.MeshBasicMaterial&&material.map)material.map.dispose();material.dispose();}}});}
 }

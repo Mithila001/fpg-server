@@ -73,6 +73,7 @@
   --viz-generation-strong: #4D6F9F;
   --viz-generation-primary: #344A6A;
   --viz-generation-secondary: #52647D;
+  --viz-generation-success: #397456;
   --viz-plan-provisional: var(--foundation-tangerine);
   --viz-land-parcel: #D3DDE9;
   --viz-buildable: #D4DFEC;
@@ -140,6 +141,7 @@
   --viz-dark-generation-strong: #9CB4D6;
   --viz-dark-generation-primary: #C6D2E3;
   --viz-dark-generation-secondary: #91A2BA;
+  --viz-dark-generation-success: #91D0A8;
   --viz-dark-land-parcel: #2D3B50;
   --viz-dark-buildable: #344760;
   --viz-dark-usable: #304A46;

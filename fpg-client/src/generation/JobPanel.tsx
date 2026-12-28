@@ -4,7 +4,6 @@ import type { ViewSettings } from "../visualization/plan-viewport";
 import { EvaluationPanel, type AnalyticsChange, type VentilationControls } from "./EvaluationPanel";
 import type { VentilationMetric } from "./ventilation-evaluation";
 
-const stages:Record<string,string>={run_started:"Starting a solution",requirements_preprocessing:"Preparing requirements",solver_attempt:"Exploring layouts",initial_geometry:"Exploring layouts",refinement:"Refining geometry",refined_geometry:"Refining geometry",post_processed_geometry:"Completing the floor plan",openings_geometry:"Adding openings",architectural_evaluation:"Evaluating quality",run_outcome:"Reviewing a solution",quality_assessment:"Evaluating quality",additional_run:"Attempting another solution",finished:"Finalizing the selected result",selected_floor_plan:"Finalizing the selected result"};
 const outcomes:Record<string,string>={target_reached:"Target quality reached",acceptable_fallback:"Acceptable fallback selected",budget_exhausted:"Time budget exhausted",cancelled:"Cancelled",shutdown:"Server shut down",error:"Generation failed"};
 const statuses = {
   idle: ["Generation", "info"],
@@ -25,14 +24,10 @@ export function JobPanel({state,settings,update,cancel,reconcile,retryResult,res
   const { phase, result, run, assessment } = state;
   const active = ["submitting", "queued", "running", "cancelling", "retrieving"].includes(phase);
   const disconnected = active && state.connection === "disconnected";
-  const budget = state.snapshot?.request.budget_seconds;
-  const elapsed = phase === "queued" || phase === "submitting" ? null : state.elapsed;
   const [heading, tone] = statuses[phase];
   const termination = result?.termination ?? state.termination;
   const outcome = termination && outcomes[termination];
-  const detail = phase === "queued" ? "Execution time starts when the job leaves the queue."
-    : phase === "cancelling" ? "Waiting for confirmation from the server."
-    : phase === "running" && state.stage ? stages[state.stage]
+  const detail = phase === "cancelling" ? "Waiting for confirmation from the server."
     : !active && outcome && outcome !== heading && termination !== "cancelled" ? outcome : null;
 
   return <div className="job-panel">
@@ -54,12 +49,7 @@ export function JobPanel({state,settings,update,cancel,reconcile,retryResult,res
     </div>}
     {state.error && !disconnected && tone !== "error" && <p className="land-message" role="alert">{state.error}</p>}
 
-    {active && (budget !== undefined || elapsed !== null || run !== null || assessment) && <dl className="summary-list job-metrics">
-      {(budget !== undefined || elapsed !== null) && <div className="job-time">
-        <dt>{elapsed === null ? "Time budget" : "Execution time"}</dt>
-        <dd>{elapsed !== null && `${elapsed.toFixed(1)} s`}{budget !== undefined && (elapsed === null ? `${budget} s` : <span> / {budget} s</span>)}</dd>
-        {budget !== undefined && elapsed !== null && <dd className="job-budget-track"><progress aria-label="Execution time used" max={budget} value={elapsed} /></dd>}
-      </div>}
+    {active && (run !== null || assessment) && <dl className="summary-list job-metrics">
       {run !== null && <div><dt>Current run</dt><dd>{run}</dd></div>}
       {assessment && <div><dt>Latest assessment{assessment.run !== null ? ` · run ${assessment.run}` : ""}</dt><dd>{assessment.score.toFixed(1)}</dd></div>}
     </dl>}
