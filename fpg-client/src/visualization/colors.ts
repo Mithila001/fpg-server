@@ -2,6 +2,10 @@ import * as THREE from "three";
 
 export type CanvasAppearance = "light" | "dark";
 
+export function roomDisplayName(name: string, roomType: string) {
+  return /attached[ _-]?bath(room)?/i.test(roomType) ? name.replace(/^Attached bathroom/i, "Ensuite") : name;
+}
+
 const cache = new Map<string, string>();
 export function visualizationColor(name: string, appearance: CanvasAppearance = "light"): string {
   const key = `${appearance}:${name}`;
@@ -18,11 +22,12 @@ export function visualizationColor(name: string, appearance: CanvasAppearance = 
 
 export const ROOM_LABEL_TEXT = {
   nameFont: "600 100px system-ui, sans-serif",
-  dimensionFont: "500 77px system-ui, sans-serif",
+  compactNameFont: "500 100px system-ui, sans-serif",
+  dimensionFont: "400 77px system-ui, sans-serif",
   lineStep: 120,
 } as const;
 
-export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimensions: string, appearance: CanvasAppearance, rasterScale = 1) {
+export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimensions: string, appearance: CanvasAppearance, rasterScale = 1, compact = false) {
   const context = canvas.getContext("2d");
   if (!context) return;
   context.resetTransform();
@@ -31,20 +36,20 @@ export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimens
   const center = canvas.width / (2 * rasterScale);
   context.textAlign = "center"; context.textBaseline = "middle";
   context.fillStyle = visualizationColor("room-label", appearance);
-  context.font = ROOM_LABEL_TEXT.nameFont;
+  context.font = compact ? ROOM_LABEL_TEXT.compactNameFont : ROOM_LABEL_TEXT.nameFont;
   lines.forEach((line, index) => context.fillText(line, center, 64 + index * ROOM_LABEL_TEXT.lineStep));
   if (dimensions) {
     context.fillStyle = visualizationColor("room-dimension", appearance);
     context.font = ROOM_LABEL_TEXT.dimensionFont;
-    context.fillText(dimensions, center, lines.length * ROOM_LABEL_TEXT.lineStep + 34);
+    context.fillText(dimensions, center, lines.length ? lines.length * ROOM_LABEL_TEXT.lineStep + 34 : 48);
   }
 }
 
 export function applyVisualizationAppearance(root: THREE.Object3D, appearance: CanvasAppearance) {
   root.traverse(object => {
     if (object instanceof THREE.Mesh && object.userData.roomLabel && object.material instanceof THREE.MeshBasicMaterial && object.material.map?.image instanceof HTMLCanvasElement) {
-      const { lines, dimensions, rasterScale } = object.userData.roomLabel as { lines: string[]; dimensions: string; rasterScale: number };
-      drawRoomLabel(object.material.map.image, lines, dimensions, appearance, rasterScale);
+      const { lines, dimensions, rasterScale, compact } = object.userData.roomLabel as { lines: string[]; dimensions: string; rasterScale: number; compact?: boolean };
+      drawRoomLabel(object.material.map.image, lines, dimensions, appearance, rasterScale, compact);
       object.material.map.needsUpdate = true;
     }
     if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Sprite) {
