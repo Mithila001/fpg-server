@@ -11,6 +11,7 @@ import { alignCompatibleBoundary } from "./provisional-boundaries";
 import type { TrafficVisualization } from "../generation/analytics-types";
 import { WalkingRouteOverlay } from "./walking-routes";
 import { TrafficHeatmapOverlay } from "./traffic-heatmap";
+import { preparePresentationHeatmap } from "./traffic-heatmap-density";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
 export interface AnalyticalPresentation { traffic: TrafficVisualization; walkingRoutes: boolean; heatmap: boolean }
@@ -208,12 +209,13 @@ export class PlanViewport {
   }
   private syncAnalyticalOverlays() {
     this.syncWalkingRoutes();
-    const candidate=this.analyticalPresentation?.traffic.heatmap;
+    const traffic=this.analyticalPresentation?.traffic;
+    const candidate=traffic?.heatmap;
     const heatmap=candidate?.cells.some(cell => cell[2] > 0) ? candidate : null;
-    if (heatmap && this.model && !this.provisional) {
-      if (this.trafficHeatmapData !== heatmap || this.trafficHeatmapPlan !== this.plan) {
-        this.trafficHeatmap.setHeatmap(heatmap,this.plan,this.settings.appearance);
-        this.trafficHeatmapData=heatmap;this.trafficHeatmapPlan=this.plan;
+    if (heatmap && traffic && this.model && !this.provisional) {
+      if (this.trafficHeatmapData !== traffic || this.trafficHeatmapPlan !== this.plan) {
+        this.trafficHeatmap.setHeatmap(preparePresentationHeatmap(traffic,this.plan),this.plan,this.settings.appearance);
+        this.trafficHeatmapData=traffic;this.trafficHeatmapPlan=this.plan;
       }
       this.trafficHeatmap.group.position.copy(this.model.root.position);
       this.trafficHeatmap.group.rotation.copy(this.model.root.rotation);
@@ -241,7 +243,7 @@ export class PlanViewport {
   }
   private walkingRoutesData: TrafficVisualization | null = null;
   private walkingRoutesPlan: FloorPlan | null = null;
-  private trafficHeatmapData: TrafficVisualization["heatmap"] | null = null;
+  private trafficHeatmapData: TrafficVisualization | null = null;
   private trafficHeatmapPlan: FloorPlan | null = null;
   private setAnalyticalRoomStyle(active: boolean, refreshBase = false) {
     this.model?.root.traverse(object => {

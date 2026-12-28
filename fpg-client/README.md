@@ -42,13 +42,15 @@ Floor Plan mode displays the configured floor envelope; choose **Use prepared sp
 
 Run `node --experimental-strip-types scripts/check-generation-config.mjs` for the focused generation configuration check.
 
-Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Final result panels show the movement efficiency evaluation and expose route and heatmap visibility settings when their data is available. Walking routes and heatmaps use the authoritative traffic payload in both canvas modes. Routes support hover highlighting and wall occlusion. The heatmap smooths relative-density cells inside room footprints and respects wall and door passages. The same masked field renders as one floor-aligned plane in 2D and as 16 fixed horizontal slices in 3D. The volume expands to 12 project units (1.2 m) during the viewport transition, with a soft density-dependent vertical falloff. Route and heatmap visibility are independent, and analytical payloads remain part of saved and exported results.
+Generation uses native EventSource with server status reconciliation after connection interruptions. The active job ID and submitted context are kept in session storage for reload recovery; the server stores jobs in memory, so expired jobs or server restarts cannot be recovered. Final result panels show the movement efficiency evaluation and expose route and heatmap visibility settings when their data is available. Walking routes and heatmaps use the authoritative traffic payload in both canvas modes. Routes support hover highlighting and wall occlusion. The heatmap smooths relative-density cells inside room footprints, respects wall and door passages, and estimates per-route endpoint suppression while retaining overlapping contributions. The same masked field renders as one floor-aligned plane in 2D and as 16 fixed horizontal slices in 3D. The volume expands to a fixed maximum of 5 project units (0.5 m) during the viewport transition, with soft vertical falloff. Route and heatmap visibility are independent, and analytical payloads remain part of saved and exported results.
 
 Run `node --experimental-strip-types scripts/check-generation-events.mjs` for the focused event and result checks. The simulated lifecycle check can be bundled with the installed esbuild dependency and executed without a backend or browser.
 
 Walking-route geometry, wall and door clearance, corner smoothing and shared-lane checks are covered by `node --experimental-strip-types scripts/check-walking-routes.mjs`.
 
 Check heatmap density normalization, slice geometry and resource reuse with `node --experimental-strip-types scripts/check-traffic-heatmap.mjs`.
+
+Check presentation-only traffic endpoint trimming and retained overlapping contributions with `node --experimental-strip-types scripts/check-traffic-heatmap-density.mjs`.
 
 ## Colour system
 

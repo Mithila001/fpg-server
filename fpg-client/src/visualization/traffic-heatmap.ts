@@ -13,7 +13,7 @@ export const HEATMAP_PRESENTATION = {
   transparentBelow: 0.018,
   alphaFalloff: 0.72,
   elevation: 0.125,
-  volumeHeight: 12,
+  volumeHeight: 5,
   maxSlices: 16,
   volumeVerticalFalloff: 3,
   volumeGrazingCosine: 0.35,
@@ -212,15 +212,13 @@ const fragmentShader = `
     float opticalDepth = -log(1.0 - surfaceAlpha);
     float alpha = surfaceAlpha;
     if (slice > 0.5) {
-      // Weak concentrations fade lower; dense traffic keeps a taller, softly fading column.
-      float effectiveHeight = mix(0.22, 1.0, smoothstep(0.035, 0.7, value));
-      float y = normalizedHeight / effectiveHeight;
+      float y = normalizedHeight;
       float falloff = y * exp(-${HEATMAP.volumeVerticalFalloff.toFixed(1)} * y);
       vec3 ray = isOrthographic ? viewDirection : normalize(fieldPosition - localEye);
       // Compensate for the ray crossing horizontal layers and temper grazing-angle buildup.
       float path = spacing / max(abs(ray.y), ${HEATMAP.volumeGrazingCosine});
       float k = ${HEATMAP.volumeVerticalFalloff.toFixed(1)};
-      float profileIntegral = effectiveHeight * effectiveHeight / (k * k) * (1.0 - (1.0 + k / effectiveHeight) * exp(-k / effectiveHeight));
+      float profileIntegral = (1.0 - (1.0 + k) * exp(-k)) / (k * k);
       alpha = 1.0 - exp(-opticalDepth * falloff * path / max(height * profileIntegral, 0.0001));
     } else if (progress > 0.0) {
       // Crossfade optical depth so the two contributions compose without a bright seam.
@@ -302,7 +300,7 @@ export class TrafficHeatmapOverlay {
     geometry.setAttribute("volumeSlice", new THREE.BufferAttribute(slices, 1));
     geometry.setAttribute("layerHeight", new THREE.BufferAttribute(layerHeights, 1));
     geometry.setDrawRange(0, surfaceVertices);
-    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, floor, -maxY), new THREE.Vector3(maxX, floor + HEATMAP.volumeHeight, -minY));
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, floor, -maxY), new THREE.Vector3(maxX, HEATMAP.volumeHeight, -minY));
     geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
 
     const material = new THREE.ShaderMaterial({
@@ -360,7 +358,8 @@ export class TrafficHeatmapOverlay {
     if (!this.group.visible || !mesh) return;
     const { geometry, material: { uniforms } } = mesh;
     const amount = THREE.MathUtils.clamp(progress, 0, 1);
-    const height = amount * HEATMAP.volumeHeight;
+    // Include the floor offset inside the 0.5 m maximum visible height.
+    const height = amount * Math.max(0, HEATMAP.volumeHeight - HEATMAP.elevation);
     const heightChanged = amount !== uniforms.progress.value;
     if (heightChanged) {
       uniforms.progress.value = amount;

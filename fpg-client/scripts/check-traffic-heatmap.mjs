@@ -71,11 +71,12 @@ for (let layer = 0; layer < HEATMAP_PRESENTATION.maxSlices; layer++) {
 overlay.updatePresentation(camera, 0.5);
 assert.equal(geometry.drawRange.start, 0, "intermediate progress keeps a surface contribution");
 assert.equal(geometry.drawRange.count, 6 + HEATMAP_PRESENTATION.maxSlices * 6);
-assert.equal(material.uniforms.height.value, HEATMAP_PRESENTATION.volumeHeight / 2, "transition scales slice height");
+assert.equal(material.uniforms.height.value, (HEATMAP_PRESENTATION.volumeHeight - HEATMAP_PRESENTATION.elevation) / 2, "transition scales the volume within the 0.5 m ceiling");
 overlay.updatePresentation(camera, 1);
 assert.equal(geometry.drawRange.start, 6, "fully expanded heatmaps draw volume slices only");
 assert.equal(geometry.drawRange.count, HEATMAP_PRESENTATION.maxSlices * 6);
-assert.equal(geometry.boundingBox.max.y - geometry.boundingBox.min.y, HEATMAP_PRESENTATION.volumeHeight, "static bounds cover the maximum volume height");
+assert.equal(geometry.boundingBox.max.y, HEATMAP_PRESENTATION.volumeHeight, "static bounds include but do not exceed the 0.5 m ceiling");
+assert.equal(geometry.boundingBox.max.y - geometry.boundingBox.min.y, HEATMAP_PRESENTATION.volumeHeight - HEATMAP_PRESENTATION.elevation);
 
 const eye = localEye.value.clone();
 const positionVersion = positions.version;
@@ -91,7 +92,7 @@ overlay.setAppearance("dark");
 assert.ok(ramp.value[0].r > 0.999, "appearance updates the shader palette");
 overlay.updatePresentation(camera, 0);
 assert.deepEqual(geometry.drawRange, { start: 0, count: 6 });
-assert.equal(geometry.boundingBox.max.y, HEATMAP_PRESENTATION.elevation + HEATMAP_PRESENTATION.volumeHeight, "presentation keeps the static maximum-volume bounds");
+assert.equal(geometry.boundingBox.max.y, HEATMAP_PRESENTATION.volumeHeight, "presentation keeps the static 0.5 m maximum-volume bounds");
 assert.equal(overlay.group.children[0], mesh, "presentation changes reuse the mesh");
 assert.equal(field.value, texture);
 assert.equal(texture.version, textureVersion, "presentation and appearance reuse the density texture without uploading it");
