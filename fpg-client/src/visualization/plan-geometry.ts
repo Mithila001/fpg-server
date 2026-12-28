@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { FloorPlan, Point, Wall } from "./floor-plan";
 import { openingsOnWall, WALL_THICKNESS } from "./wall-openings";
 import { drawRoomLabel, visualizationColor, type CanvasAppearance } from "./colors";
+import { addWallContact, buildContactShading, groundContact } from "./contact-shading";
 
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, -p.y);
 const APRON = { width: 6, top: -.5, bottom: -1.5 };
@@ -99,7 +100,7 @@ function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, 
 function assignFaceIntervals(source: THREE.BufferGeometry, origin: number, intervals: { start:number; end:number; sides:THREE.Material[] }[], interior: THREE.Material, exterior: THREE.Material, spans: [number,number][] = [[-Infinity,Infinity]], caps?: {start:THREE.Material;end:THREE.Material}) {
   const geometry = source.index ? source.toNonIndexed() : source;
   const positions = geometry.getAttribute("position"), normals = geometry.getAttribute("normal"), uvs = geometry.getAttribute("uv");
-  const buckets: number[][] = [[], [], [], [], []];
+  const buckets: number[][] = [[], [], [], [], [], []];
   type Vertex = number[];
   const clip = (polygon: Vertex[], boundary: number, above: boolean) => polygon.flatMap((a, i) => {
     const b = polygon[(i + 1) % polygon.length], ain = above ? a[0] >= boundary : a[0] <= boundary, bin = above ? b[0] >= boundary : b[0] <= boundary;
@@ -119,7 +120,9 @@ function assignFaceIntervals(source: THREE.BufferGeometry, origin: number, inter
       const x = normals.getX(i);
       const endpoint = caps && Math.abs(x) > .999 ? (x > 0 ? caps.end : caps.start) : null;
       const face = Math.abs(z) > .999 ? part.sides[z > 0 ? 0 : 1] : null;
-      const bucket = endpoint ? endpoint === caps?.start ? buckets[3] : buckets[4] : buckets[face === interior ? 1 : face === exterior ? 2 : 0];
+      const materialIndex = endpoint ? (endpoint === caps?.start ? 4 : 5)
+        : normals.getY(i) > .999 ? 3 : face === interior ? 1 : face === exterior ? 2 : 0;
+      const bucket = buckets[materialIndex];
       for (let j=1;j+1<polygon.length;j++) bucket.push(...polygon[0],...polygon[j],...polygon[j+1]);
     }
   }
@@ -198,17 +201,18 @@ function apronGeometry(rooms: FloorPlan["rooms"], walls: Wall[]) {
   }
   const slab = (i:number,j:number) => i>=0 && i<nx && j>=0 && j<ny && !!expanded[j*nx+i] && !!exterior[j*nx+i];
   const vertices:number[]=[];
+  const edges: Parameters<typeof groundContact>[0] = [];
   const quad=(a:number[],b:number[],c:number[],d:number[]) => vertices.push(...a,...b,...c,...a,...c,...d);
   for (let j=0;j<ny;j++) for (let i=0;i<nx;i++) if (slab(i,j)) {
     const l=xs[i],r=xs[i+1],f=-ys[j],b=-ys[j+1],t=APRON.top,h=APRON.bottom;
     quad([l,t,f],[r,t,f],[r,t,b],[l,t,b]); quad([l,h,b],[r,h,b],[r,h,f],[l,h,f]);
-    if (!slab(i-1,j)) quad([l,h,f],[l,t,f],[l,t,b],[l,h,b]);
-    if (!slab(i+1,j)) quad([r,h,b],[r,t,b],[r,t,f],[r,h,f]);
-    if (!slab(i,j-1)) quad([r,h,f],[r,t,f],[l,t,f],[l,h,f]);
-    if (!slab(i,j+1)) quad([l,h,b],[l,t,b],[r,t,b],[r,h,b]);
+    if (!slab(i-1,j)) { quad([l,h,f],[l,t,f],[l,t,b],[l,h,b]); edges.push([[l,f],[l,b]]); }
+    if (!slab(i+1,j)) { quad([r,h,b],[r,t,b],[r,t,f],[r,h,f]); edges.push([[r,b],[r,f]]); }
+    if (!slab(i,j-1)) { quad([r,h,f],[r,t,f],[l,t,f],[l,h,f]); edges.push([[r,f],[l,f]]); }
+    if (!slab(i,j+1)) { quad([l,h,b],[l,t,b],[r,t,b],[r,h,b]); edges.push([[l,b],[r,b]]); }
   }
   if (!vertices.length) return null;
-  const geometry = new THREE.BufferGeometry(); geometry.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3)); geometry.computeVertexNormals(); return geometry;
+  const geometry = new THREE.BufferGeometry(); geometry.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3)); geometry.computeVertexNormals(); return { geometry, edges };
 }
 
 function dimensionLabel(text: string, x: number, z: number, appearance: CanvasAppearance, rotated = false) {
@@ -246,13 +250,18 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   const colors = roomTokens.map(token => visualizationColor(token, appearance));
   const root = new THREE.Group(), foundation = new THREE.Group(), walls = new THREE.Group(), details = new THREE.Group(), symbols = new THREE.Group(), outlines = new THREE.Group(), labels = new THREE.Group(), dimensions = new THREE.Group();
   const roomVisuals = new Map<string,RoomVisual>();
-  const foundationMaterial = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior", appearance), roughness: 1 });
-  foundationMaterial.userData.vizColor = "wall-exterior";
+  const matteMaterial = (token: string) => {
+    const material = new THREE.MeshStandardMaterial({ color: visualizationColor(token, appearance), roughness: 1 });
+    material.userData.vizColor = token;
+    return material;
+  };
+  const foundationTop = matteMaterial("foundation-top"), foundationSide = matteMaterial("foundation-side");
+  const foundationMaterials = [foundationTop, foundationSide];
   plan.rooms.forEach((room) => {
     const colorIndex=Array.from(room.id).reduce((hash,char)=>(hash*31+char.charCodeAt(0))>>>0,0)%colors.length;
     const shape = new THREE.Shape(); room.boundary.forEach((p, i) => i ? shape.lineTo(p.x, p.y) : shape.moveTo(p.x, p.y)); shape.closePath();
     if (!provisional) {
-      const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 1.2, bevelEnabled: false }), foundationMaterial);
+      const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 1.2, bevelEnabled: false }), foundationMaterials);
       slab.rotation.x = -Math.PI / 2; slab.position.y = -1.21; foundation.add(slab);
     }
     const material = new THREE.MeshBasicMaterial({ color: colors[colorIndex], side: THREE.DoubleSide });
@@ -280,8 +289,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const points=[world(opening.start,.25),world(opening.end,.25)];
     addOpeningSymbol(symbols, points[0], points[1], opening, appearance);
   }
-  const exterior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-exterior",appearance), roughness: 1 }); exterior.userData.vizColor="wall-exterior";
-  const interior = new THREE.MeshStandardMaterial({ color: visualizationColor("wall-interior",appearance), roughness: 1 }); interior.userData.vizColor="wall-interior";
+  const exterior = matteMaterial("wall-exterior"), interior = matteMaterial("wall-interior"), wallTop = matteMaterial("wall-top");
   const hiddenJunctionCap = new THREE.MeshBasicMaterial({ transparent:true, opacity:0, depthWrite:false });
   const door = plan.walls.length && plan.openings.some(opening => opening.opening_type === "door" && opening.purpose !== "cased_opening")
     ? new THREE.MeshStandardMaterial({ color: visualizationColor("door",appearance), roughness: .8 }) : null;
@@ -365,10 +373,16 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
       !(join.after > 0 && to >= length-join.after && from <= length+join.after));
   }
   const apron = new THREE.Group();
+  const wallContactVertices: number[] = [];
+  const apronEdges: Parameters<typeof groundContact>[0] = [];
+  const foundationEdges: Parameters<typeof groundContact>[0] = [];
   if (!provisional) {
     const footprintWalls = retainedWalls.filter(wall => wall.presentationKind === "exterior").map(wall => ({...wall, start:{...wall.start}, end:{...wall.end}}));
-    const geometry = apronGeometry(plan.rooms, footprintWalls);
-    if (geometry) { const material = new THREE.MeshStandardMaterial({color:visualizationColor("apron", appearance), roughness:1}); material.userData.vizColor = "apron"; apron.add(new THREE.Mesh(geometry, material)); }
+    const slab = apronGeometry(plan.rooms, footprintWalls);
+    if (slab) {
+      apron.add(new THREE.Mesh(slab.geometry, matteMaterial("apron")));
+      for (const edge of slab.edges) apronEdges.push(edge);
+    }
   }
   for (const [index, wall] of retainedWalls.entries()) {
     const length = distance(wall.start, wall.end); if (length < 0.001) continue;
@@ -406,14 +420,37 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
       const atJunction = (value:number) => joins[index].cuts.some(([from,to]) => Math.abs(value-from)<.001 || Math.abs(value-to)<.001);
       const startCap = atJunction(start) || (start<0 && joins[index].hiddenBefore) ? hiddenJunctionCap : material;
       const endCap = atJunction(end) || (end>length && joins[index].hiddenAfter) ? hiddenJunctionCap : material;
-      const mesh = boxBetween(group,wall,start,end,bottom,top,thickness,[endCap,startCap,material,material,sides[0],sides[1]]);
+      const mesh = boxBetween(group,wall,start,end,bottom,top,thickness,[endCap,startCap,wallTop,material,sides[0],sides[1]]);
+      if (mesh && bottom === 0 && !provisional) for (const room of adjacent) {
+        addWallContact(wallContactVertices, roomVisuals.get(room.id)!.mesh.geometry, wall.start, dx, dz, start, end, thickness/2);
+      }
       if (mesh && intervals.length > 1) {
         (mesh as THREE.Mesh<THREE.BufferGeometry>).geometry = assignFaceIntervals(mesh.geometry,(start+end)/2,intervals,interior,exterior,[[ -Infinity,Infinity ]],{start:startCap,end:endCap});
-        mesh.material = [material,interior,exterior,startCap,endCap];
+        mesh.material = [material,interior,exterior,wallTop,startCap,endCap];
       }
       return mesh;
     };
-    if (!provisional) boxBetween(foundation, wall, -joins[index].before, length + joins[index].after, -1.21, -.02, thickness, foundationMaterial);
+    if (!provisional) {
+      const footing = boxBetween(foundation, wall, -joins[index].before, length + joins[index].after, -1.21, -.02, thickness, foundationMaterials);
+      if (footing) {
+        const geometry = footing.geometry;
+        const { start, count } = geometry.groups[2]; // BoxGeometry's +Y face.
+        geometry.clearGroups();
+        geometry.addGroup(0, start, 1);
+        geometry.addGroup(start, count, 0);
+        geometry.addGroup(start + count, geometry.index!.count - start - count, 1);
+      }
+      // Non-orthogonal plans may have foundations without an apron.
+      if (!apronEdges.length) for (const interval of intervals) for (const side of [0,1]) {
+        if (interval.sides[side] !== exterior) continue;
+        const edgePoint = (along: number): [number, number] => {
+          const offset = (side === 0 ? -1 : 1) * thickness / 2;
+          return [wall.start.x + along*dx + offset*dz, -wall.start.y + along*dz - offset*dx];
+        };
+        const a = edgePoint(Math.max(interval.start, 0)), b = edgePoint(Math.min(interval.end, length));
+        foundationEdges.push(side === 0 ? [b,a] : [a,b]);
+      }
+    }
     const junctionSpans = (start:number, end:number) => {
       let spans: [number, number][] = [[start,end]];
       for (const [from,to] of joins[index].cuts) spans = spans.flatMap(([a,b]) =>
@@ -465,7 +502,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
         shape.absarc(width / 2, lintelBottom - radius, radius, Math.PI, 0, true);
         shape.lineTo(width, constructionHeight); shape.lineTo(0, constructionHeight); shape.closePath();
         const clippingPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), constructionHeight);
-        const archMaterials = [material, interior, exterior].map(source => {
+        const archMaterials = [material, interior, exterior, wallTop].map(source => {
           const clone = source.clone(); clone.clippingPlanes = [clippingPlane]; return clone;
         });
         const geometry = assignFaceIntervals(new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 32 }), fullStart, intervals, interior, exterior, junctionSpans(start,end));
@@ -474,7 +511,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
         lintel.rotation.y = -Math.atan2(dz, dx); lintel.userData.arch = true; details.add(lintel);
         // Close the clipped arch at the cut height without filling its opening.
         for (const side of [0, 1]) for (const [from,to] of junctionSpans(start,end)) {
-          const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, thickness), material);
+          const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, thickness), wallTop);
           cap.rotation.set(-Math.PI/2, 0, -Math.atan2(dz, dx));
           cap.userData.archCap = { side, radius, width, base:lintelBottom-radius, x:wall.start.x+dx*fullStart, z:-wall.start.y+dz*fullStart, dx, dz, from:from-fullStart, to:to-fullStart };
           details.add(cap);
@@ -498,7 +535,12 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   dimensions.add(buildDimensions({minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)},appearance));
 
   root.add(apron, foundation, walls, details, symbols, outlines, labels, dimensions);
-  return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, constructionHeight, provisionalSymbols: !plan.walls.length };
+  const groundVertices = groundContact(apronEdges.length ? apronEdges : foundationEdges);
+  const { wallContact, groundContact: groundShadow } = buildContactShading(wallContactVertices, groundVertices, APRON.bottom - .02, appearance);
+  if (wallContact) root.add(wallContact);
+  if (groundShadow) root.add(groundShadow);
+  return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, constructionHeight,
+    wallContact, groundShadow, provisionalSymbols: !plan.walls.length };
 }
 
 export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3d", height: number, labels: boolean, dimensions: boolean, progress = mode === "2d" ? 0 : 1) {

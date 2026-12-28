@@ -6,6 +6,7 @@ import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
 import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
 import { applyVisualizationAppearance, visualizationColor, type CanvasAppearance } from "./colors";
+import { CONTACT_OPACITY } from "./contact-shading";
 import { SearchVisualization, type SearchPresentation } from "../generation/search-visualization";
 import { alignCompatibleBoundary } from "./provisional-boundaries";
 import type { TrafficVisualization, VentilationVisualization } from "../generation/analytics-types";
@@ -25,6 +26,9 @@ interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];l
 type PlanTransition={kind:"reveal";model:PlanModel;plan:FloorPlan;start:number;duration:number}|{kind:"morph";old:PlanModel;next:PlanModel;plan:FloorPlan;rooms:RoomMorph[];start:number;duration:number}|{kind:"crossfade";old:PlanModel|null;next:PlanModel|null;plan:FloorPlan|null;oldOpacity:number;start:number;duration:number}|{kind:"final";old:PlanModel|null;model:PlanModel;plan:FloorPlan;oldOpacity:number;start:number|null;duration:number};
 function geometryKey(plan:FloorPlan){return JSON.stringify(plan);}
 function materialList(object:THREE.Object3D){return object instanceof THREE.Mesh||object instanceof THREE.Line||object instanceof THREE.Sprite?(Array.isArray(object.material)?object.material:[object.material]):[];}
+function finalFoundationOpacity(elapsed: number) {
+  return 1 - (1 - THREE.MathUtils.clamp((elapsed - 100)/300, 0, 1))**3;
+}
 
 export class PlanViewport {
   private container: HTMLElement;
@@ -89,8 +93,8 @@ export class PlanViewport {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.localClippingEnabled = true;
     container.appendChild(this.renderer.domElement);
-    this.scene.add(new THREE.HemisphereLight(visualizationColor("light-key"), visualizationColor("light-fill"), 2));
-    const light = new THREE.DirectionalLight(visualizationColor("light-key"), 1.2); light.position.set(-60, 140, -80); this.scene.add(light);
+    this.scene.add(new THREE.HemisphereLight(visualizationColor("light-key"), visualizationColor("light-fill"), 1.3));
+    const light = new THREE.DirectionalLight(visualizationColor("light-key"), 1.6); light.position.set(-60, 140, -80); this.scene.add(light);
     this.grid = new THREE.GridHelper(400, 40, visualizationColor("grid-major",settings.appearance), visualizationColor("grid-minor",settings.appearance)); this.grid.position.y = -0.15; this.scene.add(this.grid);
     this.walkingRoutes = new WalkingRouteOverlay(this.render);
     this.walkingRoutes.setAppearance(settings.appearance);
@@ -213,11 +217,31 @@ export class PlanViewport {
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
     this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap && !this.analyticalPresentation?.ventilation?.visible);
     this.ventilationHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.visible);
+    this.applyContactVisibility();
     const directional = !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.direction;
     this.ventilationAirflow.group.visible = directional && !!this.analyticalPresentation?.ventilation?.airflow;
     this.ventilationWind.group.visible = directional && !!this.analyticalPresentation?.ventilation?.wind && this.ventilationWind.hasIndicator;
     this.roomSelection.visible = !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.selectedRoom;
     this.grid.visible = this.settings.grid;
+  }
+  private applyContactVisibility() {
+    if (!this.model) return;
+    const { wallContact, groundShadow } = this.model;
+    const show = this.model.root.visible && !this.provisional && this.settings.mode === "3d";
+    const opacity = CONTACT_OPACITY[this.settings.appearance];
+    if (wallContact) {
+      const progress = this.planPresentationProgress();
+      const height = progress * this.settings.wallHeight;
+      wallContact.material.opacity = opacity.walls * progress * THREE.MathUtils.smoothstep(height, .22, 5);
+      wallContact.visible = show && wallContact.material.opacity > 0 && !this.trafficHeatmap.group.visible && !this.ventilationHeatmap.group.visible;
+    }
+    if (groundShadow) {
+      const transition = this.planTransition;
+      const foundationFade = transition?.kind === "final"
+        ? finalFoundationOpacity(transition.start === null ? 0 : performance.now() - transition.start) : 1;
+      groundShadow.material.opacity = opacity.ground * this.presentation * foundationFade;
+      groundShadow.visible = show && groundShadow.material.opacity > 0;
+    }
   }
   private planPresentationProgress(){
     const transition=this.planTransition;
@@ -289,6 +313,7 @@ export class PlanViewport {
     const ventilationVisible=!!ventilation?.visible&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition;
     this.ventilationHeatmap.setVisible(ventilationVisible);
     this.trafficHeatmap.setVisible(!!heatmap&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition&&!!this.analyticalPresentation?.heatmap&&!ventilationVisible);
+    this.applyContactVisibility();
     this.setAnalyticalRoomStyle(this.workspace==="floor"&&!this.planTransition&&(!!this.analyticalPresentation?.walkingRoutes || (!!this.analyticalPresentation?.heatmap&&!ventilationVisible) || ventilationVisible));
     this.render();
   }
@@ -434,10 +459,10 @@ export class PlanViewport {
       }else if(transition.kind==="crossfade"){
         if(transition.old)this.setModelOpacity(transition.old,transition.oldOpacity*(1-eased));if(transition.next)this.setModelOpacity(transition.next,eased);
       }else if(transition.kind==="final"){
-        const elapsed=now-start,fade=Math.max(0,Math.min(1,(elapsed-100)/300)),fadeEase=1-(1-fade)**3;
+        const elapsed=now-start,fadeEase=finalFoundationOpacity(elapsed);
         const oldFade=Math.max(0,Math.min(1,elapsed/260));
         if(transition.old)this.setModelOpacity(transition.old,transition.oldOpacity*(1-oldFade)**3);
-        this.setObjectOpacity(transition.model.apron,fadeEase);this.setObjectOpacity(transition.model.foundation,fadeEase);
+        for (const group of [transition.model.apron, transition.model.foundation]) group.traverse(object => this.setObjectOpacity(object, fadeEase));
         this.applyVisibility();
       }else {
         const morphT=Math.min(1,(now-transition.start)/300),morphEase=1-(1-morphT)**3;
@@ -478,7 +503,7 @@ export class PlanViewport {
     if(generation.final){
       const old=this.model,oldOpacity=old?this.currentModelOpacity(old):1;this.model=next;this.plan=plan;this.scene.add(next.root);
       if(old?.provisionalSymbols)old.symbols.visible=false;
-      this.setObjectOpacity(next.apron,0);this.setObjectOpacity(next.foundation,0);
+      for (const group of [next.apron, next.foundation]) group.traverse(object => this.setObjectOpacity(object, 0));
       this.animatePlan({kind:"final",old,model:next,plan,oldOpacity,start:null,duration:this.settings.mode==="3d"?1500:380});
     }else if(compatible&&this.model&&roomMorphs.some(room=>room.changed)){
       for(const room of roomMorphs)if(room.changed&&room.visual.label){const targetLabel=next.roomVisuals.get(room.visual.id)?.label;if(targetLabel){room.labelTarget=targetLabel;next.labels.remove(targetLabel);this.model.labels.add(targetLabel);targetLabel.position.copy(room.labelFrom!);this.setObjectOpacity(targetLabel,0);}}
@@ -663,7 +688,7 @@ export class PlanViewport {
       object.traverseVisible(o => { if (o instanceof THREE.Mesh) visibleMeshes++; });
       const bounds = new THREE.Box3().setFromObject(object);
       const transition=this.planTransition, opacity=(target:THREE.Object3D|undefined|null)=>{const material=target?materialList(target)[0]:null;return material?round(material.opacity):null;};
-      return { id: object.uuid, visible: object.visible, objects, meshes, visibleMeshes, position: vector(object.position), scale: vector(object.scale), bounds: bounds.isEmpty() ? null : { min: vector(bounds.min), max: vector(bounds.max) }, ...(object===this.model?.root?{visibleWallHeight:round(this.model.walls.scale.y*this.model.constructionHeight),provisionalOutlinesVisible:this.model.provisionalSymbols&&this.model.outlines.visible,transition:transition?.kind??null,transitionElapsedMs:transition?.kind==="final"?(transition.start===null?0:round(performance.now()-transition.start)):null,transitionDurationMs:transition?.kind==="final"?transition.duration:null,oldModelOpacity:transition?.kind==="final"&&transition.old?this.currentModelOpacity(transition.old):null,newModelOpacity:this.currentModelOpacity(this.model),apronOpacity:opacity(this.model.apron),foundationOpacity:opacity(this.model.foundation)}:{}) };
+      return { id: object.uuid, visible: object.visible, objects, meshes, visibleMeshes, position: vector(object.position), scale: vector(object.scale), bounds: bounds.isEmpty() ? null : { min: vector(bounds.min), max: vector(bounds.max) }, ...(object===this.model?.root?{visibleWallHeight:round(this.model.walls.scale.y*this.model.constructionHeight),wallContactVisible: this.model.wallContact?.visible ?? false, groundShadowVisible: this.model.groundShadow?.visible ?? false,provisionalOutlinesVisible:this.model.provisionalSymbols&&this.model.outlines.visible,transition:transition?.kind??null,transitionElapsedMs:transition?.kind==="final"?(transition.start===null?0:round(performance.now()-transition.start)):null,transitionDurationMs:transition?.kind==="final"?transition.duration:null,oldModelOpacity:transition?.kind==="final"&&transition.old?this.currentModelOpacity(transition.old):null,newModelOpacity:this.currentModelOpacity(this.model),apronOpacity:opacity(this.model.apron.children[0]),foundationOpacity:opacity(this.model.foundation.children[0])}:{}) };
     };
     if (group) {
       if (!Object.prototype.hasOwnProperty.call(groups, group)) throw new Error("Unknown scene group");
