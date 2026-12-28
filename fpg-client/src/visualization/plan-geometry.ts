@@ -6,6 +6,7 @@ import { drawRoomDimensionLabel, drawRoomLabel, INTERNAL_DIMENSION_GLYPH_HEIGHT,
 import { addWallContact, buildContactShading, groundContact } from "./contact-shading";
 import { buildFloorFinishes } from "./floor-finishes";
 import type { PlanDimension, RoomDimensionData } from "./plan-dimensions";
+import { area } from "../land/geometry";
 
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, -p.y);
 const APRON = { width: 6, top: -.5, bottom: -1.5 };
@@ -67,7 +68,7 @@ function roomLabel(id: string, name: string, dimensions: string, points: Point[]
   const words = name.trim().split(/\s+/), variants = name.trim() ? [[name]] : [[]];
   for (let i = 1; i < words.length; i++) variants.push([words.slice(0,i).join(" "), words.slice(i).join(" ")]);
   let best: { lines:string[]; dimensions:string; width:number; height:number; scale:number; score:number; x:number; y:number; rotated:boolean } | null = null;
-  for (const lines of variants) for (const shownDimensions of dimensions ? [dimensions, ""] : [""]) {
+  for (const lines of variants) for (const shownDimensions of [dimensions]) {
     context.font = compact ? ROOM_LABEL_TEXT.compactNameFont : ROOM_LABEL_TEXT.nameFont;
     const nameWidth = Math.max(...lines.map(line => context.measureText(line).width));
     context.font = ROOM_LABEL_TEXT.dimensionFont;
@@ -75,7 +76,7 @@ function roomLabel(id: string, name: string, dimensions: string, points: Point[]
     const height = lines.length * ROOM_LABEL_TEXT.lineStep + (shownDimensions ? 84 + 24 : 0) + 16;
     for (const region of regions) for (const rotated of [false, true]) {
       const scale = Math.min(compact ? (shownDimensions ? .0238 : .0255) : .034, (rotated ? region.height : region.width) / width, (rotated ? region.width : region.height) / height);
-      const score = scale * (rotated ? .92 : 1) * (lines.length > 1 ? .97 : 1) * (dimensions && !shownDimensions ? .9 : 1);
+      const score = scale * (rotated ? .92 : 1) * (lines.length > 1 ? .97 : 1);
       if (!best || score > best.score) best = { lines, dimensions:shownDimensions, width, height, scale, score, x:region.x, y:region.y, rotated };
     }
   }
@@ -632,12 +633,14 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const xs = room.boundary.map(p => p.x), ys = room.boundary.map(p => p.y);
     const rectangular = room.boundary.length === 4 && new Set(xs).size === 2 && new Set(ys).size === 2;
     const roomMeasurement=roomMeasurements?.get(room.id);
+    const roomArea=area(room.boundary);
     const roomAxes=roomMeasurement?.measurements.filter(item=>item.category==="room").sort((a,b)=>a.axis.localeCompare(b.axis))??[];
     const dimensions = roomMeasurement
       ? roomMeasurement.shape==="rectangular"&&roomAxes.length>=2
         ? `${(roomAxes.find(item=>item.axis==="x")!.length/10).toFixed(1)} × ${(roomAxes.find(item=>item.axis==="y")!.length/10).toFixed(1)} m`
         : Number.isFinite(roomMeasurement.area)&&roomMeasurement.area>0?`${(roomMeasurement.area/100).toFixed(1)} m²`:""
-      : rectangular ? `${((Math.max(...xs)-Math.min(...xs)) / 10).toFixed(1)} × ${((Math.max(...ys)-Math.min(...ys)) / 10).toFixed(1)} m` : "";
+      : rectangular ? `${((Math.max(...xs)-Math.min(...xs)) / 10).toFixed(1)} × ${((Math.max(...ys)-Math.min(...ys)) / 10).toFixed(1)} m`
+      : Number.isFinite(roomArea)&&roomArea>0?`${(roomArea/100).toFixed(1)} m²`:"";
     const displayName = roomDisplayName(room.name, room.room_type);
     let annotation:THREE.Mesh|null=null, defaultMeasurementLabel:THREE.Mesh|null=null, annotationGroup:THREE.Group|null=null,defaultMeasurementVisible=!!dimensions;
     if(roomMeasurement){
@@ -1029,19 +1032,10 @@ export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3
       return;
     }
     object.position.y = .035;
-    const measurement = !!object.userData.roomMeasurement;
-    object.visible = measurement ? dimensions : labels;
+    object.visible = labels;
     const baseWidth = object.userData.roomLabel.width as number;
-    const compact = !measurement && labels && dimensions;
-    const variant = object.userData.roomLabel as { lines:string[]; dimensions:string; rasterScale:number; compact?:boolean };
-    if (variant.compact !== compact) {
-      variant.compact = compact;
-      const texture = (object as THREE.Mesh).material as THREE.MeshBasicMaterial;
-      drawRoomLabel(texture.map!.image as HTMLCanvasElement, variant.lines, variant.dimensions, appearance, variant.rasterScale, compact);
-      texture.map!.needsUpdate = true;
-    }
-    object.scale.x = baseWidth * (measurement ? .7 : compact ? .75 : 1);
-    object.scale.y = (object.userData.roomLabel.height as number) * (measurement ? .7 : compact ? .75 : 1);
+    object.scale.x = baseWidth;
+    object.scale.y = object.userData.roomLabel.height as number;
   });
   model.details.traverse(object => {
     if (object instanceof THREE.Mesh && object.userData.archCap) {

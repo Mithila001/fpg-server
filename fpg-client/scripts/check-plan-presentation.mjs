@@ -25,6 +25,21 @@ assert.equal(envelope.dimensions.children[0].geometry.getAttribute("position").g
 assert.ok(envelope.dimensions.children.filter(child=>child.userData.vizLabel==="dimension").every(label=>label.material.map.image.width<=1024&&label.material.map.image.height<=1024),"dimension textures stay within the bounded texture size");
 const model = buildPlan(sampleFloorPlan);
 {
+  const roomLabels=[...model.roomVisuals.values()].map(room=>room.label).filter(Boolean);
+  assert.ok(roomLabels.length>0&&roomLabels.every(label=>label.userData.roomLabel.dimensions),"room names and sizes stay in the original combined labels");
+  assert.equal(model.roomDimensionVisuals.size,0,"the active plan has no experimental internal dimension visuals");
+  assert.equal(model.dimensions.children[0].children.filter(child=>child.userData.vizLabel==="dimension").length,2,"the active plan has one original exterior measurement per axis");
+  const label=roomLabels[0],baseScale=label.scale.clone(),texture=label.material.map;
+  presentPlan(model,"2d",28,true,true);
+  assert.ok(label.visible&&label.scale.equals(baseScale));
+  presentPlan(model,"2d",28,true,false);
+  assert.ok(label.visible&&label.scale.equals(baseScale)&&label.material.map===texture,"Dimensions does not resize, redraw, or hide room-size labels");
+  presentPlan(model,"2d",28,false,true);
+  assert.ok(!label.visible&&model.dimensions.visible,"Dimensions shows exterior measurements without room annotations");
+  presentPlan(model,"2d",28,false,false);
+  assert.ok(!label.visible&&!model.dimensions.visible,"both display controls off hides both annotation types");
+}
+{
   // Exercise the viewport's presentation methods on the shared model without a WebGL context.
   const viewport = Object.assign(Object.create(PlanViewport.prototype), {
     model, workspace: "floor", provisional: false, presentation: 1, planTransition: null, transitionFrame: null,
@@ -205,6 +220,7 @@ const concave = buildPlan({ ...sampleFloorPlan, walls: [], openings: [], rooms: 
 concave.root.updateMatrixWorld(true);
 const concaveLabel = concave.labels.children[0];
 assert.ok(concaveLabel, "a concave room receives a label");
+assert.equal(concaveLabel.userData.roomLabel.dimensions,"3.0 m²","irregular rooms show polygon area instead of bounding-box dimensions");
 const labelWidth = concaveLabel.rotation.z ? concaveLabel.scale.y : concaveLabel.scale.x;
 const labelHeight = concaveLabel.rotation.z ? concaveLabel.scale.x : concaveLabel.scale.y;
 for (const x of [concaveLabel.position.x-labelWidth/2, concaveLabel.position.x+labelWidth/2]) for (const y of [-concaveLabel.position.z-labelHeight/2, -concaveLabel.position.z+labelHeight/2]) {
