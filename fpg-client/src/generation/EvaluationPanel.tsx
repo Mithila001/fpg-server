@@ -23,8 +23,10 @@ export function EvaluationPanel({ result, walkingRoutes, heatmap, ventilationHea
   const selectedRoom = rooms.find(room => room.id === ventilationControls.room);
   const inspection = selectedRoom ? ventilationRoomInspection(result, selectedRoom.id, ventilationControls.direction) : null;
   const format = (value: number | null, suffix = "") => value === null ? "Unavailable" : `${value.toFixed(1)}${suffix}`;
-  const selectedVentilationMetric = ventilation.availableMetrics.includes(ventilationMetric) ? ventilationMetric : ventilation.availableMetrics[0] ?? ventilationMetric;
-  const metricNames: Record<VentilationMetric, string> = { quality: "Ventilation quality score", age_based_ach: "Age-based ACH", total_ach: "Total ACH", direct_outdoor_ach: "Direct outdoor ACH", reliability: "Reliability" };
+  const heatmapMetrics: VentilationMetric[] = ["age_based_ach", "direct_outdoor_ach"];
+  const availableHeatmapMetrics = heatmapMetrics.filter(metric => ventilation.availableMetrics.includes(metric));
+  const selectedVentilationMetric = availableHeatmapMetrics.includes(ventilationMetric) ? ventilationMetric : availableHeatmapMetrics[0] ?? "age_based_ach";
+  const metricNames: Record<VentilationMetric, string> = { quality: "Ventilation quality score", age_based_ach: "Effective ventilation (age-based ACH)", total_ach: "Total ACH", direct_outdoor_ach: "Direct outdoor ACH", reliability: "Reliability" };
   return <fieldset className="settings-group evaluation-group">
     <legend>Evaluation</legend>
     <div className="evaluation-score">
@@ -38,10 +40,10 @@ export function EvaluationPanel({ result, walkingRoutes, heatmap, ventilationHea
     <div className="evaluation-score ventilation-score"><div><span>Natural ventilation (aggregate)</span><strong>{ventilation.score === null ? "Unavailable" : `${ventilation.score.toFixed(1)} / 100`}</strong></div>{ventilation.score !== null && <div className="evaluation-track" role="progressbar" aria-label="Natural ventilation" aria-valuemin={0} aria-valuemax={100} aria-valuenow={ventilation.score}><span style={{ width: `${Math.max(0, Math.min(100, ventilation.score))}%` }}/></div>}</div>
     {ventilation.directions.length > 0 && <label className="setting-field">Wind direction<select value={ventilationControls.direction ?? ""} onChange={event => onChange({ direction: event.target.value || null })}><option value="">Aggregate - All directions</option>{ventilation.directions.map(item => <option key={item.id} value={item.id}>{windDirectionLabel(item.id)}{item.weight !== null ? ` - ${(item.weight * 100).toFixed(1)}%` : ""}{/unavailable|failed|incomplete/i.test(item.status) ? " - unavailable" : ""}</option>)}</select></label>}
     {ventilationControls.direction && <><label className="setting-row">Animated airflow<input type="checkbox" checked={ventilationControls.airflow} onChange={event => onChange({ airflow: event.target.checked })}/></label><label className="setting-row">Wind indicator<input type="checkbox" checked={ventilationControls.wind} onChange={event => onChange({ wind: event.target.checked })}/></label><p className="land-hint evaluation-hint">Wind comes from the selected direction. Stream speed is illustrative.</p></>}
-    <label className="setting-row">Ventilation heatmap<input type="checkbox" checked={ventilationHeatmap} disabled={!ventilation.availableMetrics.length && !ventilationHeatmap} onChange={event => onChange({ ventilationHeatmap: event.target.checked })}/></label>
-    {!ventilation.availableMetrics.length && <p className="land-hint evaluation-hint">Ventilation field data is unavailable for this selection.</p>}
-    {ventilation.availableMetrics.length > 0 && <>
-      <label className="setting-field">Display metric<select value={selectedVentilationMetric} onChange={event => onChange({ ventilationMetric: event.target.value as VentilationMetric })}>{ventilation.availableMetrics.map(metric => <option key={metric} value={metric}>{metricNames[metric]}</option>)}</select></label>
+    <label className="setting-row">Ventilation heatmap<input type="checkbox" checked={ventilationHeatmap} disabled={!availableHeatmapMetrics.length && !ventilationHeatmap} onChange={event => onChange({ ventilationHeatmap: event.target.checked })}/></label>
+    {!availableHeatmapMetrics.length && <p className="land-hint evaluation-hint">Ventilation field data is unavailable for this selection.</p>}
+    {availableHeatmapMetrics.length > 0 && <>
+      <label className="setting-field">Display metric<select value={selectedVentilationMetric} onChange={event => onChange({ ventilationMetric: event.target.value as VentilationMetric })}>{availableHeatmapMetrics.map(metric => <option key={metric} value={metric}>{metricNames[metric]}</option>)}</select></label>
       <label className="setting-field">Heatmap opacity <span>{Math.round(ventilationOpacity * 100)}%</span><input type="range" min="25" max="90" step="5" value={Math.round(ventilationOpacity * 100)} onChange={event => onChange({ ventilationOpacity: Number(event.target.value) / 100 })}/></label>
     </>}
     {rooms.length > 0 && <label className="setting-field">Inspect room<select value={selectedRoom?.id ?? ""} onChange={event => onChange({ room: event.target.value || null })}><option value="">Select a room</option>{rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}</select></label>}

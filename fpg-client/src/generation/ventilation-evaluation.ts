@@ -3,7 +3,7 @@ import type { VentilationVisualization } from "./analytics-types";
 import type { Point } from "../visualization/floor-plan";
 
 export type VentilationMetric = "quality" | "age_based_ach" | "total_ach" | "direct_outdoor_ach" | "reliability";
-export interface VentilationFieldRegion { id: string; points: Point[]; values: Partial<Record<VentilationMetric, number | null>> }
+export interface VentilationFieldRegion { id: string; points: Point[]; values: Partial<Record<VentilationMetric, number | null>>; states?: Partial<Record<VentilationMetric, "stagnant" | "unbounded" | "unavailable">> }
 export interface VentilationTransition { start: string; end: string; points: [Point, Point]; kind?: "hallway" | "arch"; openingId?: string }
 export interface VentilationEvaluationData {
   score: number | null;
@@ -21,6 +21,13 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 const summaries = (value: unknown): boolean => Array.isArray(value) && value.every(item => Array.isArray(item) && item.length === 2 && typeof item[0] === "string" && object(item[1]) && (item[1].weighted_mean === null || finite(item[1].weighted_mean)) && typeof item[1].status === "string");
 const boundedScore = (value: unknown) => finite(value) && value >= 0 && value <= 100 ? value : null;
 const available = (value: unknown, status: string) => finite(value) && !/unavailable|failed|stagnant|incomplete/i.test(status) ? value : null;
+const metricState = (items: [string, { weighted_mean: number | null; status: string; weighted_mean_unbounded?: boolean }][], key: string) => {
+  const item = items.find(([name]) => name === key)?.[1];
+  if (!item || /unavailable|failed|incomplete/i.test(item.status)) return "unavailable" as const;
+  if (/stagnant/i.test(item.status)) return "stagnant" as const;
+  if (item.weighted_mean_unbounded) return "unbounded" as const;
+  return item.weighted_mean === null ? "unavailable" as const : undefined;
+};
 const metric = (items: [string, { weighted_mean: number | null; status: string }][], key: string) => {
   const item = items.find(([name]) => name === key)?.[1];
   return item ? available(item.weighted_mean, item.status) : null;
@@ -64,6 +71,11 @@ export function ventilationEvaluation(result: GenerationResult, direction: strin
         total_ach: metric(room.metric_summaries, "total_ach"),
         direct_outdoor_ach: metric(room.metric_summaries, "direct_outdoor_ach"),
       };
+      const states: NonNullable<VentilationFieldRegion["states"]> = {
+        age_based_ach: metricState(room.metric_summaries, "age_based_ach"),
+        total_ach: metricState(room.metric_summaries, "total_ach"),
+        direct_outdoor_ach: metricState(room.metric_summaries, "direct_outdoor_ach"),
+      };
       if (direction) {
         const score = scoreData.directional_scores?.find(item => item.wind_direction === direction);
         const physical = room.directional_metrics?.find(item => item.wind_direction === direction)?.metrics;
@@ -72,8 +84,11 @@ export function ventilationEvaluation(result: GenerationResult, direction: strin
         values.age_based_ach = scenarioAvailable && physical ? available(physical.age_based_ach, physical.air_age_status) : null;
         values.total_ach = scenarioAvailable && physical ? available(physical.total_ach, physical.metric_status) : null;
         values.direct_outdoor_ach = scenarioAvailable && physical ? available(physical.direct_outdoor_ach, physical.metric_status) : null;
+        states.age_based_ach = !scenarioAvailable || !physical ? "unavailable" : /stagnant/i.test(physical.air_age_status) ? "stagnant" : /unbounded/i.test(physical.air_age_status) ? "unbounded" : /unavailable|failed|incomplete/i.test(physical.air_age_status) ? "unavailable" : undefined;
+        states.total_ach = !scenarioAvailable || !physical || /unavailable|failed|incomplete/i.test(physical.metric_status) ? "unavailable" : /unbounded/i.test(physical.metric_status) ? "unbounded" : undefined;
+        states.direct_outdoor_ach = states.total_ach;
       }
-      for (const [id, shape] of room.section_geometries) if (shape && polygon(shape)) regions.push({ id, points: shape.points, values });
+      for (const [id, shape] of room.section_geometries) if (shape && polygon(shape)) regions.push({ id, points: shape.points, values, states });
     }
     for (const section of analysis.hallway_sections) {
       const node = analysis.nodes.find(item => item.id === section.node_id);
@@ -86,14 +101,22 @@ export function ventilationEvaluation(result: GenerationResult, direction: strin
         total_ach: metric(section.metric_summaries, "total_ach"),
         direct_outdoor_ach: metric(section.metric_summaries, "direct_outdoor_ach"),
       };
+      const states: NonNullable<VentilationFieldRegion["states"]> = {
+        age_based_ach: metricState(section.metric_summaries, "age_based_ach"),
+        total_ach: metricState(section.metric_summaries, "total_ach"),
+        direct_outdoor_ach: metricState(section.metric_summaries, "direct_outdoor_ach"),
+      };
       if (direction) {
         const physical = scenario?.physical_metrics?.nodes?.find(item => item.node_id === section.node_id);
         values.quality = null; values.reliability = null;
         values.age_based_ach = scenarioAvailable && physical ? available(physical.age_based_ach, physical.air_age_status) : null;
         values.total_ach = scenarioAvailable && physical ? available(physical.total_ach, physical.metric_status) : null;
         values.direct_outdoor_ach = scenarioAvailable && physical ? available(physical.direct_outdoor_ach, physical.metric_status) : null;
+        states.age_based_ach = !scenarioAvailable || !physical ? "unavailable" : /stagnant/i.test(physical.air_age_status) ? "stagnant" : /unavailable|failed|incomplete/i.test(physical.air_age_status) ? "unavailable" : undefined;
+        states.total_ach = !scenarioAvailable || !physical || /unavailable|failed|incomplete/i.test(physical.metric_status) ? "unavailable" : undefined;
+        states.direct_outdoor_ach = states.total_ach;
       }
-      regions.push({ id: section.node_id, points: shape.points, values });
+      regions.push({ id: section.node_id, points: shape.points, values, states });
     }
     const regionIds = new Set(regions.map(region => region.id));
     for (const connection of analysis.connections) {

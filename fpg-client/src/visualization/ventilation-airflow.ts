@@ -128,7 +128,7 @@ const vertexShader = `
     float sill = verticalRange.x, head = min(verticalRange.y, wallHeight);
     float elevation = mix(.36, (sill + max(sill, head)) * .5, presentation);
     float visible = verticalRange.x > 0.0 ? mix(1.0, smoothstep(sill, sill + .5, wallHeight), presentation) : 1.0;
-    fade = sin(3.14159265 * t) * visible;
+    fade = smoothstep(0.0, .12, t) * (1.0 - smoothstep(.88, 1.0, t)) * visible;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(horizontal.x, elevation, horizontal.y, 1.0);
   }
 `;
@@ -136,14 +136,14 @@ const fragmentShader = `
   uniform vec3 color;
   varying float fade;
   void main() {
-    gl_FragColor = vec4(color, .88 * fade);
+    gl_FragColor = vec4(color, .98 * fade);
     #include <colorspace_fragment>
   }
 `;
 // Two tapered strokes form a clear arrow without a sprite texture.
 const arrow = [
-  .82,0, -.65,-.7, -.65,-.4,  .82,0, -.65,-.4, .38,0,
-  .82,0, -.65,.7, -.65,.4,  .82,0, -.65,.4, .38,0,
+  1.28,0, -1.02,-1.12, -1.02,-.62,  1.28,0, -1.02,-.62, .62,0,
+  1.28,0, -1.02,1.12, -1.02,.62,  1.28,0, -1.02,.62, .62,0,
 ];
 
 export class VentilationAirflowOverlay {
@@ -159,7 +159,9 @@ export class VentilationAirflowOverlay {
   setData(visualization: VentilationVisualization | null, direction: string | null, plan: FloorPlan, appearance: CanvasAppearance) {
     if (visualization === this.visualization && direction === this.direction && plan === this.plan) {
       if (appearance !== this.appearance) {
-        for (const mesh of this.meshes) mesh.material.uniforms.color.value.set(visualizationColor(mesh.name, appearance));
+        for (const mesh of this.meshes) {
+          mesh.material.uniforms.color.value.set(mesh.userData.outline ? (appearance === "dark" ? "#f8fafc" : "#17212f") : visualizationColor(mesh.name, appearance));
+        }
         this.appearance = appearance;
       }
       return;
@@ -185,9 +187,13 @@ export class VentilationAirflowOverlay {
       if (!positions.length) continue;
       const geometry = new THREE.BufferGeometry();
       for (const [name, array, size] of [["position",positions,3],["direction",directions,2],["tangent",tangents,2],["glyph",glyphs,2],["motion",motions,4],["extent",extents,2],["verticalRange",heights,2]] as const) geometry.setAttribute(name, new THREE.Float32BufferAttribute(array, size));
-      const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { color: { value: new THREE.Color(visualizationColor(`airflow-${category}`, appearance)) }, time: { value: 0 }, presentation: { value: 0 }, wallHeight: { value: 0 } }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
-      const mesh = new THREE.Mesh(geometry, material); mesh.name = `airflow-${category}`; mesh.frustumCulled = false; mesh.renderOrder = 4;
-      this.meshes.push(mesh); this.group.add(mesh);
+      const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { color: { value: new THREE.Color() }, time: { value: 0 }, presentation: { value: 0 }, wallHeight: { value: 0 } }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+      const outlineMaterial = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { color: { value: new THREE.Color() }, time: { value: 0 }, presentation: { value: 0 }, wallHeight: { value: 0 } }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 });
+      material.uniforms.color.value.set(visualizationColor(`airflow-${category}`, appearance));
+      outlineMaterial.uniforms.color.value.set(appearance === "dark" ? "#f8fafc" : "#17212f");
+      const outline = new THREE.Mesh(geometry.clone(), outlineMaterial); outline.name = `airflow-${category}`; outline.userData.outline = true; outline.scale.set(1.08, 1, 1.22); outline.frustumCulled = false; outline.renderOrder = 4;
+      const mesh = new THREE.Mesh(geometry, material); mesh.name = `airflow-${category}`; mesh.frustumCulled = false; mesh.renderOrder = 5;
+      this.meshes.push(outline, mesh); this.group.add(outline, mesh);
     }
   }
   update(timeSeconds: number, progress: number, wallHeight: number, reducedMotion: boolean) {

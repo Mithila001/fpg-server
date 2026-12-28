@@ -7,7 +7,6 @@ import { openingsOnWall, WALL_THICKNESS } from "./wall-openings";
 const RANGES: Record<VentilationMetric, [number, number]> = {
   quality: [0, 100], reliability: [0, 100], age_based_ach: [0, 10], total_ach: [0, 10], direct_outdoor_ach: [0, 10],
 };
-const OPENING_BLEND_RADIUS = 10;
 const ramp = ["ventilation-poor", "ventilation-low", "ventilation-mid", "ventilation-good", "ventilation-high"];
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -24,6 +23,22 @@ function segmentDistance(p: Point, [a, b]: [Point, Point]) {
   const t = length ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0;
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
+function openingBlendRadius(region: VentilationFieldRegion, other: VentilationFieldRegion, edge: VentilationTransition) {
+  const span = Math.hypot(edge.points[1].x - edge.points[0].x, edge.points[1].y - edge.points[0].y);
+  const dimensions = (points: Point[]) => {
+    const xs = points.map(point => point.x), ys = points.map(point => point.y);
+    return Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  };
+  const clearance = Math.min(dimensions(region.points), dimensions(other.points));
+  return Math.max(2, Math.min(12, Math.max(5, span * 1.8), clearance * .6));
+}
+function fieldValue(region: VentilationFieldRegion, metric: VentilationMetric) {
+  const value = region.values[metric];
+  if (finite(value)) return value;
+  if (region.states?.[metric] === "stagnant") return 0;
+  if (region.states?.[metric] === "unbounded") return RANGES[metric][1];
+  return null;
+}
 type FieldLinks = Map<string, VentilationTransition[]>;
 function buildFieldLinks(transitions: VentilationTransition[]): FieldLinks {
   const links: FieldLinks = new Map();
@@ -33,16 +48,26 @@ function buildFieldLinks(transitions: VentilationTransition[]): FieldLinks {
 export function sampleVentilationField(regions: VentilationFieldRegion[], transitions: VentilationTransition[], metric: VentilationMetric, p: Point, links = buildFieldLinks(transitions), byId = new Map(regions.map(item => [item.id, item]))): number | null | undefined {
   const region = regions.find(candidate => inside(p, candidate.points));
   if (!region) return undefined;
-  let value = region.values[metric];
-  if (!finite(value)) return null;
+  const baseValue = fieldValue(region, metric);
+  if (!finite(baseValue)) return null;
+  let weightedNeighbor = 0, totalWeight = 0;
   for (const edge of links.get(region.id) ?? []) {
     const otherId = edge.start === region.id ? edge.end : edge.end === region.id ? edge.start : null;
-    const otherValue = otherId ? byId.get(otherId)?.values[metric] : undefined;
+    if (!otherId) continue;
+    const other = byId.get(otherId);
+    const otherValue = other ? fieldValue(other, metric) : null;
     if (!finite(otherValue)) continue;
+    const radius = openingBlendRadius(region, byId.get(otherId)!, edge);
     const distance = segmentDistance(p, edge.points);
-    if (distance < OPENING_BLEND_RADIUS) { const blend = (1 - distance / OPENING_BLEND_RADIUS) * .5; value = value * (1 - blend) + otherValue * blend; }
+    if (distance < radius) {
+      const t = 1 - distance / radius;
+      const weight = .5 * t * t * (3 - 2 * t);
+      weightedNeighbor += otherValue * weight;
+      totalWeight += weight;
+    }
   }
-  return value;
+  const blend = Math.min(.5, totalWeight);
+  return baseValue * (1 - blend) + (totalWeight ? weightedNeighbor / totalWeight : baseValue) * blend;
 }
 function colorAt(value: number, metric: VentilationMetric, appearance: CanvasAppearance) {
   const [min, max] = RANGES[metric], t = Math.max(0, Math.min(1, (value - min) / (max - min)));
@@ -156,10 +181,10 @@ export class VentilationHeatmapOverlay {
         const strip = values[0] === undefined ? passages.find(({ edge, wall, length, thickness, start, end }) => {
           const ux = (wall.end.x-wall.start.x)/length, uy = (wall.end.y-wall.start.y)/length;
           const dx = p.x-wall.start.x, dy = p.y-wall.start.y, along = dx*ux+dy*uy, across = Math.abs(dx*uy-dy*ux);
-          return along >= start && along <= end && across <= thickness/2 && finite(byId.get(edge.start)?.values[metric]) && finite(byId.get(edge.end)?.values[metric]);
+          return along >= start && along <= end && across <= thickness/2 && fieldValue(byId.get(edge.start)!, metric) !== null && fieldValue(byId.get(edge.end)!, metric) !== null;
         }) : undefined;
         const passage = strip?.edge;
-        if (passage) values[1] = (byId.get(passage.start)!.values[metric]! + byId.get(passage.end)!.values[metric]!) / 2;
+        if (passage) values[1] = (fieldValue(byId.get(passage.start)!, metric)! + fieldValue(byId.get(passage.end)!, metric)!) / 2;
         for (let i = 0; i < 2; i++) {
           const value = values[i]; if (value === undefined) continue;
           const color = finite(value) ? colorAt(value, metric, appearance) : unavailable;
@@ -167,7 +192,11 @@ export class VentilationHeatmapOverlay {
           bytes[index] = Math.round(color.r * 255); bytes[index + 1] = Math.round(color.g * 255); bytes[index + 2] = Math.round(color.b * 255); bytes[index + 3] = 255;
           if (i === 1) {
             const region = regions.find(candidate => inside(p, candidate.points));
-            const nearby = passage ? [passage] : region && (links.get(region.id) ?? []).filter(edge => segmentDistance(p, edge.points) < OPENING_BLEND_RADIUS);
+            const nearby = passage ? [passage] : region && (links.get(region.id) ?? []).filter(edge => {
+              const otherId = edge.start === region.id ? edge.end : edge.start;
+              const other = byId.get(otherId);
+              return !!other && segmentDistance(p, edge.points) < openingBlendRadius(region, other, edge);
+            });
             let head = 22;
             for (const edge of nearby || []) {
               if (edge.kind === "hallway") { head = 40; break; }

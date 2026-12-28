@@ -60,7 +60,7 @@ export class VentilationWindOverlay {
     const color = visualizationColor("ventilation-wind", appearance);
     const arrowGeometry = new THREE.BufferGeometry();
     // A flat shaft and arrowhead share one material and remain clear in both views.
-    const shaft = length * .24, tip = length * .5, wing = Math.min(2.1, length * .17), halfShaft = .26;
+    const shaft = length * .22, tip = length * .5, wing = Math.min(3.5, length * .26), halfShaft = .55;
     arrowGeometry.setAttribute("position", new THREE.Float32BufferAttribute([
       -tip, 0, -halfShaft, shaft, 0, -halfShaft, shaft, 0, halfShaft,
       -tip, 0, -halfShaft, shaft, 0, halfShaft, -tip, 0, halfShaft,
@@ -71,10 +71,10 @@ export class VentilationWindOverlay {
     arrow.name = "wind-direction-arrow"; arrow.userData.kind = "ventilation-wind";
     this.marker.add(arrow);
 
-    const streakGeometry = new THREE.PlaneGeometry(length * .20, .12);
+    const streakGeometry = new THREE.PlaneGeometry(length * .34, .3);
     streakGeometry.rotateX(-Math.PI / 2);
     for (let index = 0; index < 3; index++) {
-      const streak = new THREE.Mesh(streakGeometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: .35, depthTest: true, depthWrite: false }));
+      const streak = new THREE.Mesh(streakGeometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: .65, depthTest: true, depthWrite: false }));
       streak.position.set(-length * .4, .015, (index - 1) * 2.3);
       streak.userData.phase = index / 3; streak.userData.length = length;
       streak.name = "wind-streak"; this.streaks.push(streak); this.marker.add(streak);
@@ -84,12 +84,15 @@ export class VentilationWindOverlay {
     const context = canvas.getContext("2d");
     if (context) {
       context.clearRect(0, 0, canvas.width, canvas.height);
+      context.lineWidth = 9; context.lineJoin = "round";
+      context.strokeStyle = appearance === "dark" ? "#17212f" : "#f8fafc";
+      context.strokeText(`WIND FROM ${direction!.replaceAll("_", " ").toUpperCase()}`, 256, 40);
       context.fillStyle = visualizationColor("ventilation-wind-label", appearance);
       context.font = "600 39px system-ui, sans-serif"; context.textAlign = "center"; context.textBaseline = "middle";
       context.fillText(`WIND FROM ${direction!.replaceAll("_", " ").toUpperCase()}`, 256, 40);
       const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
       const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: true, depthWrite: false }));
-      label.name = "wind-direction-label"; label.position.set(-length * .2, .05, -4.7); label.scale.set(21, 3.3, 1);
+      label.name = "wind-direction-label"; label.position.set(-length * .2, .05, -4.7); label.scale.set(29, 4.6, 1);
       this.marker.add(label);
     }
     this.update(0, 0, 0, true);
@@ -103,7 +106,7 @@ export class VentilationWindOverlay {
       const phase = reducedMotion ? streak.userData.phase as number : ((timeSeconds * .16 + (streak.userData.phase as number)) % 1 + 1) % 1;
       const length = streak.userData.length as number;
       streak.position.x = (phase - .5) * length * .75;
-      streak.material.opacity = .28 * Math.sin(Math.PI * phase);
+      streak.material.opacity = .72 * Math.pow(Math.sin(Math.PI * phase), .4);
     }
   }
 

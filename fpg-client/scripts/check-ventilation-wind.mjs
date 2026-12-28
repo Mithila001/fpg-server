@@ -7,7 +7,7 @@ for (const [direction, expected] of Object.entries({ front: [0, -1], back: [0, 1
   const actual = windTravelDirection(direction); close(actual[0], expected[0]); close(actual[1], expected[1]);
 }
 assert.equal(windTravelDirection("unknown"), null);
-globalThis.document = { documentElement: {}, createElement: () => ({ width: 0, height: 0, getContext: () => ({ clearRect() {}, fillText() {} }) }) };
+globalThis.document = { documentElement: {}, createElement: () => ({ width: 0, height: 0, getContext: () => ({ clearRect() {}, fillText() {}, strokeText() {} }) }) };
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#55aacc" });
 const plan = { project_units_per_meter: 10, boundary: [{x:0,y:0},{x:100,y:0},{x:100,y:120},{x:0,y:120}], rooms: [], walls: [], openings: [] };
 const visualization = { analysis: { directions: [{wind_direction: "front"},{wind_direction: "back_right"}] } };

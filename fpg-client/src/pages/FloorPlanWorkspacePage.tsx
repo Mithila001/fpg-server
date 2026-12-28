@@ -21,13 +21,13 @@ import { ventilationEvaluation, type VentilationMetric } from "../generation/ven
 import type { AnalyticsChange, VentilationControls } from "../generation/EvaluationPanel";
 
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28, appearance:"light" };
-const ventilationMetricNames: Record<VentilationMetric, string> = { quality:"Ventilation quality", age_based_ach:"Age-based ACH", total_ach:"Total ACH", direct_outdoor_ach:"Direct outdoor ACH", reliability:"Reliability" };
+const ventilationMetricNames: Record<VentilationMetric, string> = { quality:"Ventilation quality", age_based_ach:"Effective ventilation (age-based ACH)", total_ach:"Total ACH", direct_outdoor_ach:"Direct outdoor ACH", reliability:"Reliability" };
 function VentilationLegend({result,metric,direction}:{result:GenerationResult;metric:VentilationMetric;direction:string|null}) {
   const {availableMetrics}=ventilationEvaluation(result,direction);
-  const selected = availableMetrics.includes(metric) ? metric : availableMetrics[0];
+  const heatmapMetrics: VentilationMetric[] = ["age_based_ach", "direct_outdoor_ach"];
+  const selected = heatmapMetrics.find(candidate => candidate === metric && availableMetrics.includes(candidate)) ?? heatmapMetrics.find(candidate => availableMetrics.includes(candidate));
   if(!selected) return null;
-  const ach=selected.endsWith("ach"), max=ach?10:100;
-  return <div className="ventilation-legend" role="img" aria-label={`${ventilationMetricNames[selected]} scale from 0 to ${max}${ach?" ACH":""}; gray marks unavailable data`}><strong>{ventilationMetricNames[selected]}</strong><span><span>0</span><span className="ventilation-gradient"/><span>{max}{ach?" ACH":""}</span></span><span className="ventilation-unavailable"><i aria-hidden="true"/>Unavailable</span></div>;
+  return <div className="ventilation-legend" role="img" aria-label={`${ventilationMetricNames[selected]} scale: 0, 2, 5 and 10 ACH. Stagnation maps to zero; unbounded values cap at 10 ACH; gray marks unavailable data.`}><strong>{ventilationMetricNames[selected]}</strong><span><span>0</span><span className="ventilation-gradient"/><span>10 ACH</span></span><span className="ventilation-reference">2 ACH reference · stagnant at 0</span><span className="ventilation-reference">Unbounded values cap at 10 ACH</span><span className="ventilation-unavailable"><i aria-hidden="true"/>Unavailable</span></div>;
 }
 const setupKey="fpg:generation-setup:v1";
 const readCanvasAppearance = (): ViewSettings["appearance"] => {
@@ -53,7 +53,7 @@ export default function FloorPlanWorkspacePage() {
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
   const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
   const [savedResult,setSavedResult]=useState<GenerationResult|null>(null), [savePending,setSavePending]=useState(false), [saveFeedback,setSaveFeedback]=useState<string|null>(null);
-  const [walkingRoutes,setWalkingRoutes]=useState(false), [trafficHeatmap,setTrafficHeatmap]=useState(false), [ventilationHeatmap,setVentilationHeatmap]=useState(false), [ventilationMetric,setVentilationMetric]=useState<VentilationMetric>("quality"), [ventilationOpacity,setVentilationOpacity]=useState(.7);
+  const [walkingRoutes,setWalkingRoutes]=useState(false), [trafficHeatmap,setTrafficHeatmap]=useState(false), [ventilationHeatmap,setVentilationHeatmap]=useState(false), [ventilationMetric,setVentilationMetric]=useState<VentilationMetric>("age_based_ach"), [ventilationOpacity,setVentilationOpacity]=useState(.56);
   const [ventilationControls,setVentilationControls]=useState<VentilationControls>({direction:null,airflow:true,wind:true,room:null});
   const [fixtureLoaded,setFixtureLoaded]=useState(false);
   const savePendingRef=useRef(false), loadedPlanId=useRef<string|null>(null);

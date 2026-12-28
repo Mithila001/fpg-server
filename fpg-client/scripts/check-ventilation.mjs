@@ -36,6 +36,11 @@ assert.ok(!prepared.regions.some(region => region.id.includes("garage")), "garag
 assert.equal(prepared.visualization.analysis.connections.length, 1, "network and opening association data should remain available");
 const unavailableMetric = { ...saved, evaluations: [{ ...saved.evaluations[0], visualization: { ...ventilation, analysis: { ...ventilation.analysis, rooms: ventilation.analysis.rooms.map(room => ({ ...room, metric_summaries: room.metric_summaries.map(([key, value]) => key === "age_based_ach" ? [key, { ...value, weighted_mean: 0, status: "stagnant" }] : [key, value]) })) } } }] };
 assert.equal(evaluationModule.ventilationEvaluation(unavailableMetric).regions[0].values.age_based_ach, null, "stagnant metrics must stay unavailable instead of becoming zero");
+assert.equal(evaluationModule.ventilationEvaluation(unavailableMetric).regions[0].states.age_based_ach, "stagnant", "stagnation remains distinguishable from unavailable data");
+const boundedPresentation = { ...saved, evaluations: [{ ...saved.evaluations[0], visualization: { ...ventilation, analysis: { ...ventilation.analysis, rooms: ventilation.analysis.rooms.map(room => ({ ...room, metric_summaries: room.metric_summaries.map(([key, value]) => key === "age_based_ach" ? [key, { ...value, weighted_mean: null, weighted_mean_unbounded: true }] : [key, value]) })) } } }] };
+const unboundedRegion = evaluationModule.ventilationEvaluation(boundedPresentation).regions[0];
+assert.equal(unboundedRegion.values.age_based_ach, null, "unbounded analytical values remain null");
+assert.equal(unboundedRegion.states.age_based_ach, "unbounded", "unbounded values remain distinct in presentation metadata");
 
 const physical = { age_based_ach: 3.5, total_ach: 7, direct_outdoor_ach: 1.2, metric_status: "available", air_age_status: "available" };
 const directional = { ...saved, evaluations: [{ ...saved.evaluations[0], visualization: { ...ventilation,
@@ -68,6 +73,9 @@ const rightTransition = fieldModule.sampleVentilationField(regions, transitions,
 assert.ok(typeof leftTransition === "number" && typeof rightTransition === "number" && Math.abs(rightTransition - leftTransition) < 7, "connected openings should blend neighboring room metrics");
 assert.equal(fieldModule.sampleVentilationField(regions, transitions, "quality", {x:35,y:5}), null);
 assert.equal(fieldModule.sampleVentilationField(regions, transitions, "quality", {x:25,y:5}), undefined);
+assert.equal(fieldModule.sampleVentilationField([{ id: "zero", points: rectangle(0,0,10,10).points, values: { age_based_ach: 0 } }], [], "age_based_ach", {x:5,y:5}), 0, "a measured zero remains a valid numeric value");
+assert.equal(fieldModule.sampleVentilationField([{ id: "stagnant", points: rectangle(0,0,10,10).points, values: { age_based_ach: null }, states: { age_based_ach: "stagnant" } }], [], "age_based_ach", {x:5,y:5}), 0, "stagnation maps to the zero end of the presentation scale");
+assert.equal(fieldModule.sampleVentilationField([{ id: "unbounded", points: rectangle(0,0,10,10).points, values: { age_based_ach: null }, states: { age_based_ach: "unbounded" } }], [], "age_based_ach", {x:5,y:5}), 10, "unbounded presentation values use the visible scale cap");
 console.log("ventilation payload, missing-data, geometry-mask, and opening-transition checks passed");
 
 // Presentation changes must update uniforms without replacing GPU resources.
