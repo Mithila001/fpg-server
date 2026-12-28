@@ -29,6 +29,12 @@ assert.equal(calculatePlanDimensions({ boundary: redundant }).length, 2);
 const smallRecess = [point(0, 0), point(100, 0), point(100, 60), point(55, 60), point(55, 57), point(45, 57), point(45, 60), point(0, 60)];
 assert.ok(calculatePlanDimensions({ boundary: smallRecess }).every(item => item.category !== "exterior" || item.length >= 5));
 
+const almostOverall = [point(0, 0), point(100, 0), point(100, 60), point(94, 60), point(94, 50), point(0, 50)];
+assert.ok(!calculatePlanDimensions({ boundary: almostOverall }).some(item => item.category === "exterior" && item.axis === "x" && item.length === 94), "an almost-overall edge is not repeated as a detailed span");
+
+const repeatedProjection = [point(0, 0), point(100, 0), point(100, 20), point(60, 20), point(60, 40), point(100, 40), point(100, 60), point(0, 60)];
+assert.equal(calculatePlanDimensions({ boundary: repeatedProjection }).filter(item => item.category === "exterior" && item.axis === "x" && item.length === 40).length, 1, "the same projected exterior span is rendered once");
+
 const diagonal = [point(0, 0), point(100, 0), point(80, 60), point(0, 60)];
 const diagonalMeasures = calculatePlanDimensions({ boundary: diagonal });
 assert.deepEqual(values({ boundary: diagonal }, "overall", "x"), [100]);

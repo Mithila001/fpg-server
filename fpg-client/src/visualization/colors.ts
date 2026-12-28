@@ -23,7 +23,7 @@ export function visualizationColor(name: string, appearance: CanvasAppearance = 
 export const ROOM_LABEL_TEXT = {
   nameFont: "600 100px system-ui, sans-serif",
   compactNameFont: "500 100px system-ui, sans-serif",
-  dimensionFont: "400 77px system-ui, sans-serif",
+  dimensionFont: "400 84px system-ui, sans-serif",
   lineStep: 120,
 } as const;
 
@@ -47,7 +47,7 @@ export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimens
 
 export function drawRoomDimensionLabel(canvas:HTMLCanvasElement,text:string,appearance:CanvasAppearance){
   const context=canvas.getContext("2d");if(!context)return;
-  context.resetTransform();context.clearRect(0,0,canvas.width,canvas.height);context.font="400 60px system-ui, sans-serif";context.textAlign="center";context.textBaseline="middle";context.fillStyle=visualizationColor("dimension",appearance);context.fillText(text,canvas.width/2,canvas.height/2);
+  context.resetTransform();context.clearRect(0,0,canvas.width,canvas.height);context.font=ROOM_LABEL_TEXT.dimensionFont;context.textAlign="center";context.textBaseline="middle";context.fillStyle=visualizationColor("dimension",appearance);context.fillText(text,canvas.width/2,canvas.height/2);
 }
 
 export function applyVisualizationAppearance(root: THREE.Object3D, appearance: CanvasAppearance) {

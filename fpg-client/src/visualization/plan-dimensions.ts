@@ -67,6 +67,10 @@ function roundedKey(axis: "x" | "y", a: Point, b: Point) {
   return `${axis}:${snap(first[coordinate])}:${snap(first[along])}:${snap(second[along])}`;
 }
 
+function almostOverall(length: number, extent: number) {
+  return extent > 0 && extent - length <= Math.max(MIN_DETAIL_LENGTH, extent * .1);
+}
+
 function exteriorDimensions(boundary: Point[], minX: number, maxX: number, minY: number, maxY: number): PlanDimension[] {
   const xCoordinates = new Set(boundary.map(point => Math.round(point.x / COORDINATE_TOLERANCE)));
   const yCoordinates = new Set(boundary.map(point => Math.round(point.y / COORDINATE_TOLERANCE)));
@@ -82,7 +86,7 @@ function exteriorDimensions(boundary: Point[], minX: number, maxX: number, minY:
     const length = axis === "x" ? dx : dy;
     if (length < MIN_DETAIL_LENGTH) continue;
     const axisExtent = axis === "x" ? maxX - minX : maxY - minY;
-    if (near(length, axisExtent)) continue;
+    if (almostOverall(length, axisExtent)) continue;
     const key = roundedKey(axis, a, b);
     const low = axis === "x" ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
     const high = axis === "x" ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
@@ -105,7 +109,7 @@ function exteriorDimensions(boundary: Point[], minX: number, maxX: number, minY:
       if (intervals.some(existing => {
         const otherLow = axis === "x" ? existing.start.x : existing.start.y;
         const otherHigh = axis === "x" ? existing.end.x : existing.end.y;
-        return low < otherHigh - COORDINATE_TOLERANCE && high > otherLow + COORDINATE_TOLERANCE;
+        return near(low, otherLow) && near(high, otherHigh);
       })) continue;
       intervals.push(item);
       if (intervals.length === MAX_DETAILS_PER_AXIS) break;

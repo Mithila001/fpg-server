@@ -100,6 +100,10 @@ export class PlanViewport {
   private readonly readabilityTop = new THREE.Vector3();
   private readonly readabilityBottom = new THREE.Vector3();
   private readonly readabilityA = new THREE.Vector3();
+  private readonly readabilityCorner = new THREE.Vector3();
+  private readonly readabilityCorner2 = new THREE.Vector3();
+  private readonly readabilityCorner3 = new THREE.Vector3();
+  private readonly readabilityCorner4 = new THREE.Vector3();
   private readonly readabilityB = new THREE.Vector3();
   private readonly annotationReadability = new WeakMap<THREE.Object3D,boolean>();
   private callbacks: { selectVertex: (index: number) => void; moveVertex: (index: number, point: Point) => void; edge: (index: number | null, commit: boolean) => void } | null = null;
@@ -217,6 +221,7 @@ export class PlanViewport {
   };
   private renderScene() {
     this.updateRoomReadability();
+    this.updateExteriorReadability();
     this.updateCameraDepthRange();
     this.trafficHeatmap.updatePresentation(this.camera, this.presentation);
     this.ventilationHeatmap.setPresentation(this.presentation, Math.max(.22, this.settings.wallHeight * this.planPresentationProgress()), this.camera);
@@ -295,7 +300,7 @@ export class PlanViewport {
       presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, showFloorDimensions, this.planPresentationProgress(), this.settings.appearance);
       if(this.model.overallDimensions)this.model.overallDimensions.visible=showFloorDimensions;
       if(this.model.detailedDimensions)this.model.detailedDimensions.visible=showFloorDimensions;
-      for(const [id,visual] of this.model.roomDimensionVisuals??[]){const selected=showFloorDimensions&&id===this.selectedDimensionRoomId;if(visual.detailed)visual.detailed.visible=selected;if(visual.outline)visual.outline.visible=selected;}
+      for(const [id,visual] of this.model.roomDimensionVisuals??[]){const selected=showFloorDimensions&&id===this.selectedDimensionRoomId;if(visual.defaultDimensions)visual.defaultDimensions.visible=showFloorDimensions;if(visual.detailed)visual.detailed.visible=selected;if(visual.outline)visual.outline.visible=selected;}
     }
     const showEnvelope = this.workspace === "floor" && (!this.model || this.provisional);
     if (this.envelope) { this.envelope.visible = showEnvelope; if(this.envelopeDimensions)this.envelopeDimensions.visible=showEnvelope&&this.settings.dimensions; this.envelope.traverse(object=>{ if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.search?.group.visible ? .08 : this.model ? .12 : .32; }); }
@@ -480,7 +485,7 @@ export class PlanViewport {
     if(this.workspace==="floor"&&this.model&&!this.provisional&&this.model.overallDimensions){
       this.model.root.updateWorldMatrix(true,true);
       const bounds=new THREE.Box3().setFromObject(this.model.root);
-      if(!bounds.isEmpty())xs.push(bounds.min.x,bounds.max.x),ys.push(-bounds.min.z,-bounds.max.z);
+      if(!bounds.isEmpty()){xs.push(bounds.min.x,bounds.max.x);ys.push(-bounds.min.z,-bounds.max.z);}
     }
     if(this.search?.group.userData.active){const short=Math.min(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));xs.push(Math.min(...xs)-short*.52);}
     this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,-(Math.min(...ys)+Math.max(...ys))/2);
@@ -515,8 +520,10 @@ export class PlanViewport {
     const visible=previous?pixels>=minimum:pixels>=restore;
     this.annotationReadability.set(object,visible);return visible;
   }
-  private projectedGlyphHeight(mesh:THREE.Mesh, localHeight:number){
+  private projectedGlyphHeight(mesh:THREE.Mesh){
     mesh.updateWorldMatrix(true,false);
+    const height=(mesh.geometry as THREE.PlaneGeometry).parameters.height, ratio=mesh.userData.glyphRatio as number|undefined;
+    const localHeight=height*(ratio??.72);
     mesh.localToWorld(this.readabilityTop.set(0,localHeight/2,0)).project(this.camera);
     mesh.localToWorld(this.readabilityBottom.set(0,-localHeight/2,0)).project(this.camera);
     return Math.abs(this.readabilityTop.y-this.readabilityBottom.y)*this.height/2;
@@ -526,30 +533,66 @@ export class PlanViewport {
     for(const [id,visual] of model.roomDimensionVisuals??[]){
       const room=model.roomVisuals.get(id);
       if(room?.label){
-        const info=room.label.userData.roomLabel as {height?:number;glyphHeight?:number}|undefined;
-        const height=info?.glyphHeight??(info?.height??1)*.72;
-        room.label.visible=this.settings.labels&&this.readable(room.label,this.projectedGlyphHeight(room.label,height),10,12);
+        room.label.visible=this.settings.labels&&this.readable(room.label,this.projectedGlyphHeight(room.label),8,10);
       }
-      if(visual.defaultLabel){
-        const info=visual.defaultLabel.userData.roomLabel as {height?:number;glyphHeight?:number}|undefined;
-        const height=info?.glyphHeight??(info?.height??1)*.72;
-        const data=this.roomMeasurements.get(id),hiddenByDetailed=id===this.selectedDimensionRoomId&&data?.shape==="rectangular";
-        visual.defaultLabel.visible=this.settings.dimensions&&!hiddenByDetailed&&this.readable(visual.defaultLabel,this.projectedGlyphHeight(visual.defaultLabel,height),9,11);
-      }
-      if(id!==this.selectedDimensionRoomId||!visual.detailed)continue;
-      for(const measurement of visual.detailed.children){
+      const dimensionGroups=[...(visual.defaultDimensions?[visual.defaultDimensions]:[]),...(id===this.selectedDimensionRoomId&&visual.detailed?[visual.detailed]:[])];
+      const visibleAxes=new Set<string>();
+      for(const group of dimensionGroups)for(const measurement of group.children){
         const endpoints=measurement.userData.dimensionEndpoints as [number[],number[]]|undefined;
         if(!endpoints)continue;
         this.readabilityA.set(endpoints[0][0],endpoints[0][1],endpoints[0][2]);
         this.readabilityB.set(endpoints[1][0],endpoints[1][1],endpoints[1][2]);
         model.root.localToWorld(this.readabilityA).project(this.camera);model.root.localToWorld(this.readabilityB).project(this.camera);
         const pixels=Math.hypot((this.readabilityA.x-this.readabilityB.x)*this.width/2,(this.readabilityA.y-this.readabilityB.y)*this.height/2);
-        measurement.visible=this.readable(measurement,pixels,35,37);
+        const lineReadable=this.readable(measurement,pixels,30,35);
+        let valueReadable=false;
         for(const child of measurement.children)if(child instanceof THREE.Mesh&&child.userData.dimensionGlyphHeight){
-          const label=child, glyph=label.userData.dimensionGlyphHeight as number;
-          label.visible=measurement.visible&&this.readable(label,this.projectedGlyphHeight(label,glyph),9,11);
+          valueReadable=this.readable(child,this.projectedGlyphHeight(child),8,10);
         }
+        measurement.visible=lineReadable&&valueReadable;
+        if(measurement.visible)visibleAxes.add(String(measurement.userData.axis));
+        for(const child of measurement.children)if(child instanceof THREE.Mesh&&child.userData.dimensionGlyphHeight)child.visible=measurement.visible;
       }
+      if(visual.defaultLabel){
+        const pixels=this.projectedGlyphHeight(visual.defaultLabel),available=visibleAxes.has("x")&&visibleAxes.has("y");
+        visual.defaultLabel.visible=this.settings.dimensions&&(!available||!this.readable(visual.defaultLabel,pixels,7,9));
+      }
+    }
+  }
+  private updateExteriorReadability(){
+    const model=this.model;if(!model||this.provisional||this.workspace!=="floor")return;
+    const bounds:{left:number;right:number;top:number;bottom:number}[]=[];
+    const measureBounds=(mesh:THREE.Mesh)=>{
+      const geometry=mesh.geometry as THREE.PlaneGeometry,halfWidth=geometry.parameters.width/2,halfHeight=geometry.parameters.height/2;
+      const c1=mesh.localToWorld(this.readabilityCorner.set(-halfWidth,-halfHeight,0)).project(this.camera);
+      const c2=mesh.localToWorld(this.readabilityCorner2.set(halfWidth,-halfHeight,0)).project(this.camera);
+      const c3=mesh.localToWorld(this.readabilityCorner3.set(halfWidth,halfHeight,0)).project(this.camera);
+      const c4=mesh.localToWorld(this.readabilityCorner4.set(-halfWidth,halfHeight,0)).project(this.camera);
+      const x1=(c1.x+1)*this.width/2,x2=(c2.x+1)*this.width/2,x3=(c3.x+1)*this.width/2,x4=(c4.x+1)*this.width/2;
+      const y1=(1-c1.y)*this.height/2,y2=(1-c2.y)*this.height/2,y3=(1-c3.y)*this.height/2,y4=(1-c4.y)*this.height/2;
+      return {left:Math.min(x1,x2,x3,x4),right:Math.max(x1,x2,x3,x4),top:Math.min(y1,y2,y3,y4),bottom:Math.max(y1,y2,y3,y4)};
+    };
+    const isReadable=(group:THREE.Object3D)=>{
+      const label=group.children.find((item):item is THREE.Mesh=>item instanceof THREE.Mesh&&item.userData.dimensionText);
+      const endpoints=group.userData.dimensionEndpoints as [number[],number[]]|undefined;
+      if(!label||!endpoints)return false;
+      model.root.updateWorldMatrix(true,false);
+      this.readabilityA.set(endpoints[0][0],endpoints[0][1],endpoints[0][2]);this.readabilityB.set(endpoints[1][0],endpoints[1][1],endpoints[1][2]);
+      model.root.localToWorld(this.readabilityA).project(this.camera);model.root.localToWorld(this.readabilityB).project(this.camera);
+      const linePixels=Math.hypot((this.readabilityA.x-this.readabilityB.x)*this.width/2,(this.readabilityA.y-this.readabilityB.y)*this.height/2);
+      return this.readable(group,linePixels,30,35)&&this.readable(label,this.projectedGlyphHeight(label),8,10);
+    };
+    for(const group of model.overallDimensions?.children??[]){
+      group.visible=isReadable(group);
+      if(group.visible){const label=group.children.find((item):item is THREE.Mesh=>item instanceof THREE.Mesh&&item.userData.dimensionText);if(label)bounds.push(measureBounds(label));}
+    }
+    const groups=(model.detailedDimensions?.children??[]).slice().sort((a,b)=>Number(b.userData.priority??0)-Number(a.userData.priority??0));
+    for(const group of groups){
+      const label=group.children.find((item):item is THREE.Mesh=>item instanceof THREE.Mesh&&item.userData.dimensionText);
+      if(!label)continue;
+      const readable=isReadable(group),box=measureBounds(label),overlap=bounds.some(other=>box.left<other.right+3&&box.right>other.left-3&&box.top<other.bottom+3&&box.bottom>other.top-3);
+      group.visible=readable&&!overlap;
+      if(group.visible)bounds.push(box);
     }
   }
   private selectRoomAt(event:PointerEvent){
@@ -570,7 +613,12 @@ export class PlanViewport {
     }
     if(this.selectedDimensionRoomId){
       const room=this.plan.rooms.find(item=>item.id===this.selectedDimensionRoomId), roomVisual=model.roomVisuals.get(this.selectedDimensionRoomId), data=this.roomMeasurements.get(this.selectedDimensionRoomId), visual=model.roomDimensionVisuals?.get(this.selectedDimensionRoomId);
-      if(room&&roomVisual&&data&&visual&&!visual.detailed){Object.assign(visual,buildRoomDimensionVisual(room,data,this.settings.appearance,roomVisual.label));if(visual.detailed)model.root.add(visual.detailed);if(visual.outline)model.root.add(visual.outline);this.cachedRoomDimensionRoomId=this.selectedDimensionRoomId;}
+      if(room&&roomVisual&&data&&visual&&!visual.detailed){
+        const defaultIds=new Set(visual.defaultDimensions?.children.map(item=>item.userData.measurementId as string)??[]);
+        const additional={...data,measurements:data.measurements.filter(item=>!defaultIds.has(item.id))};
+        Object.assign(visual,buildRoomDimensionVisual(room,additional,this.settings.appearance,roomVisual.label));
+        if(visual.detailed)model.root.add(visual.detailed);if(visual.outline)model.root.add(visual.outline);this.cachedRoomDimensionRoomId=this.selectedDimensionRoomId;
+      }
     }
     this.applyVisibility();this.render();
   }
@@ -678,7 +726,7 @@ export class PlanViewport {
     }
     if(window.matchMedia("(prefers-reduced-motion: reduce)").matches){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=generation.jobId;this.modelRun=generation.run;this.modelFinal=!!plan&&generation.final;this.provisional=!!plan&&provisional;
-      if(plan){this.plan=plan;this.roomMeasurements=generation.final&&!provisional?roomMeasurements(plan):new Map();this.model=buildPlan(plan,provisional,this.settings.appearance,this.roomMeasurements.size?this.roomMeasurements:undefined);this.setPlanTransform(this.model,placement??null);if(generation.final&&!provisional)prepareExteriorDimensions(this.model,plan,this.settings.appearance);this.scene.add(this.model.root);}
+      if(plan){this.plan=plan;this.roomMeasurements=generation.final&&!provisional?roomMeasurements(plan):new Map();this.model=buildPlan(plan,provisional,this.settings.appearance,generation.final&&!provisional?this.roomMeasurements:undefined);this.setPlanTransform(this.model,placement??null);if(generation.final&&!provisional)prepareExteriorDimensions(this.model,plan,this.settings.appearance);this.scene.add(this.model.root);}
       this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();if(generation.final&&!provisional)this.frameContent();else this.render();return;
     }
     if(!plan){
@@ -687,7 +735,7 @@ export class PlanViewport {
       this.applyVisibility();this.syncAnalyticalOverlays();this.render();return;
     }
     this.roomMeasurements=generation.final&&!provisional?roomMeasurements(plan):new Map();
-    const next=buildPlan(plan,provisional,this.settings.appearance,this.roomMeasurements.size?this.roomMeasurements:undefined);this.setPlanTransform(next,placement??null);if(generation.final&&!provisional)prepareExteriorDimensions(next,plan,this.settings.appearance);
+    const next=buildPlan(plan,provisional,this.settings.appearance,generation.final&&!provisional?this.roomMeasurements:undefined);this.setPlanTransform(next,placement??null);if(generation.final&&!provisional)prepareExteriorDimensions(next,plan,this.settings.appearance);
     if(generation.selected&&!generation.final)next.outlines.visible=false;
     const sameRun=!!this.model&&sameIdentity&&!generation.selected&&this.provisional===provisional;
     const openingsMatch=!!this.plan&&JSON.stringify(this.plan.openings)===JSON.stringify(plan.openings);
