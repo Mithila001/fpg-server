@@ -7,8 +7,12 @@ const bundle = await build({
   stdin: { contents: 'export { buildPlan, buildDimensions, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { buildEnvelope } from "./src/generation/envelope-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
 });
-globalThis.document = { documentElement: {}, createElement: () => ({ getContext: () => ({ fillText() {}, clearRect() {}, measureText(text) { return { width: text.length * 55 }; } }) }) };
-globalThis.HTMLCanvasElement = class {};
+globalThis.HTMLCanvasElement = class {
+  getContext() {
+    return { fillText() {}, clearRect() {}, resetTransform() {}, scale() {}, measureText(text) { return { width: text.length * 55 }; } };
+  }
+};
+globalThis.document = { documentElement: {}, createElement: () => new HTMLCanvasElement() };
 globalThis.getComputedStyle = () => ({ getPropertyValue: name => name.startsWith("--viz-dark-") ? "#303030" : "#808080" });
 const { buildPlan, buildDimensions, buildEnvelope, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
 const sharedDimensions=buildDimensions({minX:0,maxX:100,minY:0,maxY:150});
@@ -71,7 +75,20 @@ const wallRay = new Raycaster(new Vector3(45, 100, -10), new Vector3(0, -1, 0));
 const wallHits = wallRay.intersectObjects(model.walls.children);
 assert.ok(wallHits.length, "the interior wall must face the overhead camera");
 assert.ok(wallHits[0].point.y > 0, "the interior wall must be in front of the floor surface");
-assert.equal(wallHits[0].object.material[wallHits[0].face.materialIndex].userData.vizColor, "wall-plan");
+assert.equal(wallHits[0].object.material[wallHits[0].face.materialIndex].userData.vizColor, "wall-plan-interior");
+const [exteriorHit] = new Raycaster(new Vector3(5, 100, 0), new Vector3(0, -1, 0)).intersectObjects(model.walls.children);
+const exteriorTop = exteriorHit.object.material[exteriorHit.face.materialIndex];
+assert.equal(exteriorTop.userData.vizColor, "wall-plan-exterior");
+assert.equal(model.apron.children[0].material.userData.vizColor, "apron-plan");
+const labelTexture = firstLabel.material.map;
+applyVisualizationAppearance(model.root, "dark");
+assert.equal(exteriorTop.color.getHexString(), "303030", "dark canvas recolors the existing 2D wall top");
+assert.equal(firstLabel.material.map, labelTexture, "theme retains the existing room text texture");
+const symbolAt = (x,y) => new Raycaster(new Vector3(x, 10, -y), new Vector3(0, -1, 0)).intersectObjects(model.symbols.children)[0]?.object.material.userData.vizColor;
+assert.equal(symbolAt(18, 0), "window-plan-glass");
+assert.equal(symbolAt(18, .77), "window-plan-frame");
+assert.equal(symbolAt(45, 28), "door-plan");
+assert.equal(symbolAt(75, 39), undefined, "a cased passage has no 2D symbol");
 const doorwayRay = new Raycaster(new Vector3(45, 100, -28), new Vector3(0, -1, 0));
 assert.equal(doorwayRay.intersectObjects(model.walls.children).length, 0, "the doorway must remain open in plan view");
 presentPlan(model, "3d", 28, true, true, .25);
@@ -84,6 +101,8 @@ for (const detail of model.details.children.filter(mesh => mesh.visible && mesh.
 }
 presentPlan(model, "3d", 35, true, true);
 assert.equal(model.wallTop.userData.vizColor, "wall-top", "3D restores its wall top material color");
+assert.equal(exteriorTop.userData.vizColor, "wall-top");
+assert.equal(model.apron.children[0].material.userData.vizColor, "apron");
 assert.equal(model.walls.scale.y * model.constructionHeight, 35);
 assert.ok(!model.symbols.visible && model.details.visible && model.dimensions.visible);
 assert.deepEqual(model.labels.children, roomLabels);
@@ -262,7 +281,9 @@ for (const reverse of [false,true]) {
 {
   const walls=[[0,10],[10,20]].map(([a,b],i)=>({id:`w${i}`,kind:"shared",room_ids:[],start:{x:a,y:0},end:{x:b,y:0}}));
   const scene=buildPlan({...sampleFloorPlan,rooms:[],walls,openings:[{id:"window",opening_type:"window",purpose:"window",start:{x:6,y:0},end:{x:14,y:0},connected_room_ids:[]}]});
-  assert.equal(scene.symbols.children.length,6,"only the two real window endpoints have jamb strokes");
+  assert.equal(scene.symbols.children.filter(mesh => mesh.material.userData.vizColor === "window-plan-frame").length, 6,
+    "only the two real window endpoints have jamb strokes");
+  assert.equal(scene.symbols.children.filter(mesh => mesh.material.userData.vizColor === "window-plan-glass").length, 2);
   disposeTree(scene.root);
 }
 // Overlapping compatible windows render their union once.
@@ -270,7 +291,8 @@ for (const reverse of [false,true]) {
   const walls=[{id:"w",kind:"shared",room_ids:[],start:{x:0,y:0},end:{x:20,y:0}}];
   const openings=[[4,12],[8,16]].map(([a,b],i)=>({id:`o${i}`,opening_type:"window",purpose:i ? "ventilation" : "window",start:{x:a,y:0},end:{x:b,y:0},connected_room_ids:[]}));
   const scene=buildPlan({...sampleFloorPlan,rooms:[],walls,openings});
-  assert.ok(scene.symbols.children.length <= 8,"overlapping windows do not duplicate endpoint symbols");
+  assert.ok(scene.symbols.children.filter(mesh => mesh.material.userData.vizColor === "window-plan-frame").length <= 8,
+    "overlapping windows do not duplicate endpoint symbols");
   assert.ok(scene.details.children.filter(mesh=>mesh.material?.userData?.vizColor==="window-glass").length <= 3,"overlapping windows form one non-overlapping pane union");
   disposeTree(scene.root);
 }

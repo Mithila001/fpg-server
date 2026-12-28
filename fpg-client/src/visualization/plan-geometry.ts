@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { FloorPlan, Point, Wall } from "./floor-plan";
 import { openingsOnWall, WALL_THICKNESS } from "./wall-openings";
-import { drawRoomLabel, visualizationColor, type CanvasAppearance } from "./colors";
+import { drawRoomLabel, ROOM_LABEL_TEXT, visualizationColor, type CanvasAppearance } from "./colors";
 import { addWallContact, buildContactShading, groundContact } from "./contact-shading";
 import { buildFloorFinishes } from "./floor-finishes";
 
@@ -66,11 +66,11 @@ function roomLabel(id: string, name: string, dimensions: string, points: Point[]
   for (let i = 1; i < words.length; i++) variants.push([words.slice(0,i).join(" "), words.slice(i).join(" ")]);
   let best: { lines:string[]; dimensions:string; width:number; height:number; scale:number; score:number; x:number; y:number; rotated:boolean } | null = null;
   for (const lines of variants) for (const shownDimensions of dimensions ? [dimensions, ""] : [""]) {
-    context.font = "600 100px system-ui, sans-serif";
+    context.font = ROOM_LABEL_TEXT.nameFont;
     const nameWidth = Math.max(...lines.map(line => context.measureText(line).width));
-    context.font = "500 68px system-ui, sans-serif";
+    context.font = ROOM_LABEL_TEXT.dimensionFont;
     const width = Math.ceil(Math.max(nameWidth, shownDimensions ? context.measureText(shownDimensions).width : 0) + 32);
-    const height = lines.length * 120 + (shownDimensions ? 86 : 0) + 16;
+    const height = lines.length * ROOM_LABEL_TEXT.lineStep + (shownDimensions ? 86 : 0) + 16;
     for (const region of regions) for (const rotated of [false, true]) {
       const scale = Math.min(.034, (rotated ? region.height : region.width) / width, (rotated ? region.width : region.height) / height);
       const score = scale * (rotated ? .92 : 1) * (lines.length > 1 ? .97 : 1) * (dimensions && !shownDimensions ? .9 : 1);
@@ -78,15 +78,18 @@ function roomLabel(id: string, name: string, dimensions: string, points: Point[]
     }
   }
   if (!best || best.scale <= 0) return null;
-  canvas.width = best.width; canvas.height = best.height;
-  drawRoomLabel(canvas, best.lines, best.dimensions, appearance);
+  const textureLimit = 1024;
+  const rasterScale = Math.min(1, textureLimit / Math.max(best.width, best.height));
+  canvas.width = Math.min(textureLimit, Math.ceil(best.width * rasterScale));
+  canvas.height = Math.min(textureLimit, Math.ceil(best.height * rasterScale));
+  drawRoomLabel(canvas, best.lines, best.dimensions, appearance, rasterScale);
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
   mesh.rotation.x = -Math.PI / 2;
   if (best.rotated) mesh.rotation.z = Math.PI / 2;
   mesh.position.set(best.x, .04, -best.y);
   mesh.scale.set(best.width * best.scale, best.height * best.scale, 1);
-  mesh.userData.roomLabel = { id, name, lines:best.lines, dimensions:best.dimensions, width:best.width * best.scale };
+  mesh.userData.roomLabel = { id, name, lines:best.lines, dimensions:best.dimensions, width:best.width * best.scale, rasterScale };
   return mesh;
 }
 function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, bottom: number, top: number, thickness: number, material: THREE.Material | THREE.Material[]) {
@@ -174,23 +177,27 @@ function symbolStroke(group: THREE.Group, start: THREE.Vector3, end: THREE.Vecto
   const stroke = new THREE.Mesh(new THREE.PlaneGeometry(length, width), material);
   stroke.position.set((start.x+end.x)/2, start.y, (start.z+end.z)/2);
   stroke.rotation.set(-Math.PI/2, 0, -Math.atan2(dz, dx)); group.add(stroke);
+  return stroke;
 }
 function addOpeningSymbol(group: THREE.Group, start: THREE.Vector3, end: THREE.Vector3, opening: FloorPlan["openings"][number], appearance: CanvasAppearance, wallThickness = 1.8, showStart = true, showEnd = true) {
-  if (opening.opening_type === "door" && opening.purpose === "cased_opening") return;
+  if (opening.purpose === "cased_opening" || opening.purpose === "open_passage") return;
   if (opening.opening_type !== "door" && opening.opening_type !== "window") return;
   const dx = end.x - start.x, dz = end.z - start.z, length = Math.hypot(dx, dz);
   if (length < 0.001) return;
   const nx = -dz / length, nz = dx / length, half = wallThickness / 2;
   const offset = (point: THREE.Vector3, amount: number) => new THREE.Vector3(point.x + nx * amount, point.y, point.z + nz * amount);
   if (opening.opening_type === "window") {
-    symbolStroke(group, offset(start, -half), offset(end, -half), "window", appearance);
-    symbolStroke(group, offset(start, half), offset(end, half), "window", appearance);
-    if (showStart) symbolStroke(group, offset(start, -half), offset(start, half), "window", appearance);
-    if (showEnd) symbolStroke(group, offset(end, -half), offset(end, half), "window", appearance);
+    const width = .26, rail = half - width / 2;
+    symbolStroke(group, offset(start, -rail), offset(end, -rail), "window-plan-frame", appearance, width);
+    const glazing = symbolStroke(group, start, end, "window-plan-glass", appearance, wallThickness - 2 * width);
+    if (glazing) glazing.renderOrder = -1;
+    symbolStroke(group, offset(start, rail), offset(end, rail), "window-plan-frame", appearance, width);
+    if (showStart) symbolStroke(group, offset(start, -half), offset(start, half), "window-plan-frame", appearance, width);
+    if (showEnd) symbolStroke(group, offset(end, -half), offset(end, half), "window-plan-frame", appearance, width);
   } else {
-    symbolStroke(group, start, end, "door", appearance, .45);
-    if (showStart) symbolStroke(group, offset(start, -half), offset(start, half), "door", appearance, .45);
-    if (showEnd) symbolStroke(group, offset(end, -half), offset(end, half), "door", appearance, .45);
+    symbolStroke(group, start, end, "door-plan", appearance);
+    if (showStart) symbolStroke(group, offset(start, -half), offset(start, half), "door-plan", appearance);
+    if (showEnd) symbolStroke(group, offset(end, -half), offset(end, half), "door-plan", appearance);
   }
 }
 
@@ -336,7 +343,12 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     addOpeningSymbol(symbols, points[0], points[1], opening, appearance);
   }
   const exterior = matteMaterial("wall-exterior"), interior = matteMaterial("wall-interior"), wallTop = matteMaterial("wall-top");
-  wallTop.shadowSide = THREE.DoubleSide;
+  const exteriorTop = matteMaterial("wall-top");
+  wallTop.shadowSide = exteriorTop.shadowSide = THREE.DoubleSide;
+  const presentationMaterials = [
+    { material: wallTop, plan: "wall-plan-interior", model: "wall-top" },
+    { material: exteriorTop, plan: "wall-plan-exterior", model: "wall-top" },
+  ];
   const hiddenJunctionCap = new THREE.MeshBasicMaterial({ transparent:true, opacity:0, depthWrite:false });
   const door = plan.walls.length && plan.openings.some(opening => opening.opening_type === "door" && opening.purpose !== "cased_opening")
     ? new THREE.MeshStandardMaterial({ color: visualizationColor("door",appearance), roughness: .8 }) : null;
@@ -428,7 +440,9 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const footprintWalls = retainedWalls.filter(wall => wall.presentationKind === "exterior").map(wall => ({...wall, start:{...wall.start}, end:{...wall.end}}));
     const slab = apronGeometry(plan.rooms, footprintWalls);
     if (slab) {
-      apron.add(new THREE.Mesh(slab.geometry, matteMaterial("apron")));
+      const material = matteMaterial("apron");
+      apron.add(new THREE.Mesh(slab.geometry, material));
+      presentationMaterials.push({ material, plan: "apron-plan", model: "apron" });
       for (const edge of slab.edges) apronEdges.push(edge);
     }
   }
@@ -436,6 +450,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     const length = distance(wall.start, wall.end); if (length < 0.001) continue;
     const dx = (wall.end.x - wall.start.x) / length, dz = -(wall.end.y - wall.start.y) / length;
     const thickness = thicknessOf(wall), material = wall.presentationKind === "exterior" ? exterior : interior;
+    const topMaterial = wall.presentationKind === "exterior" ? exteriorTop : wallTop;
     // Local +Z is the right-hand side in plan coordinates after the Y-to-Z mapping.
     const adjacent = wall.room_ids.map(id => roomById.get(id)).filter((room): room is FloorPlan["rooms"][number] => !!room);
     const contains = (point: Point, polygon: Point[]) => {
@@ -468,7 +483,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
       const atJunction = (value:number) => joins[index].cuts.some(([from,to]) => Math.abs(value-from)<.001 || Math.abs(value-to)<.001);
       const startCap = atJunction(start) || (start<0 && joins[index].hiddenBefore) ? hiddenJunctionCap : material;
       const endCap = atJunction(end) || (end>length && joins[index].hiddenAfter) ? hiddenJunctionCap : material;
-      const mesh = boxBetween(group,wall,start,end,bottom,top,thickness,[endCap,startCap,wallTop,material,sides[0],sides[1]]);
+      const mesh = boxBetween(group,wall,start,end,bottom,top,thickness,[endCap,startCap,topMaterial,material,sides[0],sides[1]]);
       if (mesh) mesh.castShadow = !provisional;
       if (mesh && bottom === 0 && !provisional) for (const room of adjacent) {
         addWallContact(wallContactVertices, roomVisuals.get(room.id)!.mesh.geometry, wall.start, dx, dz, start, end, thickness/2,
@@ -476,7 +491,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
       }
       if (mesh && intervals.length > 1) {
         (mesh as THREE.Mesh<THREE.BufferGeometry>).geometry = assignFaceIntervals(mesh.geometry,(start+end)/2,intervals,interior,exterior,[[ -Infinity,Infinity ]],{start:startCap,end:endCap});
-        mesh.material = [material,interior,exterior,wallTop,startCap,endCap];
+        mesh.material = [material,interior,exterior,topMaterial,startCap,endCap];
       }
       return mesh;
     };
@@ -635,15 +650,16 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     root.add(floorShadow);
   }
   return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, constructionHeight,
-    wallContact, groundShadow, floorShadow, wallTop, openingTrim, floorFinishes, provisionalSymbols: !plan.walls.length };
+    wallContact, groundShadow, floorShadow, wallTop, presentationMaterials, openingTrim, floorFinishes, provisionalSymbols: !plan.walls.length };
 }
 
 export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3d", height: number, labels: boolean, dimensions: boolean, progress = mode === "2d" ? 0 : 1, appearance: CanvasAppearance = "light") {
   const planView = progress === 0;
-  const topToken = planView ? "wall-plan" : "wall-top";
-  if (model.wallTop.userData.vizColor !== topToken) {
-    model.wallTop.userData.vizColor = topToken;
-    model.wallTop.color.set(visualizationColor(topToken, appearance));
+  for (const { material, plan, model: modelToken } of model.presentationMaterials) {
+    const token = planView ? plan : modelToken;
+    if (material.userData.vizColor === token) continue;
+    material.userData.vizColor = token;
+    material.color.set(visualizationColor(token, appearance));
   }
   const visibleHeight = Math.max(.22, height * progress);
   model.walls.scale.y = visibleHeight / model.constructionHeight;

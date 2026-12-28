@@ -16,26 +16,35 @@ export function visualizationColor(name: string, appearance: CanvasAppearance = 
   return value;
 }
 
-export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimensions: string, appearance: CanvasAppearance) {
+export const ROOM_LABEL_TEXT = {
+  nameFont: "600 100px system-ui, sans-serif",
+  dimensionFont: "500 77px system-ui, sans-serif",
+  lineStep: 120,
+} as const;
+
+export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimensions: string, appearance: CanvasAppearance, rasterScale = 1) {
   const context = canvas.getContext("2d");
   if (!context) return;
+  context.resetTransform();
   context.clearRect(0, 0, canvas.width, canvas.height);
+  context.scale(rasterScale, rasterScale);
+  const center = canvas.width / (2 * rasterScale);
   context.textAlign = "center"; context.textBaseline = "middle";
   context.fillStyle = visualizationColor("room-label", appearance);
-  context.font = "600 100px system-ui, sans-serif";
-  lines.forEach((line, index) => context.fillText(line, canvas.width / 2, 64 + index * 120));
+  context.font = ROOM_LABEL_TEXT.nameFont;
+  lines.forEach((line, index) => context.fillText(line, center, 64 + index * ROOM_LABEL_TEXT.lineStep));
   if (dimensions) {
     context.fillStyle = visualizationColor("room-dimension", appearance);
-    context.font = "500 68px system-ui, sans-serif";
-    context.fillText(dimensions, canvas.width / 2, lines.length * 120 + 48);
+    context.font = ROOM_LABEL_TEXT.dimensionFont;
+    context.fillText(dimensions, center, lines.length * ROOM_LABEL_TEXT.lineStep + 34);
   }
 }
 
 export function applyVisualizationAppearance(root: THREE.Object3D, appearance: CanvasAppearance) {
   root.traverse(object => {
     if (object instanceof THREE.Mesh && object.userData.roomLabel && object.material instanceof THREE.MeshBasicMaterial && object.material.map?.image instanceof HTMLCanvasElement) {
-      const { lines, dimensions } = object.userData.roomLabel as { lines: string[]; dimensions: string };
-      drawRoomLabel(object.material.map.image, lines, dimensions, appearance);
+      const { lines, dimensions, rasterScale } = object.userData.roomLabel as { lines: string[]; dimensions: string; rasterScale: number };
+      drawRoomLabel(object.material.map.image, lines, dimensions, appearance, rasterScale);
       object.material.map.needsUpdate = true;
     }
     if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Sprite) {
