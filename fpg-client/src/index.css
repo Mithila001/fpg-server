@@ -101,6 +101,7 @@
   --viz-foundation-side: #929DA8;
   --viz-foundation-top: #BCC5CD;
   --viz-contact-shadow: #26374A;
+  --viz-contact-shadow-neutral: #363636;
   --viz-wall-exterior: #465468;
   --viz-wall-interior: #C5CBD0;
   --viz-wall-top: #A1ABB5;
@@ -180,6 +181,7 @@
   --viz-dark-foundation-side: #576471;
   --viz-dark-foundation-top: #8B969F;
   --viz-dark-contact-shadow: #101821;
+  --viz-dark-contact-shadow-neutral: #181818;
   --viz-dark-wall-exterior: #71849B;
   --viz-dark-wall-interior: #AAB6C4;
   --viz-dark-wall-top: #BBC5D0;

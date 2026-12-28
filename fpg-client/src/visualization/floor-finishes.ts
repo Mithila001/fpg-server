@@ -9,6 +9,8 @@ const finishes = {
   plank: [4, 12], // Two 0.20 m courses with staggered 1.20 m joints.
 } as const;
 
+export const FLOOR_FINISH_OPACITY = .085;
+
 export function buildFloorFinishes(rooms: Iterable<{ type: string; mesh: THREE.Mesh }>, appearance: CanvasAppearance) {
   const batches = new Map<keyof typeof finishes, THREE.BufferGeometry[]>();
   for (const room of rooms) {
@@ -47,7 +49,7 @@ export function buildFloorFinishes(rooms: Iterable<{ type: string; mesh: THREE.M
     map.needsUpdate = true;
 
     const material = new THREE.MeshBasicMaterial({ color: visualizationColor("floor-seam", appearance), map,
-      opacity: .085, transparent: true, depthWrite: false });
+      opacity: FLOOR_FINISH_OPACITY, transparent: true, depthWrite: false });
     material.userData.vizColor = "floor-seam";
     const mesh = new THREE.Mesh(geometry, material);
     mesh.rotation.x = -Math.PI / 2;

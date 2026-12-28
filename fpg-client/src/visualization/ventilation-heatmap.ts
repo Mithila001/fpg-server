@@ -245,6 +245,7 @@ export class VentilationHeatmapOverlay {
         viewDirection: { value: new THREE.Vector3() }, localEye: { value: new THREE.Vector3() }, opacity: { value: opacity }, progress: { value: 0 }, height: { value: 0 },
       } });
       this.mesh = new THREE.Mesh(geometry, material); this.mesh.name = "ventilation-field";
+      this.mesh.renderOrder = -1; // Above floor shading and below routes and labels, like traffic.
       this.group.add(this.mesh); this.key = key;
     } else if (this.mesh) this.mesh.material.uniforms.opacity.value = opacity;
     this.render();

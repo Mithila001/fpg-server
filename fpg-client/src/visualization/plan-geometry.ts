@@ -8,6 +8,7 @@ import { buildFloorFinishes } from "./floor-finishes";
 
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, -p.y);
 const APRON = { width: 6, top: -.5, bottom: -1.5 };
+export const FLOOR_SHADOW_OPACITY = .25;
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
 
@@ -640,7 +641,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   if (groundShadow) root.add(groundShadow);
   const shadowGeometry = !provisional && roomVisuals.size && retainedWalls.length
     ? mergeGeometries([...roomVisuals.values()].map(room => room.mesh.geometry)) : null;
-  const floorShadow = shadowGeometry ? new THREE.Mesh(shadowGeometry, new THREE.ShadowMaterial({ opacity: .25, depthWrite: false })) : null;
+  const floorShadow = shadowGeometry ? new THREE.Mesh(shadowGeometry, new THREE.ShadowMaterial({ opacity: FLOOR_SHADOW_OPACITY, depthWrite: false })) : null;
   if (floorShadow) {
     floorShadow.rotation.x = -Math.PI / 2;
     floorShadow.position.y = .006;

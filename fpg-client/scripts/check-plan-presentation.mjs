@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
-import { Box3, Raycaster, Vector3 } from "three";
+import { Box3, DirectionalLight, Raycaster, Vector3 } from "three";
 
 const bundle = await build({
-  stdin: { contents: 'export { buildPlan, buildDimensions, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { buildEnvelope } from "./src/generation/envelope-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
+  stdin: { contents: 'export { buildPlan, buildDimensions, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { PlanViewport } from "./src/visualization/plan-viewport.ts"; export { buildEnvelope } from "./src/generation/envelope-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
 });
 globalThis.HTMLCanvasElement = class {
@@ -14,7 +14,7 @@ globalThis.HTMLCanvasElement = class {
 };
 globalThis.document = { documentElement: {}, createElement: () => new HTMLCanvasElement() };
 globalThis.getComputedStyle = () => ({ getPropertyValue: name => name.startsWith("--viz-dark-") ? "#303030" : "#808080" });
-const { buildPlan, buildDimensions, buildEnvelope, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+const { buildPlan, buildDimensions, buildEnvelope, PlanViewport, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
 const sharedDimensions=buildDimensions({minX:0,maxX:100,minY:0,maxY:150});
 assert.equal(sharedDimensions.children.length,8,"shared dimensions contain two measurement lines, four endpoint ticks and two labels");
 assert.deepEqual(sharedDimensions.children.filter(child=>child.userData.vizLabel==="dimension").map(child=>child.userData.vizText),["10.0 m","15.0 m"]);
@@ -24,6 +24,48 @@ assert.deepEqual(envelope.dimensions.children.filter(child=>child.userData.vizLa
 assert.equal(envelope.dimensions.children[0].geometry.getAttribute("position").getZ(0),5,"envelope width line sits below the boundary in the default front-bottom view");
 assert.ok(envelope.dimensions.children.filter(child=>child.userData.vizLabel==="dimension").every(label=>label.material.map.image.width<=1024&&label.material.map.image.height<=1024),"dimension textures stay within the bounded texture size");
 const model = buildPlan(sampleFloorPlan);
+{
+  // Exercise the viewport's presentation methods on the shared model without a WebGL context.
+  const viewport = Object.assign(Object.create(PlanViewport.prototype), {
+    model, workspace: "floor", provisional: false, presentation: 1, planTransition: null, transitionFrame: null,
+    settings: { mode: "3d", wallHeight: 3, appearance: "dark" },
+    keyLight: new DirectionalLight(), shadowDirection: new Vector3(1, 2, 1).normalize(),
+    renderer: { shadowMap: {} }, shadowModel: null, shadowUpdates: 0,
+    trafficHeatmap: { group: { visible: false } }, ventilationHeatmap: { group: { visible: false } },
+    walkingRoutes: { group: { visible: true } },
+  });
+  viewport.applyArchitecturalEffects();
+  const contact = model.wallContact.material.opacity, ground = model.groundShadow.material.opacity;
+  const room = model.roomVisuals.values().next().value.mesh.material.color;
+  applyVisualizationAppearance(model.root, "dark");
+  const roomBase = room.clone();
+  viewport.setAnalyticalRoomStyle(false, true);
+  for (const [traffic, ventilation, shadow, wall, finish] of [
+    [false, false, .25, 1, .085],
+    [true, false, .1875, .85, .06375],
+    [true, true, .15, .75, .051],
+    [false, false, .25, 1, .085],
+  ]) {
+    viewport.trafficHeatmap.group.visible = traffic;
+    viewport.ventilationHeatmap.group.visible = ventilation;
+    viewport.setAnalyticalRoomStyle(traffic || ventilation);
+    viewport.applyArchitecturalEffects();
+    viewport.updateFloorShadow();
+    assert.ok(model.floorFinishes.visible && model.wallContact.visible && model.floorShadow.visible && viewport.keyLight.castShadow);
+    assert.equal(model.floorShadow.material.opacity, shadow);
+    assert.equal(model.wallContact.material.opacity, contact * wall);
+    assert.equal(model.groundShadow.material.opacity, ground);
+    assert.ok(model.floorFinishes.children.every(mesh => Math.abs(mesh.material.opacity - finish) < 1e-12));
+    assert.equal(viewport.shadowUpdates, 1, "analytical presentation reuses the shadow map");
+  }
+  assert.ok(room.equals(roomBase), "turning off analytical presentation restores the current theme's room color");
+  viewport.settings.mode = "2d";
+  viewport.presentation = 0;
+  viewport.applyArchitecturalEffects();
+  viewport.updateFloorShadow();
+  assert.ok(!model.floorFinishes.visible && !model.wallContact.visible && !model.floorShadow.visible && !viewport.keyLight.castShadow);
+  applyVisualizationAppearance(model.root, "light");
+}
 assert.ok(model.foundation.children.length > 0, "foundation is part of the shared model");
 assert.ok(model.wallContact && model.groundShadow && model.wallContact.material.map === model.groundShadow.material.map, "contact meshes share one gradient");
 const contactAt = (mesh, x, y) => new Raycaster(new Vector3(x, 1, -y), new Vector3(0, -1, 0)).intersectObject(mesh)[0];

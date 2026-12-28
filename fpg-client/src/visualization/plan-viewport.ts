@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { FloorPlan } from "./floor-plan";
-import { buildPlan, disposeTree, presentPlan, type RoomVisual } from "./plan-geometry";
+import { buildPlan, disposeTree, FLOOR_SHADOW_OPACITY, presentPlan, type RoomVisual } from "./plan-geometry";
 import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
 import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
 import { applyVisualizationAppearance, visualizationColor, type CanvasAppearance } from "./colors";
 import { CONTACT_OPACITY } from "./contact-shading";
+import { FLOOR_FINISH_OPACITY } from "./floor-finishes";
 import { SearchVisualization, type SearchPresentation } from "../generation/search-visualization";
 import { alignCompatibleBoundary } from "./provisional-boundaries";
 import type { TrafficVisualization, VentilationVisualization } from "../generation/analytics-types";
@@ -21,6 +22,11 @@ import type { VentilationFieldRegion, VentilationMetric, VentilationTransition }
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
 export interface AnalyticalPresentation { traffic: TrafficVisualization | null; walkingRoutes: boolean; heatmap: boolean; ventilation: { regions: VentilationFieldRegion[]; transitions: VentilationTransition[]; metric: VentilationMetric; opacity: number; visible: boolean; visualization: VentilationVisualization; direction: string | null; airflow: boolean; wind: boolean; selectedRoom: string | null } | null }
 interface GenerationPlanContext {jobId:string;run:number|null;stage:string|null;selected:boolean;final:boolean}
+const ARCHITECTURAL_STRENGTH = {
+  normal: { shadow: 1, contact: 1, finish: 1 },
+  traffic: { shadow: .75, contact: .85, finish: .75 },
+  ventilation: { shadow: .6, contact: .75, finish: .6 },
+} as const;
 type PlanModel=ReturnType<typeof buildPlan>;
 interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];labelFrom:THREE.Vector3|null;labelTo:THREE.Vector3|null;labelTarget:THREE.Mesh|null;accent:THREE.Color;normal:THREE.Color;changed:boolean}
 type PlanTransition={kind:"reveal";model:PlanModel;plan:FloorPlan;start:number;duration:number}|{kind:"morph";old:PlanModel;next:PlanModel;plan:FloorPlan;rooms:RoomMorph[];start:number;duration:number}|{kind:"crossfade";old:PlanModel|null;next:PlanModel|null;plan:FloorPlan|null;oldOpacity:number;start:number;duration:number}|{kind:"final";old:PlanModel|null;model:PlanModel;plan:FloorPlan;oldOpacity:number;start:number|null;duration:number};
@@ -209,7 +215,7 @@ export class PlanViewport {
     const model = this.model, floor = model?.floorShadow;
     const eligible = !!floor && this.workspace === "floor" && !this.provisional
       && this.settings.mode === "3d" && this.presentation === 1 && !this.planTransition && this.transitionFrame === null
-      && this.shadowSettleTimer === undefined && !this.trafficHeatmap.group.visible && !this.ventilationHeatmap.group.visible;
+      && this.shadowSettleTimer === undefined;
     this.keyLight.castShadow = eligible;
     if (!model || !floor) return;
     floor.visible = eligible;
@@ -278,25 +284,38 @@ export class PlanViewport {
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
     this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap && !this.analyticalPresentation?.ventilation?.visible);
     this.ventilationHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.visible);
-    this.applyContactVisibility();
+    this.applyArchitecturalEffects();
     const directional = !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.direction;
     this.ventilationAirflow.group.visible = directional && !!this.analyticalPresentation?.ventilation?.airflow;
     this.ventilationWind.group.visible = directional && !!this.analyticalPresentation?.ventilation?.wind && this.ventilationWind.hasIndicator;
     this.roomSelection.visible = !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.selectedRoom;
     this.grid.visible = this.settings.grid;
   }
-  private applyContactVisibility() {
+  private applyArchitecturalEffects() {
     if (!this.model) return;
-    const { wallContact, groundShadow, floorFinishes } = this.model;
+    const { wallContact, groundShadow, floorFinishes, floorShadow } = this.model;
     const show = this.model.root.visible && !this.provisional && this.settings.mode === "3d";
-    const heatmap = this.trafficHeatmap.group.visible || this.ventilationHeatmap.group.visible;
-    if (floorFinishes) floorFinishes.visible = show && this.presentation > 0 && !heatmap;
+    const mode = this.ventilationHeatmap.group.visible ? "ventilation" : this.trafficHeatmap.group.visible ? "traffic" : "normal";
+    const strength = ARCHITECTURAL_STRENGTH[mode];
+    if (floorShadow) floorShadow.material.opacity = FLOOR_SHADOW_OPACITY * strength.shadow;
+    if (floorFinishes) {
+      floorFinishes.visible = show && this.presentation > 0;
+      for (const mesh of floorFinishes.children) {
+        if (mesh instanceof THREE.Mesh) mesh.material.opacity = FLOOR_FINISH_OPACITY * strength.finish;
+      }
+    }
     const opacity = CONTACT_OPACITY[this.settings.appearance];
     if (wallContact) {
       const progress = this.planPresentationProgress();
       const height = progress * this.settings.wallHeight;
-      wallContact.material.opacity = opacity.walls * progress * THREE.MathUtils.smoothstep(height, .22, 5);
-      wallContact.visible = show && wallContact.material.opacity > 0 && !heatmap;
+      const material = wallContact.material;
+      const token = mode === "normal" ? "contact-shadow" : "contact-shadow-neutral";
+      if (material.userData.vizColor !== token) {
+        material.userData.vizColor = token;
+        material.color.set(visualizationColor(token, this.settings.appearance));
+      }
+      material.opacity = opacity.walls * progress * THREE.MathUtils.smoothstep(height, .22, 5) * strength.contact;
+      wallContact.visible = show && material.opacity > 0;
     }
     if (groundShadow) {
       const transition = this.planTransition;
@@ -376,7 +395,7 @@ export class PlanViewport {
     const ventilationVisible=!!ventilation?.visible&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition;
     this.ventilationHeatmap.setVisible(ventilationVisible);
     this.trafficHeatmap.setVisible(!!heatmap&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition&&!!this.analyticalPresentation?.heatmap&&!ventilationVisible);
-    this.applyContactVisibility();
+    this.applyArchitecturalEffects();
     this.setAnalyticalRoomStyle(this.workspace==="floor"&&!this.planTransition&&(!!this.analyticalPresentation?.walkingRoutes || (!!this.analyticalPresentation?.heatmap&&!ventilationVisible) || ventilationVisible));
     this.render();
   }
