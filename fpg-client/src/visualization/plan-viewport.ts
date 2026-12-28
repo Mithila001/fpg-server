@@ -34,6 +34,12 @@ export class PlanViewport {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
+  private keyLight = new THREE.DirectionalLight(visualizationColor("light-key"), 1.6);
+  private shadowDirection = new THREE.Vector3(-.6, Math.sqrt(3), -.8).normalize();
+  private shadowModel: string | null = null;
+  private shadowHeight = 0;
+  private shadowUpdates = 0;
+  private shadowSettleTimer: number | undefined;
   private rendererId = THREE.MathUtils.generateUUID();
   private camera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
   private controls: OrbitControls;
@@ -92,9 +98,20 @@ export class PlanViewport {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.localClippingEnabled = true;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.domElement.addEventListener("webglcontextrestored", this.invalidateShadow);
     container.appendChild(this.renderer.domElement);
     this.scene.add(new THREE.HemisphereLight(visualizationColor("light-key"), visualizationColor("light-fill"), 1.3));
-    const light = new THREE.DirectionalLight(visualizationColor("light-key"), 1.6); light.position.set(-60, 140, -80); this.scene.add(light);
+    this.keyLight.position.copy(this.shadowDirection).multiplyScalar(160);
+    const shadow = this.keyLight.shadow;
+    shadow.mapSize.set(1024, 1024);
+    shadow.autoUpdate = false;
+    shadow.bias = -.00015;
+    shadow.normalBias = .04;
+    shadow.radius = 2;
+    this.scene.add(this.keyLight, this.keyLight.target);
     this.grid = new THREE.GridHelper(400, 40, visualizationColor("grid-major",settings.appearance), visualizationColor("grid-minor",settings.appearance)); this.grid.position.y = -0.15; this.scene.add(this.grid);
     this.walkingRoutes = new WalkingRouteOverlay(this.render);
     this.walkingRoutes.setAppearance(settings.appearance);
@@ -180,8 +197,52 @@ export class PlanViewport {
     const now = performance.now() / 1000, reducedMotion = this.reducedMotionQuery.matches;
     this.ventilationAirflow.update(now, this.presentation, wallHeight, reducedMotion);
     this.ventilationWind.update(now, this.presentation, wallHeight, reducedMotion);
+    this.updateFloorShadow();
     this.renderer.render(this.scene, this.camera);
     if (!reducedMotion && ((this.ventilationAirflow.group.visible && this.ventilationAirflow.hasStreams) || this.ventilationWind.group.visible)) this.render();
+  }
+  private invalidateShadow = () => {
+    this.shadowModel = null;
+    this.render();
+  };
+  private updateFloorShadow() {
+    const model = this.model, floor = model?.floorShadow;
+    const eligible = !!floor && this.workspace === "floor" && !this.provisional
+      && this.settings.mode === "3d" && this.presentation === 1 && !this.planTransition && this.transitionFrame === null
+      && this.shadowSettleTimer === undefined && !this.trafficHeatmap.group.visible && !this.ventilationHeatmap.group.visible;
+    this.keyLight.castShadow = eligible;
+    if (!model || !floor) return;
+    floor.visible = eligible;
+    if (!eligible || (this.shadowModel === model.root.uuid && this.shadowHeight === this.settings.wallHeight)) return;
+
+    model.root.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(floor).union(new THREE.Box3().setFromObject(model.walls));
+    bounds.max.y = Math.max(bounds.max.y, model.root.position.y + this.settings.wallHeight);
+    bounds.getCenter(this.keyLight.target.position);
+    const distance = bounds.getSize(new THREE.Vector3()).length();
+    this.keyLight.position.copy(this.keyLight.target.position).addScaledVector(this.shadowDirection, distance);
+    this.keyLight.updateMatrixWorld();
+    this.keyLight.target.updateMatrixWorld();
+
+    const shadow = this.keyLight.shadow, camera = shadow.camera;
+    shadow.updateMatrices(this.keyLight);
+    const projected = new THREE.Box3(), point = new THREE.Vector3();
+    for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) for (const z of [bounds.min.z, bounds.max.z]) {
+      projected.expandByPoint(point.set(x, y, z).applyMatrix4(camera.matrixWorldInverse));
+    }
+    const margin = 3;
+    camera.left = projected.min.x - margin;
+    camera.right = projected.max.x + margin;
+    camera.bottom = projected.min.y - margin;
+    camera.top = projected.max.y + margin;
+    camera.near = Math.max(.1, -projected.max.z - margin);
+    camera.far = -projected.min.z + margin;
+    camera.updateProjectionMatrix();
+    this.shadowModel = model.root.uuid;
+    this.shadowHeight = this.settings.wallHeight;
+    this.shadowUpdates++;
+    shadow.needsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
   }
   private updateCameraDepthRange() {
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return;
@@ -202,7 +263,7 @@ export class PlanViewport {
     const showFloorDimensions = this.workspace === "floor" && !!this.model && !this.provisional && this.settings.dimensions;
     if(this.model) {
       this.model.root.visible = this.workspace === "floor";
-      presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, showFloorDimensions, this.planPresentationProgress());
+      presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, showFloorDimensions, this.planPresentationProgress(), this.settings.appearance);
     }
     const showEnvelope = this.workspace === "floor" && (!this.model || this.provisional);
     if (this.envelope) { this.envelope.visible = showEnvelope; if(this.envelopeDimensions)this.envelopeDimensions.visible=showEnvelope&&this.settings.dimensions; this.envelope.traverse(object=>{ if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.search?.group.visible ? .08 : this.model ? .12 : .32; }); }
@@ -533,6 +594,13 @@ export class PlanViewport {
     const target = this.controls.target.clone();
     const previousMode = this.settings.mode;
     const appearanceChanged = next.appearance !== this.settings.appearance;
+    if (next.wallHeight !== this.settings.wallHeight) {
+      window.clearTimeout(this.shadowSettleTimer);
+      this.shadowSettleTimer = window.setTimeout(() => {
+        this.shadowSettleTimer = undefined;
+        this.render();
+      }, 200);
+    }
     const oldCamera = this.camera; const oldDistance = oldCamera.position.distanceTo(target);
     this.settings = next;
     if (this.transitionFrame === null) this.presentation = next.mode === "3d" ? 1 : 0;
@@ -692,7 +760,7 @@ export class PlanViewport {
     };
     if (group) {
       if (!Object.prototype.hasOwnProperty.call(groups, group)) throw new Error("Unknown scene group");
-      return { group, state: summarize(groups[group as keyof typeof groups]) };
+      return { group, state: summarize(groups[group as keyof typeof groups]), shadow: { visible: this.model?.floorShadow?.visible ?? false, updates: this.shadowUpdates } };
     }
     const { render, memory } = this.renderer.info;
     return { workspace: this.workspace, settings: { ...this.settings }, camera: { type: this.camera.type, position: vector(this.camera.position), target: vector(this.controls.target), zoom: round(this.camera.zoom), near: this.camera.near, far: this.camera.far }, viewport: { rendererId: this.rendererId, sceneId: this.scene.uuid, width: this.width, height: this.height, pixelRatio: this.renderer.getPixelRatio() }, groups: Object.fromEntries(Object.entries(groups).map(([name, object]) => [name, summarize(object)])), rendering: { calls: render.calls, triangles: render.triangles, lines: render.lines, geometries: memory.geometries, textures: memory.textures } };
@@ -700,6 +768,8 @@ export class PlanViewport {
   dispose() {
     if (import.meta.env.DEV) { Reflect.deleteProperty(this.renderer.domElement, '__fpgInspect'); Reflect.deleteProperty(this.renderer.domElement, '__fpgCapture'); }
     this.finishTransition();this.finishPlanTransition(); this.observer.disconnect(); if (this.frame !== null) cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.shadowSettleTimer);
+    this.renderer.domElement.removeEventListener("webglcontextrestored", this.invalidateShadow);
     this.renderer.domElement.removeEventListener("pointerdown", this.pointerDown, true);
     this.renderer.domElement.removeEventListener("pointermove", this.pointerMove, true);
     this.renderer.domElement.removeEventListener("pointerup", this.pointerUp, true);
@@ -710,6 +780,6 @@ export class PlanViewport {
     if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();this.trafficHeatmap.dispose();this.ventilationHeatmap.dispose();this.ventilationAirflow.dispose();this.ventilationWind.dispose();disposeTree(this.roomSelection);
     this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
     if(this.model) disposeTree(this.model.root); disposeTree(this.grid);
-    this.renderer.dispose(); this.renderer.domElement.remove();
+    this.keyLight.dispose(); this.renderer.dispose(); this.renderer.domElement.remove();
   }
 }

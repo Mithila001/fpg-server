@@ -101,8 +101,9 @@
   --viz-foundation-top: #BCC5CD;
   --viz-contact-shadow: #26374A;
   --viz-wall-exterior: #465468;
-  --viz-wall-interior: #687789;
-  --viz-wall-top: #8995A3;
+  --viz-wall-interior: #C5CBD0;
+  --viz-wall-top: #A1ABB5;
+  --viz-wall-plan: #657383;
   --viz-window: #3D72C7;
   --viz-door: #B45D2E;
   --viz-dimension: #52647D;
@@ -169,8 +170,9 @@
   --viz-dark-foundation-top: #8B969F;
   --viz-dark-contact-shadow: #101821;
   --viz-dark-wall-exterior: #71849B;
-  --viz-dark-wall-interior: #8D9DB0;
-  --viz-dark-wall-top: #AAB7C5;
+  --viz-dark-wall-interior: #AAB6C4;
+  --viz-dark-wall-top: #BBC5D0;
+  --viz-dark-wall-plan: #78889B;
   --viz-dark-window: #77B7F5;
   --viz-dark-door: var(--foundation-tangerine);
   --viz-dark-dimension: var(--foundation-muted);

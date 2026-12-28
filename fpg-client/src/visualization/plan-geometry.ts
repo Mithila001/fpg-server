@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { FloorPlan, Point, Wall } from "./floor-plan";
 import { openingsOnWall, WALL_THICKNESS } from "./wall-openings";
 import { drawRoomLabel, visualizationColor, type CanvasAppearance } from "./colors";
@@ -290,6 +291,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     addOpeningSymbol(symbols, points[0], points[1], opening, appearance);
   }
   const exterior = matteMaterial("wall-exterior"), interior = matteMaterial("wall-interior"), wallTop = matteMaterial("wall-top");
+  wallTop.shadowSide = THREE.DoubleSide;
   const hiddenJunctionCap = new THREE.MeshBasicMaterial({ transparent:true, opacity:0, depthWrite:false });
   const door = plan.walls.length && plan.openings.some(opening => opening.opening_type === "door" && opening.purpose !== "cased_opening")
     ? new THREE.MeshStandardMaterial({ color: visualizationColor("door",appearance), roughness: .8 }) : null;
@@ -416,13 +418,15 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     }
     if (intervals.length) { intervals[0].start = -Infinity; intervals[intervals.length-1].end = Infinity; }
     const sides = intervals[0]?.sides ?? [fallback,fallback];
-    const wallBox = (group:THREE.Group, start:number, end:number, bottom:number, top:number) => {
+    const wallBox = (group:THREE.Group, start:number, end:number, bottom:number, top:number, taperStart = false, taperEnd = false) => {
       const atJunction = (value:number) => joins[index].cuts.some(([from,to]) => Math.abs(value-from)<.001 || Math.abs(value-to)<.001);
       const startCap = atJunction(start) || (start<0 && joins[index].hiddenBefore) ? hiddenJunctionCap : material;
       const endCap = atJunction(end) || (end>length && joins[index].hiddenAfter) ? hiddenJunctionCap : material;
       const mesh = boxBetween(group,wall,start,end,bottom,top,thickness,[endCap,startCap,wallTop,material,sides[0],sides[1]]);
+      if (mesh) mesh.castShadow = !provisional;
       if (mesh && bottom === 0 && !provisional) for (const room of adjacent) {
-        addWallContact(wallContactVertices, roomVisuals.get(room.id)!.mesh.geometry, wall.start, dx, dz, start, end, thickness/2);
+        addWallContact(wallContactVertices, roomVisuals.get(room.id)!.mesh.geometry, wall.start, dx, dz, start, end, thickness/2,
+          taperStart && start >= 0 && !atJunction(start), taperEnd && end <= length && !atJunction(end));
       }
       if (mesh && intervals.length > 1) {
         (mesh as THREE.Mesh<THREE.BufferGeometry>).geometry = assignFaceIntervals(mesh.geometry,(start+end)/2,intervals,interior,exterior,[[ -Infinity,Infinity ]],{start:startCap,end:endCap});
@@ -461,7 +465,8 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
       if (end - start < .001) return;
       if (start === 0) start -= joins[index].before;
       if (end === length) end += joins[index].after;
-      for (const [a, b] of junctionSpans(start,end)) wallBox(walls, a, b, 0, constructionHeight);
+      const meetsSill = (along: number) => openings.some(({ start, end, opening }) => opening.opening_type === "window" && (along === start || along === end));
+      for (const [a, b] of junctionSpans(start,end)) wallBox(walls, a, b, 0, constructionHeight, !meetsSill(a), !meetsSill(b));
     };
     const sourceOpenings = openingsOnWall(wall, plan.openings);
     const cuts = [...new Set(sourceOpenings.flatMap(({start,end}) => [start,end]))].sort((a,b) => a-b);
@@ -503,15 +508,17 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
         shape.lineTo(width, constructionHeight); shape.lineTo(0, constructionHeight); shape.closePath();
         const clippingPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), constructionHeight);
         const archMaterials = [material, interior, exterior, wallTop].map(source => {
-          const clone = source.clone(); clone.clippingPlanes = [clippingPlane]; return clone;
+          const clone = source.clone(); clone.clippingPlanes = [clippingPlane]; clone.clipShadows = true; return clone;
         });
         const geometry = assignFaceIntervals(new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 32 }), fullStart, intervals, interior, exterior, junctionSpans(start,end));
         lintel = new THREE.Mesh(geometry, archMaterials);
+        lintel.castShadow = !provisional;
         lintel.position.set(wall.start.x + dx * fullStart + dz * thickness / 2, 0, -wall.start.y + dz * fullStart - dx * thickness / 2);
         lintel.rotation.y = -Math.atan2(dz, dx); lintel.userData.arch = true; details.add(lintel);
         // Close the clipped arch at the cut height without filling its opening.
         for (const side of [0, 1]) for (const [from,to] of junctionSpans(start,end)) {
           const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, thickness), wallTop);
+          cap.castShadow = !provisional;
           cap.rotation.set(-Math.PI/2, 0, -Math.atan2(dz, dx));
           cap.userData.archCap = { side, radius, width, base:lintelBottom-radius, x:wall.start.x+dx*fullStart, z:-wall.start.y+dz*fullStart, dx, dz, from:from-fullStart, to:to-fullStart };
           details.add(cap);
@@ -539,12 +546,28 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
   const { wallContact, groundContact: groundShadow } = buildContactShading(wallContactVertices, groundVertices, APRON.bottom - .02, appearance);
   if (wallContact) root.add(wallContact);
   if (groundShadow) root.add(groundShadow);
+  const shadowGeometry = !provisional && roomVisuals.size && retainedWalls.length
+    ? mergeGeometries([...roomVisuals.values()].map(room => room.mesh.geometry)) : null;
+  const floorShadow = shadowGeometry ? new THREE.Mesh(shadowGeometry, new THREE.ShadowMaterial({ opacity: .25, depthWrite: false })) : null;
+  if (floorShadow) {
+    floorShadow.rotation.x = -Math.PI / 2;
+    floorShadow.position.y = .006;
+    floorShadow.receiveShadow = true;
+    floorShadow.visible = false;
+    floorShadow.renderOrder = -3;
+    root.add(floorShadow);
+  }
   return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, constructionHeight,
-    wallContact, groundShadow, provisionalSymbols: !plan.walls.length };
+    wallContact, groundShadow, floorShadow, wallTop, provisionalSymbols: !plan.walls.length };
 }
 
-export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3d", height: number, labels: boolean, dimensions: boolean, progress = mode === "2d" ? 0 : 1) {
+export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3d", height: number, labels: boolean, dimensions: boolean, progress = mode === "2d" ? 0 : 1, appearance: CanvasAppearance = "light") {
   const planView = progress === 0;
+  const topToken = planView ? "wall-plan" : "wall-top";
+  if (model.wallTop.userData.vizColor !== topToken) {
+    model.wallTop.userData.vizColor = topToken;
+    model.wallTop.color.set(visualizationColor(topToken, appearance));
+  }
   const visibleHeight = Math.max(.22, height * progress);
   model.walls.scale.y = visibleHeight / model.constructionHeight;
   model.details.visible = !planView;

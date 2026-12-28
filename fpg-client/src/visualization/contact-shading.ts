@@ -3,16 +3,18 @@ import { visualizationColor, type CanvasAppearance } from "./colors";
 import type { Point } from "./floor-plan";
 
 export const CONTACT_OPACITY = {
-  light: { walls: .20, ground: .15 },
-  dark: { walls: .16, ground: .12 },
+  light: { walls: .17, ground: .15 },
+  dark: { walls: .14, ground: .12 },
 } as const;
 
 type Vertex = [number, number];
 type Edge = [Vertex, Vertex];
 
 // Clip to the existing floor triangles so even concave rooms bound the gradient.
-export function addWallContact(vertices: number[], geometry: THREE.BufferGeometry, origin: Point, dx: number, dz: number, start: number, end: number, half: number) {
+export function addWallContact(vertices: number[], geometry: THREE.BufferGeometry, origin: Point, dx: number, dz: number, start: number, end: number, half: number, taperStart: boolean, taperEnd: boolean) {
   const spread = 2;
+  const taper = Math.min(1.25, (end-start)/2);
+  const cuts = [start, ...(taperStart ? [start+taper] : []), ...(taperEnd ? [end-taper] : []), end];
   const floor = geometry.getAttribute("position"), index = geometry.getIndex();
   const clip = (polygon: Vertex[], axis: 0 | 1, boundary: number, direction: number): Vertex[] => polygon.flatMap((a, i) => {
     const b = polygon[(i + 1) % polygon.length];
@@ -23,14 +25,19 @@ export function addWallContact(vertices: number[], geometry: THREE.BufferGeometr
     return da >= 0 ? [a, edge] : [edge];
   });
   for (let i = 0; i < (index?.count ?? floor.count); i += 3) for (const side of [-1, 1]) {
-    let polygon: Vertex[] = [i, i+1, i+2].map(j => {
+    const triangle: Vertex[] = [i, i+1, i+2].map(j => {
       const vertex = index ? index.getX(j) : j;
       const x = floor.getX(vertex) - origin.x, z = origin.y - floor.getY(vertex);
       return [x*dx + z*dz, side*(x*dz - z*dx) - half];
     });
-    polygon = clip(clip(clip(clip(polygon, 0, start, 1), 0, end, -1), 1, 0, 1), 1, spread, -1);
-    for (let j = 1; j+1 < polygon.length; j++) for (const [along, away] of [polygon[0], polygon[j], polygon[j+1]]) {
-      vertices.push(origin.x + along*dx + side*(half+away)*dz, -origin.y + along*dz - side*(half+away)*dx, away/spread);
+    const strip = clip(clip(triangle, 1, 0, 1), 1, spread, -1);
+    for (let band = 1; band < cuts.length; band++) {
+      if (cuts[band] <= cuts[band-1]) continue;
+      const polygon = clip(clip(strip, 0, cuts[band-1], 1), 0, cuts[band], -1);
+      for (let j = 1; j+1 < polygon.length; j++) for (const [along, away] of [polygon[0], polygon[j], polygon[j+1]]) {
+        const fade = Math.min(1, taperStart ? (along-start)/taper : 1, taperEnd ? (end-along)/taper : 1);
+        vertices.push(origin.x + along*dx + side*(half+away)*dz, -origin.y + along*dz - side*(half+away)*dx, away/spread, fade);
+      }
     }
   }
 }
@@ -90,26 +97,30 @@ export function groundContact(edges: Edge[]) {
   for (const edge of runs) {
     const [a,b] = edge;
     const outerA = offset(a, edge, runEnds.get(key(a))), outerB = offset(b, edge, runStarts.get(key(b)));
-    vertices.push(...a,0,...b,0,...outerB,1,...a,0,...outerB,1,...outerA,1);
+    vertices.push(...a,0,1,...b,0,1,...outerB,1,1,...a,0,1,...outerB,1,1,...outerA,1,1);
   }
   return vertices;
 }
 
 export function buildContactShading(walls: number[], ground: number[], groundHeight: number, appearance: CanvasAppearance) {
   if (!walls.length && !ground.length) return { wallContact: null, groundContact: null };
-  const width = 64;
-  const pixels = new Uint8Array(width * 4).fill(255);
-  for (let i = 0; i < width; i++) pixels[i*4+3] = Math.round(255 * (1 - THREE.MathUtils.smoothstep(i/(width-1), 0, 1)));
-  const gradient = new THREE.DataTexture(pixels, width, 1);
+  const width = 64, rows = 16;
+  const pixels = new Uint8Array(width * rows * 4).fill(255);
+  for (let y = 0; y < rows; y++) for (let x = 0; x < width; x++) {
+    const across = 1 - THREE.MathUtils.smoothstep(x/(width-1), 0, 1);
+    const along = THREE.MathUtils.smoothstep(y/(rows-1), 0, 1);
+    pixels[(y*width+x)*4+3] = Math.round(255 * across * along);
+  }
+  const gradient = new THREE.DataTexture(pixels, width, rows);
   gradient.magFilter = THREE.LinearFilter;
   gradient.minFilter = THREE.LinearFilter;
   gradient.needsUpdate = true;
   const mesh = (vertices: number[], height: number) => {
     if (!vertices.length) return null;
     const positions: number[] = [], uv: number[] = [];
-    for (let i = 0; i < vertices.length; i += 3) {
+    for (let i = 0; i < vertices.length; i += 4) {
       positions.push(vertices[i], height, vertices[i+1]);
-      uv.push(vertices[i+2], .5);
+      uv.push(vertices[i+2], vertices[i+3]);
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
