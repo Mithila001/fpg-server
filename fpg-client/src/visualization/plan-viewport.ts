@@ -522,22 +522,24 @@ export class PlanViewport {
   }
   private projectedGlyphHeight(mesh:THREE.Mesh){
     mesh.updateWorldMatrix(true,false);
+    this.camera.updateWorldMatrix(true,false);
     const height=(mesh.geometry as THREE.PlaneGeometry).parameters.height, ratio=mesh.userData.glyphRatio as number|undefined;
     const localHeight=height*(ratio??.72);
     mesh.localToWorld(this.readabilityTop.set(0,localHeight/2,0)).project(this.camera);
     mesh.localToWorld(this.readabilityBottom.set(0,-localHeight/2,0)).project(this.camera);
-    return Math.abs(this.readabilityTop.y-this.readabilityBottom.y)*this.height/2;
+    const dx=(this.readabilityTop.x-this.readabilityBottom.x)*this.width/2;
+    const dy=(this.readabilityTop.y-this.readabilityBottom.y)*this.height/2;
+    return Math.hypot(dx,dy);
   }
   private updateRoomReadability(){
     const model=this.model;if(!model||this.provisional||this.workspace!=="floor")return;
     for(const [id,visual] of model.roomDimensionVisuals??[]){
       const room=model.roomVisuals.get(id);
-      if(room?.label){
-        room.label.visible=this.settings.labels&&this.readable(room.label,this.projectedGlyphHeight(room.label),8,10);
-      }
-      const dimensionGroups=[...(visual.defaultDimensions?[visual.defaultDimensions]:[]),...(id===this.selectedDimensionRoomId&&visual.detailed?[visual.detailed]:[])];
-      const visibleAxes=new Set<string>();
-      for(const group of dimensionGroups)for(const measurement of group.children){
+      if(room?.label)room.label.visible=this.settings.labels;
+      if(visual.defaultLabel)visual.defaultLabel.visible=this.settings.dimensions;
+      const selectedDetails=id===this.selectedDimensionRoomId?visual.detailed:null;
+      if(!selectedDetails)continue;
+      for(const measurement of selectedDetails.children){
         const endpoints=measurement.userData.dimensionEndpoints as [number[],number[]]|undefined;
         if(!endpoints)continue;
         this.readabilityA.set(endpoints[0][0],endpoints[0][1],endpoints[0][2]);
@@ -550,12 +552,7 @@ export class PlanViewport {
           valueReadable=this.readable(child,this.projectedGlyphHeight(child),8,10);
         }
         measurement.visible=lineReadable&&valueReadable;
-        if(measurement.visible)visibleAxes.add(String(measurement.userData.axis));
         for(const child of measurement.children)if(child instanceof THREE.Mesh&&child.userData.dimensionGlyphHeight)child.visible=measurement.visible;
-      }
-      if(visual.defaultLabel){
-        const pixels=this.projectedGlyphHeight(visual.defaultLabel),available=visibleAxes.has("x")&&visibleAxes.has("y");
-        visual.defaultLabel.visible=this.settings.dimensions&&(!available||!this.readable(visual.defaultLabel,pixels,7,9));
       }
     }
   }
@@ -583,8 +580,9 @@ export class PlanViewport {
       return this.readable(group,linePixels,30,35)&&this.readable(label,this.projectedGlyphHeight(label),8,10);
     };
     for(const group of model.overallDimensions?.children??[]){
-      group.visible=isReadable(group);
-      if(group.visible){const label=group.children.find((item):item is THREE.Mesh=>item instanceof THREE.Mesh&&item.userData.dimensionText);if(label)bounds.push(measureBounds(label));}
+      group.visible=true;
+      const label=group.children.find((item):item is THREE.Mesh=>item instanceof THREE.Mesh&&item.userData.dimensionText);
+      if(label)bounds.push(measureBounds(label));
     }
     const groups=(model.detailedDimensions?.children??[]).slice().sort((a,b)=>Number(b.userData.priority??0)-Number(a.userData.priority??0));
     for(const group of groups){
@@ -616,7 +614,8 @@ export class PlanViewport {
       if(room&&roomVisual&&data&&visual&&!visual.detailed){
         const defaultIds=new Set(visual.defaultDimensions?.children.map(item=>item.userData.measurementId as string)??[]);
         const additional={...data,measurements:data.measurements.filter(item=>!defaultIds.has(item.id))};
-        Object.assign(visual,buildRoomDimensionVisual(room,additional,this.settings.appearance,roomVisual.label));
+        const layout=roomVisual.label?.parent?.userData.roomAnnotation?.layout;
+        Object.assign(visual,buildRoomDimensionVisual(room,additional,this.settings.appearance,layout));
         if(visual.detailed)model.root.add(visual.detailed);if(visual.outline)model.root.add(visual.outline);this.cachedRoomDimensionRoomId=this.selectedDimensionRoomId;
       }
     }

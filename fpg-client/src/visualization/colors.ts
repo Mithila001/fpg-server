@@ -27,6 +27,8 @@ export const ROOM_LABEL_TEXT = {
   lineStep: 120,
 } as const;
 
+export const INTERNAL_DIMENSION_GLYPH_HEIGHT = 2;
+
 export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimensions: string, appearance: CanvasAppearance, rasterScale = 1, compact = false) {
   const context = canvas.getContext("2d");
   if (!context) return;

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { FloorPlan, Point, Room, Wall } from "./floor-plan";
 import { openingsOnWall, WALL_THICKNESS } from "./wall-openings";
-import { drawRoomDimensionLabel, drawRoomLabel, ROOM_LABEL_TEXT, roomDisplayName, visualizationColor, type CanvasAppearance } from "./colors";
+import { drawRoomDimensionLabel, drawRoomLabel, INTERNAL_DIMENSION_GLYPH_HEIGHT, ROOM_LABEL_TEXT, roomDisplayName, visualizationColor, type CanvasAppearance } from "./colors";
 import { addWallContact, buildContactShading, groundContact } from "./contact-shading";
 import { buildFloorFinishes } from "./floor-finishes";
 import type { PlanDimension, RoomDimensionData } from "./plan-dimensions";
@@ -96,37 +96,78 @@ function roomLabel(id: string, name: string, dimensions: string, points: Point[]
   mesh.userData.roomLabel = { id, name, lines:best.lines, dimensions:best.dimensions, width:best.width * best.scale, height:best.height * best.scale, glyphHeight, rasterScale };
   return mesh;
 }
+export interface RoomAnnotationBounds { center:Point; width:number; height:number; rotation:number }
+export interface RoomAnnotationLayout { center:Point; name?:RoomAnnotationBounds; measurement?:RoomAnnotationBounds; combinedBounds:RoomAnnotationBounds; nameOffset:{x:number;z:number}; measurementOffset:{x:number;z:number} }
 function roomAnnotation(name:string,measurement:string,points:Point[],appearance:CanvasAppearance){
   const regions=labelRegions(points);if(!regions.length)return null;
+  const measureLines=(lines:string[],font:string)=>{
+    const canvas=document.createElement("canvas"),context=canvas.getContext("2d")!;context.font=font;
+    const metrics=lines.map(line=>context.measureText(line));
+    const width=Math.ceil(Math.max(0,...metrics.map(item=>item.width))+24),lineHeight=ROOM_LABEL_TEXT.lineStep;
+    const glyphHeight=Math.max(0,...metrics.map(item=>(item.actualBoundingBoxAscent||0)+(item.actualBoundingBoxDescent||0)));
+    return {width,height:Math.ceil(Math.max(1,lines.length)*lineHeight+24),glyphHeight,lineHeight};
+  };
+  const words=name.trim().split(/\s+/),variants:string[][]=name.trim()?[words]:[[]];
+  for(let i=1;i<words.length;i++)variants.push([words.slice(0,i).join(" "),words.slice(i).join(" ")]);
   const nameFont=measurement?ROOM_LABEL_TEXT.compactNameFont:ROOM_LABEL_TEXT.nameFont;
-  const measure=(text:string,font:string)=>{const canvas=document.createElement("canvas"),context=canvas.getContext("2d")!;context.font=font;const metrics=context.measureText(text);return {width:Math.ceil(metrics.width+24),height:Math.ceil((metrics.actualBoundingBoxAscent||70)+(metrics.actualBoundingBoxDescent||20)+16)};};
-  const lines=name.trim().split(/\s+/), variants=name.trim()?[name,...lines.slice(1).map((_,i)=>`${lines.slice(0,i+1).join(" ")}\\n${lines.slice(i+1).join(" ")}`)]:[""];
-  let best:{name:string;region:{x:number;y:number;width:number;height:number};rotated:boolean;scale:number;nameSize:{width:number;height:number};measurementSize:{width:number;height:number};blockHeight:number}|null=null;
-  for(const variant of variants){
-    const nameSize=measure(variant,nameFont), measurementSize=measurement?measure(measurement,ROOM_LABEL_TEXT.dimensionFont):{width:0,height:0};
-    const width=Math.max(nameSize.width,measurementSize.width)+16,gap=measurement?nameSize.height*.2:0,blockHeight=nameSize.height+measurementSize.height+gap;
-    for(const region of regions)for(const rotated of [false,true]){
-      const scale=Math.min(.034,(rotated?region.height:region.width)/width,(rotated?region.width:region.height)/blockHeight);
-      if(!best||scale>best.scale)best={name:variant,region,rotated,scale,nameSize,measurementSize,blockHeight};
+  const measurementLines=measurement?[measurement]:[];
+  const measureSize=measureLines(measurementLines,ROOM_LABEL_TEXT.dimensionFont);
+  const fits=(scale:number,nameSize:ReturnType<typeof measureLines>,region:{width:number;height:number},rotated:boolean)=>{
+    const normal=Math.min(.034,scale),compact=Math.min(.0255,scale),dimension=Math.min(.0238,scale);
+    const rotatedWidth=rotated?region.height:region.width,rotatedHeight=rotated?region.width:region.height;
+    const nameAloneWidth=nameSize.width*normal,nameAloneHeight=nameSize.height*normal;
+    const measureWidth=measureSize.width*dimension,measureHeight=measureSize.height*dimension;
+    const namePresentationScale=measurement?compact:normal,nameWidth=nameSize.width*namePresentationScale,nameHeight=nameSize.height*namePresentationScale;
+    const gap=measurement?nameSize.glyphHeight*compact*.2:0;
+    const combinedWidth=measurement?Math.max(nameWidth,measureWidth):nameWidth,combinedHeight=nameHeight+(measurement?measureHeight+gap:0);
+    return nameAloneWidth<=rotatedWidth&&nameAloneHeight<=rotatedHeight&&(!measurement||(measureWidth<=rotatedWidth&&measureHeight<=rotatedHeight))&&combinedWidth<=rotatedWidth&&combinedHeight<=rotatedHeight;
+  };
+  let best:{lines:string[];region:{x:number;y:number;width:number;height:number};rotated:boolean;scale:number;nameSize:ReturnType<typeof measureLines>}|null=null;
+  const findBest=(rotated:boolean)=>{
+    let candidate=best;
+    for(const lines of variants){
+      const nameSize=measureLines(lines,nameFont);
+      for(const region of regions){
+        let low=0,high=.034;
+        for(let step=0;step<20;step++){const mid=(low+high)/2;if(fits(mid,nameSize,region,rotated))low=mid;else high=mid;}
+        if(low>0&&(!candidate||low>candidate.scale))candidate={lines,region,rotated,scale:low,nameSize};
+      }
     }
-  }
+    return candidate;
+  };
+  const horizontal=findBest(false),rotated=horizontal&&horizontal.scale>=.015?null:findBest(true);
+  best=horizontal&&horizontal.scale>=.015?horizontal:rotated&&rotated.rotated&&rotated.scale>=.015?rotated:horizontal;
   if(!best||best.scale<=0)return null;
   const group=new THREE.Group();group.position.set(best.region.x,.04,-best.region.y);group.rotation.y=best.rotated?Math.PI/2:0;
-  const make=(text:string,font:string,color:string,size:{width:number;height:number},role:"name"|"measurement")=>{
-    if(!text)return null;const canvas=document.createElement("canvas");canvas.width=size.width;canvas.height=size.height;const context=canvas.getContext("2d")!;context.font=font;context.textAlign="center";context.textBaseline="middle";context.fillStyle=visualizationColor(color,appearance);
-    const pieces=text.split("\\n"),lineHeight=100;pieces.forEach((piece,index)=>context.fillText(piece,canvas.width/2,canvas.height/2+(index-(pieces.length-1)/2)*lineHeight));
-    const scale=role==="name"?(measurement?Math.min(.0255,best!.scale):Math.min(.034,best!.scale)):Math.min(.0238,best!.scale);
-    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;const mesh=new THREE.Mesh(new THREE.PlaneGeometry(size.width*scale,size.height*scale),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
-    mesh.rotation.x=-Math.PI/2;mesh.renderOrder=2;mesh.userData.vizColor=color;mesh.userData.dimensionGlyphHeight=(role==="name"?100:84)*scale;mesh.userData.glyphRatio=(role==="name"?100:84)/size.height;
-    if(role==="measurement")mesh.userData.roomDimensionText=text;
-    if(role==="name")mesh.userData.roomLabel={lines:pieces,dimensions:"",rasterScale:1,compact:!!measurement,width:size.width*scale,height:size.height*scale,glyphHeight:100*scale,annotationScale:scale,rotated:best!.rotated,role,sourceText:text};return mesh;
+  const make=(lines:string[],font:string,color:string,size:ReturnType<typeof measureLines>,role:"name"|"measurement")=>{
+    if(!lines.length)return null;
+    const canvas=document.createElement("canvas");canvas.width=size.width;canvas.height=size.height;
+    const context=canvas.getContext("2d")!;context.font=font;context.textAlign="center";context.textBaseline="middle";context.fillStyle=visualizationColor(color,appearance);
+    lines.forEach((line,index)=>context.fillText(line,canvas.width/2,canvas.height/2+(index-(lines.length-1)/2)*size.lineHeight));
+    const scale=role==="name"?Math.min(measurement ? .0255 : .034,best!.scale):Math.min(.0238,best!.scale);
+    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+    const mesh=new THREE.Mesh(new THREE.PlaneGeometry(size.width,size.height),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
+    mesh.scale.setScalar(scale);mesh.rotation.x=-Math.PI/2;mesh.renderOrder=2;mesh.userData.vizColor=color;
+    const glyphRatio=size.glyphHeight/size.height;mesh.userData.dimensionGlyphHeight=size.glyphHeight*scale;mesh.userData.glyphRatio=glyphRatio;
+    if(role==="measurement")mesh.userData.roomDimensionText=lines.join(" ");
+    if(role==="name")mesh.userData.roomLabel={lines,dimensions:"",rasterScale:1,compact:!!measurement,width:size.width*scale,height:size.height*scale,glyphHeight:size.glyphHeight*scale,annotationScale:scale,rotated:best!.rotated,role,sourceText:lines.join(" ")};
+    return mesh;
   };
-  const nameMesh=make(best.name,nameFont,"room-label",best.nameSize,"name"),dimensionMesh=make(measurement,ROOM_LABEL_TEXT.dimensionFont,"room-dimension",best.measurementSize,"measurement");
+  const nameMesh=make(best.lines,nameFont,"room-label",best.nameSize,"name"),dimensionMesh=make(measurementLines,ROOM_LABEL_TEXT.dimensionFont,"room-dimension",measureSize,"measurement");
   const nameScale=measurement?Math.min(.0255,best.scale):Math.min(.034,best.scale),dimensionScale=Math.min(.0238,best.scale);
-  const gap=measurement?best.nameSize.height*nameScale*.2:0,nameHeight=best.nameSize.height*nameScale,dimensionHeight=best.measurementSize.height*dimensionScale;
-  if(nameMesh){nameMesh.position.z=measurement?-(dimensionHeight/2+gap/2):0;group.add(nameMesh);}
-  if(dimensionMesh){dimensionMesh.position.z=nameHeight/2+gap/2;group.add(dimensionMesh);}
-  group.userData.roomAnnotation={nameMesh,dimensionMesh,rotated:best.rotated,scale:best.scale,gap};
+  const nameHeight=best.nameSize.height*nameScale,dimensionHeight=measurement?measureSize.height*dimensionScale:0;
+  const nameGlyph=best.nameSize.glyphHeight*nameScale,gap=measurement?nameGlyph*.2:0;
+  const nameOffset={x:0,z:measurement?-(dimensionHeight/2+gap/2):0};
+  const measurementOffset={x:0,z:measurement?nameHeight/2+gap/2:0};
+  if(nameMesh)nameMesh.position.set(nameOffset.x,.01,nameOffset.z);
+  if(dimensionMesh)dimensionMesh.position.set(measurementOffset.x,.01,measurementOffset.z);
+  if(nameMesh)group.add(nameMesh);if(dimensionMesh)group.add(dimensionMesh);
+  const oriented=(offset:{x:number;z:number},width:number,height:number):RoomAnnotationBounds=>({center:{x:best!.region.x+(best!.rotated?offset.z:offset.x),y:best!.region.y+(best!.rotated?offset.x:-offset.z)},width:best!.rotated?height:width,height:best!.rotated?width:height,rotation:best!.rotated?Math.PI/2:0});
+  const nameBounds=nameMesh?oriented(nameOffset,best.nameSize.width*nameScale,best.nameSize.height*nameScale):undefined;
+  const measurementBounds=dimensionMesh?oriented(measurementOffset,measureSize.width*dimensionScale,measureSize.height*dimensionScale):undefined;
+  const blockWidth=measurement?Math.max(best.nameSize.width*nameScale,measureSize.width*dimensionScale):best.nameSize.width*nameScale,blockHeight=nameHeight+dimensionHeight+gap;
+  const layout:RoomAnnotationLayout={center:{x:best.region.x,y:best.region.y},name:nameBounds,measurement:measurementBounds,combinedBounds:{center:{x:best.region.x,y:best.region.y},width:best.rotated?blockHeight:blockWidth,height:best.rotated?blockWidth:blockHeight,rotation:best.rotated?Math.PI/2:0},nameOffset,measurementOffset};
+  group.userData.roomAnnotation={nameMesh,dimensionMesh,rotated:best.rotated,scale:best.scale,gap,nameScaleNormal:Math.min(.034,best.scale),nameScaleCompact:Math.min(.0255,best.scale),measurementScale:Math.min(.0238,best.scale),layout};
   return group;
 }
 function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, bottom: number, top: number, thickness: number, material: THREE.Material | THREE.Material[]) {
@@ -329,24 +370,24 @@ export interface PlanDimensionPlacement {
 
 function measuredDimensionLabel(text: string, size: number, appearance: CanvasAppearance) {
   const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
-  const fontSize = 72;
-  context.font = `600 ${fontSize}px system-ui, sans-serif`;
-  const textWidth = Math.ceil(context.measureText(text).width);
-  canvas.width = textWidth + 32;
-  canvas.height = 96;
+  context.font = ROOM_LABEL_TEXT.dimensionFont;
+  const metrics=context.measureText(text),glyphPixels=(metrics.actualBoundingBoxAscent||0)+(metrics.actualBoundingBoxDescent||0);
+  canvas.width=Math.ceil(metrics.width+24);
+  canvas.height=Math.ceil(glyphPixels+24);
   const draw = canvas.getContext("2d")!;
-  draw.font = `600 ${fontSize}px system-ui, sans-serif`;
+  draw.font = ROOM_LABEL_TEXT.dimensionFont;
   draw.textAlign = "center"; draw.textBaseline = "middle";
   draw.fillStyle = visualizationColor("dimension", appearance);
   draw.fillText(text, canvas.width / 2, canvas.height / 2);
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
-  const worldPerPixel = 4.125 / 96 * size;
+  const worldPerPixel = INTERNAL_DIMENSION_GLYPH_HEIGHT / glyphPixels * size;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(canvas.width * worldPerPixel, canvas.height * worldPerPixel), new THREE.MeshBasicMaterial({ map:texture, transparent:true, depthTest:true, depthWrite:false, side:THREE.DoubleSide }));
   mesh.rotation.x = -Math.PI / 2;
   mesh.renderOrder = 2;
   mesh.userData.vizLabel = "dimension";
   mesh.userData.vizText = text;
-  mesh.userData.glyphRatio = .58;
+  mesh.userData.glyphRatio = glyphPixels/canvas.height;
+  mesh.userData.dimensionGlyphHeight=INTERNAL_DIMENSION_GLYPH_HEIGHT*size;
   return mesh;
 }
 
@@ -429,53 +470,97 @@ export function buildPlanDimensions(measurements: PlanDimension[], appearance: C
 }
 
 export interface RoomVisual { id:string; type:string; boundary:Point[]; mesh:THREE.Mesh; outline:THREE.Line|null; label:THREE.Mesh|null }
-export interface RoomDimensionVisual { roomId:string; defaultLabel:THREE.Mesh|null; defaultDimensions:THREE.Group|null; detailed:THREE.Group|null; outline:THREE.Line|null; annotationGroup?:THREE.Group|null }
-export function buildRoomDimensionVisual(room:Room, data:RoomDimensionData, appearance:CanvasAppearance = "light", roomLabelMesh:THREE.Mesh|null = null) {
-  const detailed=new THREE.Group(), occupied:{x:number;y:number;width:number;height:number;rotated?:boolean}[]=[];
+export interface RoomDimensionVisual { roomId:string; defaultLabel:THREE.Mesh|null; defaultMeasurementVisible:boolean; defaultDimensions:THREE.Group|null; detailed:THREE.Group|null; outline:THREE.Line|null; annotationGroup?:THREE.Group|null }
+export function buildRoomDimensionVisual(room:Room, data:RoomDimensionData, appearance:CanvasAppearance = "light", annotationLayout?:RoomAnnotationLayout|null) {
+  const detailed=new THREE.Group(),occupied:RoomAnnotationBounds[]=[],occupiedSegments:{a:Point;b:Point}[]=[];
   const inside=(p:Point)=>{let hit=false;for(let i=0,j=room.boundary.length-1;i<room.boundary.length;j=i++){const a=room.boundary[i],b=room.boundary[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit;}return hit;};
   const onBoundary=(point:Point)=>room.boundary.some((a,index)=>{const b=room.boundary[(index+1)%room.boundary.length],cross=(b.x-a.x)*(point.y-a.y)-(b.y-a.y)*(point.x-a.x);return Math.abs(cross)<=.0001&&point.x>=Math.min(a.x,b.x)-.0001&&point.x<=Math.max(a.x,b.x)+.0001&&point.y>=Math.min(a.y,b.y)-.0001&&point.y<=Math.max(a.y,b.y)+.0001;});
-  const containsLine=(a:Point,b:Point)=>Array.from({length:13},(_,i)=>i/12).every(t=>{const point={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};return inside(point)||onBoundary(point);});
-  if(roomLabelMesh){const info=roomLabelMesh.userData.roomLabel as {width:number;height:number;rotated?:boolean};occupied.push({x:roomLabelMesh.position.x,y:-roomLabelMesh.position.z,width:info.width,height:info.height,rotated:info.rotated});}
-  const textLabel=(text:string,x:number,y:number,vertical:boolean)=>{
-    const canvas=document.createElement("canvas"),context=canvas.getContext("2d")!;
-    context.font=ROOM_LABEL_TEXT.dimensionFont;context.textAlign="center";context.textBaseline="middle";
-    const width=Math.max(96,Math.ceil(context.measureText(text).width+24)),height=84;canvas.width=width;canvas.height=height;
+  const segmentContained=(a:Point,b:Point)=>{
+    const rx=b.x-a.x,ry=b.y-a.y,lengthSquared=rx*rx+ry*ry;if(lengthSquared<1e-12)return inside(a)||onBoundary(a);
+    const parameters=[0,1],cross=(x:number,y:number,u:number,v:number)=>x*v-y*u;
+    for(let i=0;i<room.boundary.length;i++){
+      const c=room.boundary[i],d=room.boundary[(i+1)%room.boundary.length],sx=d.x-c.x,sy=d.y-c.y,qx=c.x-a.x,qy=c.y-a.y,denominator=cross(rx,ry,sx,sy);
+      if(Math.abs(denominator)>1e-9){const t=cross(qx,qy,sx,sy)/denominator,u=cross(qx,qy,rx,ry)/denominator;if(t>=-1e-9&&t<=1+1e-9&&u>=-1e-9&&u<=1+1e-9)parameters.push(Math.max(0,Math.min(1,t)));}
+      else if(Math.abs(cross(qx,qy,rx,ry))<1e-8){for(const point of [c,d]){const t=((point.x-a.x)*rx+(point.y-a.y)*ry)/lengthSquared;if(t>0&&t<1)parameters.push(t);}}
+    }
+    parameters.sort((x,y)=>x-y);
+    const cuts=parameters.filter((value,index)=>index===0||value-parameters[index-1]>1e-8);
+    return cuts.slice(0,-1).every((t,index)=>{const end=cuts[index+1],mid=(t+end)/2,p={x:a.x+rx*mid,y:a.y+ry*mid};return inside(p)||onBoundary(p);});
+  };
+  const rectangleInside=(center:Point,width:number,height:number)=>{
+    const halfWidth=width/2,halfHeight=height/2,corners=[{x:center.x-halfWidth,y:center.y-halfHeight},{x:center.x+halfWidth,y:center.y-halfHeight},{x:center.x+halfWidth,y:center.y+halfHeight},{x:center.x-halfWidth,y:center.y+halfHeight}];
+    if(!corners.every(point=>inside(point)||onBoundary(point))||!corners.every((point,index)=>segmentContained(point,corners[(index+1)%corners.length])))return false;
+    const interior={center,width:width-2e-6,height:height-2e-6,rotation:0};
+    return !room.boundary.some((point,index)=>segmentHitsBounds(point,room.boundary[(index+1)%room.boundary.length],interior,0));
+  };
+  const segmentHitsBounds=(a:Point,b:Point,box:RoomAnnotationBounds,padding=.5)=>{
+    const left=box.center.x-box.width/2-padding,right=box.center.x+box.width/2+padding,top=box.center.y-box.height/2-padding,bottom=box.center.y+box.height/2+padding;
+    const dx=b.x-a.x,dy=b.y-a.y;let low=0,high=1;
+    for(const [p,q] of [[-dx,a.x-left],[dx,right-a.x],[-dy,a.y-top],[dy,bottom-a.y]]){
+      if(Math.abs(p)<1e-9){if(q<0)return false;continue;}
+      const t=q/p;if(p<0)low=Math.max(low,t);else high=Math.min(high,t);if(low>high)return false;
+    }
+    return true;
+  };
+  const pointSegmentDistance=(point:Point,a:Point,b:Point)=>{
+    const dx=b.x-a.x,dy=b.y-a.y,lengthSquared=dx*dx+dy*dy,t=lengthSquared?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/lengthSquared)):0;
+    return Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy);
+  };
+  const segmentsConflict=(a:Point,b:Point,c:Point,d:Point)=>{
+    const cross=(x:Point,y:Point)=>x.x*y.y-x.y*y.x,r={x:b.x-a.x,y:b.y-a.y},s={x:d.x-c.x,y:d.y-c.y},q={x:c.x-a.x,y:c.y-a.y},den=cross(r,s);
+    if(Math.abs(den)>1e-9){const t=cross(q,s)/den,u=cross(q,r)/den;if(t>=0&&t<=1&&u>=0&&u<=1)return true;}
+    return Math.min(pointSegmentDistance(a,c,d),pointSegmentDistance(b,c,d),pointSegmentDistance(c,a,b),pointSegmentDistance(d,a,b))<.5;
+  };
+  if(annotationLayout?.name)occupied.push(annotationLayout.name);
+  if(annotationLayout?.measurement)occupied.push(annotationLayout.measurement);
+  const textMetrics=(text:string,vertical:boolean)=>{
+    const canvas=document.createElement("canvas"),context=canvas.getContext("2d")!;context.font=ROOM_LABEL_TEXT.dimensionFont;
+    const metrics=context.measureText(text),glyphPixels=(metrics.actualBoundingBoxAscent||0)+(metrics.actualBoundingBoxDescent||0);
+    canvas.width=Math.ceil(metrics.width+24);canvas.height=Math.ceil(glyphPixels+24);
+    const worldPerPixel=INTERNAL_DIMENSION_GLYPH_HEIGHT/glyphPixels,width=canvas.width*worldPerPixel,height=canvas.height*worldPerPixel;
+    return {canvas,glyphPixels,width:vertical?height:width,height:vertical?width:height};
+  };
+  const textLabel=(text:string,x:number,y:number,vertical:boolean,metrics=textMetrics(text,vertical))=>{
+    const {canvas,glyphPixels}=metrics;
     drawRoomDimensionLabel(canvas,text,appearance);
     const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
-    const geometry=new THREE.PlaneGeometry(width/84,height/84),mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
-    mesh.rotation.x=-Math.PI/2;if(vertical)mesh.rotation.z=Math.PI/2;mesh.position.set(x,.24,-y);mesh.renderOrder=2;mesh.userData.vizColor="dimension";mesh.userData.roomDimensionText=text;mesh.userData.dimensionGlyphHeight=1;mesh.userData.glyphRatio=.72;return mesh;
+    const worldPerPixel=INTERNAL_DIMENSION_GLYPH_HEIGHT/glyphPixels,geometry=new THREE.PlaneGeometry(canvas.width*worldPerPixel,canvas.height*worldPerPixel);
+    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
+    mesh.rotation.x=-Math.PI/2;if(vertical)mesh.rotation.z=Math.PI/2;mesh.position.set(x,.24,-y);mesh.renderOrder=2;
+    mesh.userData.vizColor="dimension";mesh.userData.roomDimensionText=text;mesh.userData.dimensionGlyphHeight=INTERNAL_DIMENSION_GLYPH_HEIGHT;mesh.userData.glyphRatio=glyphPixels/canvas.height;
+    return {mesh,width:vertical?geometry.parameters.height:geometry.parameters.width,height:vertical?geometry.parameters.width:geometry.parameters.height};
   };
   for(const measurement of data.measurements){
     const a=measurement.start,b=measurement.end,length=measurement.length;if(!Number.isFinite(length)||length<=0)continue;
-    const axis=measurement.axis,dx=b.x-a.x,dy=b.y-a.y,span=Math.hypot(dx,dy);if(span<=0)continue;
+    const axis=measurement.axis,span=Math.hypot(b.x-a.x,b.y-a.y);if(span<=0)continue;
     const measurementGroup=new THREE.Group();measurementGroup.userData.priority=measurement.priority;measurementGroup.userData.measurementId=measurement.id;measurementGroup.userData.axis=axis;
     const displayLength=length/10,formatted=(displayLength<.05?displayLength.toFixed(2):displayLength.toFixed(1))+" m";
-    const measureCanvas=document.createElement("canvas"),measureContext=measureCanvas.getContext("2d")!;measureContext.font=ROOM_LABEL_TEXT.dimensionFont;
-    const textWidth=(measureContext.measureText(formatted).width+24)/84,textHeight=1;
     const normal=axis==="x"?{x:0,y:1}:{x:1,y:0},epsilon=Math.min(2,Math.max(.75,length*.08));
     const xs=room.boundary.map(point=>point.x),ys=room.boundary.map(point=>point.y),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
     let offsets=[epsilon,-epsilon,epsilon*1.75,-epsilon*1.75,0];
     if(data.shape==="rectangular")offsets=axis==="x"?[minY+epsilon-a.y,maxY-epsilon-a.y]:[maxX-epsilon-a.x,minX+epsilon-a.x];
-    const preferred=offsets.map(offset=>({start:{x:a.x+normal.x*offset,y:a.y+normal.y*offset},end:{x:b.x+normal.x*offset,y:b.y+normal.y*offset},offset}));
-    let accepted:{start:Point;end:Point;label:Point;vertical:boolean}|null=null;
+    const preferred=offsets.map(offset=>({start:{x:a.x+normal.x*offset,y:a.y+normal.y*offset},end:{x:b.x+normal.x*offset,y:b.y+normal.y*offset}}));
+    let accepted:{start:Point;end:Point;label:Point;vertical:boolean;width:number;height:number}|null=null;
+    const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2},tick=Math.min(2,Math.max(1.5,length*.06));
     for(const candidate of preferred){
-      if(!containsLine(candidate.start,candidate.end))continue;
-      const midpoint={x:(candidate.start.x+candidate.end.x)/2,y:(candidate.start.y+candidate.end.y)/2};
-      const width=axis==="x"?textWidth:textHeight,height=axis==="x"?textHeight:textWidth;
+      if(!segmentContained(candidate.start,candidate.end))continue;
+      const candidateMid={x:(candidate.start.x+candidate.end.x)/2,y:(candidate.start.y+candidate.end.y)/2};
+      const endpoints=[candidate.start,candidate.end],segments=[{a:candidate.start,b:candidate.end},...endpoints.flatMap(endpoint=>[
+        {a:axis==="x"?{x:endpoint.x,y:mid.y}:{x:mid.x,y:endpoint.y},b:endpoint},
+        {a:axis==="x"?{x:endpoint.x,y:endpoint.y-tick/2}:{x:endpoint.x-tick/2,y:endpoint.y},b:axis==="x"?{x:endpoint.x,y:endpoint.y+tick/2}:{x:endpoint.x+tick/2,y:endpoint.y}},
+      ])];
+      if(!segments.every(segment=>segmentContained(segment.a,segment.b))||segments.some(segment=>occupied.some(box=>segmentHitsBounds(segment.a,segment.b,box))||occupiedSegments.some(existing=>segmentsConflict(segment.a,segment.b,existing.a,existing.b))))continue;
+      const vertical=axis==="y",labelSize=textMetrics(formatted,vertical),width=labelSize.width,height=labelSize.height;
       for(const side of [1,-1]){
-        const label={x:midpoint.x+normal.x*side*(textHeight/2+1.25),y:midpoint.y+normal.y*side*(textHeight/2+1.25)};
-        const corners=[{x:label.x-width/2,y:label.y-height/2},{x:label.x+width/2,y:label.y-height/2},{x:label.x+width/2,y:label.y+height/2},{x:label.x-width/2,y:label.y+height/2}];
-        if(!corners.every(inside))continue;
-        const collision=occupied.some(box=>{
-          const existingWidth=box.rotated?box.height:box.width,existingHeight=box.rotated?box.width:box.height;
-          return Math.abs(label.x-box.x)<(width+existingWidth)/2+.5&&Math.abs(label.y-box.y)<(height+existingHeight)/2+.5;
-        });
-        if(!collision){accepted={...candidate,label,vertical:axis==="y"};break;}
+        const label={x:candidateMid.x+normal.x*side*(height/2+1.5),y:candidateMid.y+normal.y*side*(height/2+1.5)};
+        if(!rectangleInside(label,width,height))continue;
+        const collision=occupied.some(box=>Math.abs(label.x-box.center.x)<(width+box.width)/2+.5&&Math.abs(label.y-box.center.y)<(height+box.height)/2+.5);
+        if(!collision&&!segments.some(segment=>segmentHitsBounds(segment.a,segment.b,{center:label,width,height,rotation:vertical?Math.PI/2:0}))){accepted={...candidate,label,vertical,width,height};break;}
       }
       if(accepted)break;
     }
     if(!accepted)continue;
-    const {start,end,label,vertical}=accepted,mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2},tick=Math.min(2,Math.max(1.5,length*.06));
+    const {start,end,label,vertical}=accepted;
     measurementGroup.userData.dimensionEndpoints=[world(start,.22).toArray(),world(end,.22).toArray()];
     measurementGroup.add(line([world(start,.22),world(end,.22)],"dimension",appearance));
     for(const endpoint of [start,end]){
@@ -483,10 +568,12 @@ export function buildRoomDimensionVisual(room:Room, data:RoomDimensionData, appe
       if(Math.hypot(reference.x-endpoint.x,reference.y-endpoint.y)>.01)measurementGroup.add(line([world(reference,.22),world(endpoint,.22)],"dimension",appearance));
       const p1=axis==="x"?{x:endpoint.x,y:endpoint.y-tick/2}:{x:endpoint.x-tick/2,y:endpoint.y};
       const p2=axis==="x"?{x:endpoint.x,y:endpoint.y+tick/2}:{x:endpoint.x+tick/2,y:endpoint.y};
-      if(containsLine(p1,p2))measurementGroup.add(line([world(p1,.22),world(p2,.22)],"dimension",appearance));
+      measurementGroup.add(line([world(p1,.22),world(p2,.22)],"dimension",appearance));
     }
-    const glyph=textLabel(formatted,label.x,label.y,vertical);glyph.userData.priority=measurement.priority;glyph.userData.dimensionMeasurementId=measurement.id;measurementGroup.userData.glyphHeight=glyph.userData.dimensionGlyphHeight;measurementGroup.add(glyph);
-    occupied.push({x:label.x,y:label.y,width:textWidth,height:textHeight,rotated:vertical});detailed.add(measurementGroup);
+    const glyph=textLabel(formatted,label.x,label.y,vertical,textMetrics(formatted,vertical)).mesh;glyph.userData.priority=measurement.priority;glyph.userData.dimensionMeasurementId=measurement.id;measurementGroup.userData.glyphHeight=glyph.userData.dimensionGlyphHeight;measurementGroup.add(glyph);
+    occupied.push({center:label,width:accepted.width,height:accepted.height,rotation:vertical?Math.PI/2:0});detailed.add(measurementGroup);
+    occupiedSegments.push({a:start,b:end});
+    for(const endpoint of [start,end]){const reference=axis==="x"?{x:endpoint.x,y:mid.y}:{x:mid.x,y:endpoint.y};if(Math.hypot(reference.x-endpoint.x,reference.y-endpoint.y)>.01)occupiedSegments.push({a:reference,b:endpoint});occupiedSegments.push({a:axis==="x"?{x:endpoint.x,y:endpoint.y-tick/2}:{x:endpoint.x-tick/2,y:endpoint.y},b:axis==="x"?{x:endpoint.x,y:endpoint.y+tick/2}:{x:endpoint.x+tick/2,y:endpoint.y}});}
   }
   const outlinePoints=[...room.boundary.map(point=>world(point,.26)),world(room.boundary[0],.26)];
   const outline=line(outlinePoints,"generation-strong",appearance);outline.userData.roomId=room.id;
@@ -552,7 +639,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
         : Number.isFinite(roomMeasurement.area)&&roomMeasurement.area>0?`${(roomMeasurement.area/100).toFixed(1)} m²`:""
       : rectangular ? `${((Math.max(...xs)-Math.min(...xs)) / 10).toFixed(1)} × ${((Math.max(...ys)-Math.min(...ys)) / 10).toFixed(1)} m` : "";
     const displayName = roomDisplayName(room.name, room.room_type);
-    let annotation:THREE.Mesh|null=null, defaultMeasurementLabel:THREE.Mesh|null=null, annotationGroup:THREE.Group|null=null;
+    let annotation:THREE.Mesh|null=null, defaultMeasurementLabel:THREE.Mesh|null=null, annotationGroup:THREE.Group|null=null,defaultMeasurementVisible=!!dimensions;
     if(roomMeasurement){
       annotationGroup=roomAnnotation(displayName,dimensions,room.boundary,appearance);
       if(annotationGroup){const layout=annotationGroup.userData.roomAnnotation as {nameMesh:THREE.Mesh|null;dimensionMesh:THREE.Mesh|null};annotation=layout.nameMesh;defaultMeasurementLabel=layout.dimensionMesh;labels.add(annotationGroup);}
@@ -566,11 +653,18 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
       const candidates=hallway?roomMeasurement.measurements.slice().sort((a,b)=>b.priority-a.priority).slice(0,2):roomMeasurement.shape==="rectangular"?roomMeasurement.measurements:[...(["x","y"] as const).flatMap(axis=>roomMeasurement.measurements.filter(item=>item.axis===axis).sort((a,b)=>b.priority-a.priority).slice(0,1))];
       let defaultDimensions:THREE.Group|null=null;
       if(!compactOnly&&(primary||hallway||bathroom||secondary||roomMeasurement.area>=3000)&&candidates.length){
-        const built=buildRoomDimensionVisual(room,{...roomMeasurement,measurements:candidates},appearance,annotation);
+        const layout=(annotationGroup?.userData.roomAnnotation as {layout?:RoomAnnotationLayout}|undefined)?.layout;
+        const built=buildRoomDimensionVisual(room,{...roomMeasurement,measurements:candidates},appearance,layout);
+        const placedAxes=new Set(built.detailed.children.map(group=>String(group.userData.axis)));
+        if(roomMeasurement.shape==="rectangular")defaultMeasurementVisible=!!dimensions&&!(placedAxes.has("x")&&placedAxes.has("y"));
+        else defaultMeasurementVisible=!!dimensions;
         if(built.detailed.children.length){defaultDimensions=built.detailed;root.add(defaultDimensions);}else disposeTree(built.detailed);
         disposeTree(built.outline);
       }
-      roomDimensionVisuals.set(room.id,{roomId:room.id,defaultLabel:defaultMeasurementLabel,defaultDimensions,detailed:null,outline:null,annotationGroup});
+      if(defaultMeasurementLabel)defaultMeasurementLabel.userData.defaultMeasurementVisible=defaultMeasurementVisible;
+      const annotationData=annotationGroup?.userData.roomAnnotation as {defaultMeasurementVisible?:boolean}|undefined;
+      if(annotationData)annotationData.defaultMeasurementVisible=defaultMeasurementVisible;
+      roomDimensionVisuals.set(room.id,{roomId:room.id,defaultLabel:defaultMeasurementLabel,defaultMeasurementVisible,defaultDimensions,detailed:null,outline:null,annotationGroup});
     }
     roomVisuals.set(room.id,{id:room.id,type:room.room_type,boundary:room.boundary.map(point=>({...point})),mesh,outline:roomOutline,label:annotation});
   });
@@ -915,11 +1009,23 @@ export function presentPlan(model: ReturnType<typeof buildPlan>, mode: "2d" | "3
   model.outlines.position.y = 0;
   model.labels.visible = labels || dimensions;
   model.labels.children.forEach(object => {
-    const annotation=object.userData.roomAnnotation as {nameMesh:THREE.Mesh|null;dimensionMesh:THREE.Mesh|null}|undefined;
+    const annotation=object.userData.roomAnnotation as {nameMesh:THREE.Mesh|null;dimensionMesh:THREE.Mesh|null;nameScaleNormal?:number;nameScaleCompact?:number;measurementScale?:number;layout?:RoomAnnotationLayout}|undefined;
     if(annotation){
       object.visible=labels||dimensions;
-      if(annotation.nameMesh)annotation.nameMesh.visible=labels;
-      if(annotation.dimensionMesh)annotation.dimensionMesh.visible=dimensions;
+      const nameVisible=labels,measurementVisible=dimensions&&annotation.dimensionMesh?.userData.defaultMeasurementVisible!==false;
+      if(annotation.nameMesh){
+        annotation.nameMesh.visible=nameVisible;
+        const nameScale=labels&&dimensions?annotation.nameScaleCompact:annotation.nameScaleNormal;
+        if(nameScale!==undefined)annotation.nameMesh.scale.setScalar(nameScale);
+        const variant=annotation.nameMesh.userData.roomLabel as {lines:string[];dimensions:string;rasterScale:number;compact?:boolean}|undefined;
+        if(variant&&variant.compact!==!!(labels&&dimensions)&&annotation.nameMesh.material instanceof THREE.MeshBasicMaterial&&annotation.nameMesh.material.map?.image instanceof HTMLCanvasElement){
+          variant.compact=!!(labels&&dimensions);
+          drawRoomLabel(annotation.nameMesh.material.map.image,variant.lines,variant.dimensions,appearance,variant.rasterScale,variant.compact);
+          annotation.nameMesh.material.map.needsUpdate=true;
+        }
+        const local=annotation.layout?.nameOffset;if(local)annotation.nameMesh.position.set(labels&&!measurementVisible?0:local.x,.01,labels&&!measurementVisible?0:local.z);
+      }
+      if(annotation.dimensionMesh){annotation.dimensionMesh.visible=measurementVisible;const local=annotation.layout?.measurementOffset;if(local)annotation.dimensionMesh.position.set(!labels&&dimensions?0:local.x,.01,!labels&&dimensions?0:local.z);}
       return;
     }
     object.position.y = .035;
