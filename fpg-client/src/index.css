@@ -113,6 +113,18 @@
   --viz-ventilation-good: #8acb42;
   --viz-ventilation-high: #26b957;
   --viz-ventilation-unavailable: #9aa2aa;
+  --viz-airflow-inflow: #008fb9;
+  --viz-airflow-internal: #008e82;
+  --viz-airflow-outflow: #d97720;
+  --viz-ventilation-wind: #3779b8;
+  --viz-ventilation-wind-label: #1b4e80;
+  --viz-ventilation-selection: #315ddb;
+  --viz-dark-airflow-inflow: #70dfff;
+  --viz-dark-airflow-internal: #67dfc8;
+  --viz-dark-airflow-outflow: #ffbd66;
+  --viz-dark-ventilation-wind: #a7d5ff;
+  --viz-dark-ventilation-wind-label: #cbe6ff;
+  --viz-dark-ventilation-selection: #9cb8ff;
   --viz-dark-canvas: #222E40;
   --viz-dark-grid-major: var(--foundation-slate-border);
   --viz-dark-grid-minor: #344258;

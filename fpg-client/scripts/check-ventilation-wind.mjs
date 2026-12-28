@@ -1,0 +1,32 @@
+﻿import assert from "node:assert/strict";
+import { build } from "esbuild";
+const source = await build({ entryPoints: ["src/visualization/ventilation-wind.ts"], bundle: true, platform: "node", format: "esm", write: false });
+const { VentilationWindOverlay, windTravelDirection } = await import(`data:text/javascript;base64,${Buffer.from(source.outputFiles[0].contents).toString("base64")}`);
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9);
+for (const [direction, expected] of Object.entries({ front: [0, -1], back: [0, 1], left: [1, 0], right: [-1, 0], front_left: [Math.SQRT1_2, -Math.SQRT1_2], back_right: [-Math.SQRT1_2, Math.SQRT1_2] })) {
+  const actual = windTravelDirection(direction); close(actual[0], expected[0]); close(actual[1], expected[1]);
+}
+assert.equal(windTravelDirection("unknown"), null);
+globalThis.document = { documentElement: {}, createElement: () => ({ width: 0, height: 0, getContext: () => ({ clearRect() {}, fillText() {} }) }) };
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#55aacc" });
+const plan = { project_units_per_meter: 10, boundary: [{x:0,y:0},{x:100,y:0},{x:100,y:120},{x:0,y:120}], rooms: [], walls: [], openings: [] };
+const visualization = { analysis: { directions: [{wind_direction: "front"},{wind_direction: "back_right"}] } };
+const wind = new VentilationWindOverlay();
+wind.setData(visualization, "front", plan, "light");
+const indicator = wind.group.children[0], arrow = indicator.children.find(child => child.name === "wind-direction-arrow");
+const streak = indicator.children.find(child => child.name === "wind-streak");
+assert.ok(arrow && streak);
+assert.ok(indicator.position.z > 0, "wind from the front is outside the front edge");
+close(indicator.userData.travel[0], 0); close(indicator.userData.travel[1], -1);
+wind.setData(visualization, "front", plan, "light");
+assert.equal(indicator.children.find(child => child.name === "wind-direction-arrow"), arrow, "unchanged state retains geometry");
+wind.update(1, 1, 5, true);
+const still = streak.position.x; wind.update(6, 1, 5, true); assert.equal(streak.position.x, still, "reduced motion is static");
+wind.update(2, 1, 5, false); assert.notEqual(streak.position.x, still, "normal motion animates streaks");
+assert.ok(indicator.position.y < 5, "indicator stays under visible wall height");
+wind.setData(visualization, "back_right", plan, "dark");
+assert.ok(indicator.position.x > 100 && indicator.position.z < -120, "diagonal wind originates beyond the back-right corner");
+wind.setData(visualization, null, plan, "dark");
+assert.equal(indicator.children.length, 0, "aggregate mode clears directional resources");
+wind.dispose();
+console.log("wind direction, placement, animation and resource lifecycle checks passed");

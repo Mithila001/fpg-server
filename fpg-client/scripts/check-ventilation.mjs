@@ -37,6 +37,20 @@ assert.equal(prepared.visualization.analysis.connections.length, 1, "network and
 const unavailableMetric = { ...saved, evaluations: [{ ...saved.evaluations[0], visualization: { ...ventilation, analysis: { ...ventilation.analysis, rooms: ventilation.analysis.rooms.map(room => ({ ...room, metric_summaries: room.metric_summaries.map(([key, value]) => key === "age_based_ach" ? [key, { ...value, weighted_mean: 0, status: "stagnant" }] : [key, value]) })) } } }] };
 assert.equal(evaluationModule.ventilationEvaluation(unavailableMetric).regions[0].values.age_based_ach, null, "stagnant metrics must stay unavailable instead of becoming zero");
 
+const physical = { age_based_ach: 3.5, total_ach: 7, direct_outdoor_ach: 1.2, metric_status: "available", air_age_status: "available" };
+const directional = { ...saved, evaluations: [{ ...saved.evaluations[0], visualization: { ...ventilation,
+  rooms: ventilation.rooms.map(room => room.room_id === "bedroom" ? { ...room, worst_direction: "back_left", directional_scores: [{ wind_direction: "front", direction_status: "complete", score: 64 }] } : room),
+  analysis: { ...ventilation.analysis, directions: [{ wind_direction: "front", weight: .4, status: "complete", physical_metrics: { nodes: [], airflows: [], rooms: [] } }], rooms: ventilation.analysis.rooms.map(room => ({ ...room, directional_metrics: [{ wind_direction: "front", metrics: physical }] })) },
+} }] };
+const directionalField = evaluationModule.ventilationEvaluation(directional, "front");
+assert.equal(directionalField.regions[0].values.quality, 64);
+assert.equal(directionalField.regions[0].values.age_based_ach, 3.5);
+assert.equal(directionalField.regions[0].values.reliability, null);
+assert.ok(!directionalField.availableMetrics.includes("reliability"));
+assert.equal(directionalField.directions[0].weight, .4);
+assert.equal(evaluationModule.ventilationRoomInspection(directional,"bedroom","front").values.total_ach, 7);
+assert.equal(evaluationModule.ventilationRoomInspection(directional,"bedroom",null).weakest, "back_left");
+assert.equal(evaluationModule.ventilationEvaluation(directional,"missing").regions[0].values.total_ach, null);
 const noVentilation = { ...saved, evaluations: [] };
 assert.deepEqual(evaluationModule.ventilationEvaluation(noVentilation).regions, []);
 const scoreOnly = { ...saved, evaluations: saved.evaluations.map(item => ({ ...item, visualization: { ...item.visualization, analysis: null } })) };

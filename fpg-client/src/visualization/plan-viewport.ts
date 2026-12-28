@@ -8,15 +8,17 @@ import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometr
 import { applyVisualizationAppearance, visualizationColor, type CanvasAppearance } from "./colors";
 import { SearchVisualization, type SearchPresentation } from "../generation/search-visualization";
 import { alignCompatibleBoundary } from "./provisional-boundaries";
-import type { TrafficVisualization } from "../generation/analytics-types";
+import type { TrafficVisualization, VentilationVisualization } from "../generation/analytics-types";
 import { WalkingRouteOverlay } from "./walking-routes";
 import { TrafficHeatmapOverlay } from "./traffic-heatmap";
 import { preparePresentationHeatmap } from "./traffic-heatmap-density";
 import { VentilationHeatmapOverlay } from "./ventilation-heatmap";
+import { VentilationAirflowOverlay } from "./ventilation-airflow";
+import { VentilationWindOverlay } from "./ventilation-wind";
 import type { VentilationFieldRegion, VentilationMetric, VentilationTransition } from "../generation/ventilation-evaluation";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
-export interface AnalyticalPresentation { traffic: TrafficVisualization | null; walkingRoutes: boolean; heatmap: boolean; ventilation: { regions: VentilationFieldRegion[]; transitions: VentilationTransition[]; metric: VentilationMetric; opacity: number; visible: boolean } | null }
+export interface AnalyticalPresentation { traffic: TrafficVisualization | null; walkingRoutes: boolean; heatmap: boolean; ventilation: { regions: VentilationFieldRegion[]; transitions: VentilationTransition[]; metric: VentilationMetric; opacity: number; visible: boolean; visualization: VentilationVisualization; direction: string | null; airflow: boolean; wind: boolean; selectedRoom: string | null } | null }
 interface GenerationPlanContext {jobId:string;run:number|null;stage:string|null;selected:boolean;final:boolean}
 type PlanModel=ReturnType<typeof buildPlan>;
 interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];labelFrom:THREE.Vector3|null;labelTo:THREE.Vector3|null;labelTarget:THREE.Mesh|null;accent:THREE.Color;normal:THREE.Color;changed:boolean}
@@ -67,8 +69,12 @@ export class PlanViewport {
   private trafficHeatmap!: TrafficHeatmapOverlay;
   private ventilationHeatmap!: VentilationHeatmapOverlay;
   private ventilationData: VentilationFieldRegion[] | null = null;
+  private ventilationAirflow = new VentilationAirflowOverlay();
+  private ventilationWind = new VentilationWindOverlay();
+  private roomSelection = new THREE.Group();
+  private selectionKey = "";
   private reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private motionPreferenceChanged = (event: MediaQueryListEvent) => this.walkingRoutes.setMotionEnabled(!event.matches);
+  private motionPreferenceChanged = (event: MediaQueryListEvent) => { this.walkingRoutes.setMotionEnabled(!event.matches); this.render(); };
 
   constructor(container: HTMLElement, plan: FloorPlan, settings: ViewSettings) {
     this.container = container; this.plan = plan; this.settings = settings; this.presentation = settings.mode === "3d" ? 1 : 0;
@@ -93,7 +99,7 @@ export class PlanViewport {
     this.trafficHeatmap.setAppearance(settings.appearance);
     this.scene.add(this.trafficHeatmap.group);
     this.ventilationHeatmap = new VentilationHeatmapOverlay(this.render);
-    this.scene.add(this.ventilationHeatmap.group);
+    this.scene.add(this.ventilationHeatmap.group, this.ventilationAirflow.group, this.ventilationWind.group, this.roomSelection);
     this.camera = this.makeCamera(); this.controls = this.makeControls();
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container);
     this.renderer.domElement.addEventListener("pointerdown", this.pointerDown, true);
@@ -163,7 +169,13 @@ export class PlanViewport {
     this.trafficHeatmap.updatePresentation(this.camera, this.presentation);
     this.ventilationHeatmap.setPresentation(this.presentation, Math.max(.22, this.settings.wallHeight * this.planPresentationProgress()), this.camera);
     this.walkingRoutes.updatePresentation(this.presentation);
+    const wallHeight = Math.max(.22, this.settings.wallHeight * this.planPresentationProgress());
+    this.roomSelection.position.y = (this.model?.root.position.y ?? 0) + Math.max(0, wallHeight - .22);
+    const now = performance.now() / 1000, reducedMotion = this.reducedMotionQuery.matches;
+    this.ventilationAirflow.update(now, this.presentation, wallHeight, reducedMotion);
+    this.ventilationWind.update(now, this.presentation, wallHeight, reducedMotion);
     this.renderer.render(this.scene, this.camera);
+    if (!reducedMotion && ((this.ventilationAirflow.group.visible && this.ventilationAirflow.hasStreams) || this.ventilationWind.group.visible)) this.render();
   }
   private updateCameraDepthRange() {
     if (!(this.camera instanceof THREE.PerspectiveCamera)) return;
@@ -193,6 +205,10 @@ export class PlanViewport {
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
     this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap && !this.analyticalPresentation?.ventilation?.visible);
     this.ventilationHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.visible);
+    const directional = !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.direction;
+    this.ventilationAirflow.group.visible = directional && !!this.analyticalPresentation?.ventilation?.airflow;
+    this.ventilationWind.group.visible = directional && !!this.analyticalPresentation?.ventilation?.wind && this.ventilationWind.hasIndicator;
+    this.roomSelection.visible = !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.selectedRoom;
     this.grid.visible = this.settings.grid;
   }
   private planPresentationProgress(){
@@ -237,6 +253,30 @@ export class PlanViewport {
       this.ventilationHeatmap.group.position.copy(this.model.root.position);this.ventilationHeatmap.group.rotation.copy(this.model.root.rotation);
       this.ventilationData=ventilation.regions;
     }else if(this.ventilationData){this.ventilationHeatmap.clear();this.ventilationData=null;}
+    this.ventilationAirflow.setData(ventilation?.visualization ?? null, ventilation?.direction ?? null, this.plan, this.settings.appearance);
+    this.ventilationWind.setData(ventilation?.visualization ?? null, ventilation?.direction ?? null, this.plan, this.settings.appearance);
+    const selectionKey = JSON.stringify([ventilation?.selectedRoom, this.plan, this.settings.appearance]);
+    if (selectionKey !== this.selectionKey) {
+      disposeTree(this.roomSelection); this.roomSelection.clear(); this.selectionKey = selectionKey;
+      const room = this.plan.rooms.find(item => item.id === ventilation?.selectedRoom);
+      if (room && room.boundary.length >= 3) {
+        const vertices: number[] = [];
+        room.boundary.forEach((a, index) => {
+          const b = room.boundary[(index + 1) % room.boundary.length], dx = b.x-a.x, dy = b.y-a.y, length = Math.hypot(dx,dy);
+          if (!length) return;
+          const nx = -dy/length*.25, ny = dx/length*.25;
+          for (const point of [[a.x+nx,a.y+ny],[a.x-nx,a.y-ny],[b.x-nx,b.y-ny],[a.x+nx,a.y+ny],[b.x-nx,b.y-ny],[b.x+nx,b.y+ny]]) vertices.push(point[0],.3,-point[1]);
+        });
+        const geometry = new THREE.BufferGeometry(); geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices,3));
+        const material = new THREE.MeshBasicMaterial({ color: visualizationColor("ventilation-selection", this.settings.appearance), transparent: true, opacity: .9, depthTest: true, depthWrite: false, side: THREE.DoubleSide });
+        const outline = new THREE.Mesh(geometry, material); outline.renderOrder = 10; this.roomSelection.add(outline);
+      }
+    }
+    if (this.model) for (const group of [this.ventilationAirflow.group, this.ventilationWind.group, this.roomSelection]) { group.position.copy(this.model.root.position); group.rotation.copy(this.model.root.rotation); }
+    const directional = !!ventilation?.direction && !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition;
+    this.ventilationAirflow.group.visible = directional && !!ventilation?.airflow;
+    this.ventilationWind.group.visible = directional && !!ventilation?.wind && this.ventilationWind.hasIndicator;
+    this.roomSelection.visible = !!ventilation?.selectedRoom && !!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition;
     const ventilationVisible=!!ventilation?.visible&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition;
     this.ventilationHeatmap.setVisible(ventilationVisible);
     this.trafficHeatmap.setVisible(!!heatmap&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition&&!!this.analyticalPresentation?.heatmap&&!ventilationVisible);
@@ -462,7 +502,7 @@ export class PlanViewport {
     const oldCamera = this.camera; const oldDistance = oldCamera.position.distanceTo(target);
     this.settings = next;
     if (this.transitionFrame === null) this.presentation = next.mode === "3d" ? 1 : 0;
-    if (appearanceChanged) this.applyAppearance(next.appearance);
+    if (appearanceChanged) { this.applyAppearance(next.appearance); this.syncAnalyticalOverlays(); }
     if (cameraChanged) {
       this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
       this.camera = this.makeCamera(); if (next.mode === "2d") this.camera.up.set(0, 0, -1);
@@ -606,7 +646,7 @@ export class PlanViewport {
   private inspectScene(group?: string) {
     const round = (n: number) => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
     const vector = (v: THREE.Vector3) => v.toArray().map(round);
-    const groups = { land: this.land, envelope: this.envelope, floor2d: this.model?.root, floor3d: this.model?.root, routes: this.walkingRoutes.group, heatmap: this.trafficHeatmap.group, grid: this.grid };
+    const groups = { land: this.land, envelope: this.envelope, floor2d: this.model?.root, floor3d: this.model?.root, routes: this.walkingRoutes.group, heatmap: this.trafficHeatmap.group, airflow: this.ventilationAirflow.group, wind: this.ventilationWind.group, roomSelection: this.roomSelection, grid: this.grid };
     const summarize = (object: THREE.Object3D | null | undefined) => {
       if (!object) return null;
       let objects = 0, meshes = 0, visibleMeshes = 0;
@@ -633,7 +673,7 @@ export class PlanViewport {
     this.renderer.domElement.removeEventListener("pointerleave", this.pointerLeave);
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
-    if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();this.trafficHeatmap.dispose();this.ventilationHeatmap.dispose();
+    if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();this.trafficHeatmap.dispose();this.ventilationHeatmap.dispose();this.ventilationAirflow.dispose();this.ventilationWind.dispose();disposeTree(this.roomSelection);
     this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
     if(this.model) disposeTree(this.model.root); disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();
