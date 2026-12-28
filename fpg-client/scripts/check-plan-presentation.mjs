@@ -32,10 +32,13 @@ assert.ok(contactAt(model.wallContact, 44, 23.9)?.uv.y < .2 && contactAt(model.w
 assert.ok(contactAt(model.wallContact, 10.1, 1.5)?.uv.y > .99, "contact stays continuous below a window");
 assert.ok(hasContact(model.groundShadow, -8, 30) && !hasContact(model.groundShadow, -12, 30), "ground shading follows the apron with a limited spread");
 const provisional = buildPlan(sampleFloorPlan, true);
-assert.ok(!provisional.wallContact && !provisional.groundShadow && !provisional.floorShadow, "provisional geometry has no shading layers");
+assert.ok(!provisional.wallContact && !provisional.groundShadow && !provisional.floorShadow && !provisional.floorFinishes
+  && !provisional.openingTrim.children.length, "provisional geometry has no finishes or decorative trim");
 assert.ok(model.floorShadow?.receiveShadow && model.floorShadow.material.isShadowMaterial && !model.floorShadow.castShadow, "one floor layer receives directional shadows");
 assert.ok(model.walls.children.every(wall => wall.castShadow) && model.labels.children.every(label => !label.castShadow));
-assert.ok(model.details.children.filter(detail => detail.material.userData?.vizColor === "window").every(detail => !detail.castShadow), "glazing does not cast shadows");
+const glass = model.details.children.filter(detail => detail.material?.userData?.vizColor === "window-glass");
+assert.ok(glass.length && glass.every(detail => !detail.castShadow), "glazing does not cast shadows");
+assert.ok(model.floorFinishes.children.length === 2 && model.floorFinishes.children.every(mesh => mesh.material.map.generateMipmaps), "sample tiles and planks each use one mipmapped batch");
 disposeTree(provisional.root);
 const arch = model.details.children.find(mesh => mesh.userData.arch);
 assert.ok(arch, "cased opening has an arch");
@@ -94,6 +97,11 @@ const seenLabel = sightline.intersectObject(firstLabel)[0];
 assert.ok(wallBeforeLabel && seenLabel && wallBeforeLabel.distance < seenLabel.distance, "a wall must occlude a room label behind it");
 const windowRay = new Raycaster(new Vector3(18, 15, 10), new Vector3(0, 0, -1));
 assert.ok(windowRay.intersectObjects(model.details.children).some(hit => (Array.isArray(hit.object.material) ? hit.object.material[hit.face.materialIndex] : hit.object.material).transparent), "window glazing must remain in the opening");
+const trimAt = (x, height) => new Raycaster(new Vector3(x,height,10),new Vector3(0,0,-1)).intersectObject(model.openingTrim)[0]?.object.material.userData.vizColor;
+assert.equal(trimAt(18.5, 15), "window-frame", "a wide window has one central mullion");
+assert.equal(trimAt(18, 15), undefined, "the pane beside the mullion remains open");
+assert.equal(trimAt(18, 9.2), "window-sill", "sill sits below the pane");
+assert.equal(new Raycaster(new Vector3(43,10,-28),new Vector3(1,0,0)).intersectObject(model.openingTrim).filter(hit => hit.distance < 4).length, 0, "doorway trim preserves the open width");
 for (const lintel of model.details.children.filter(mesh => mesh.userData.lintelBottom !== undefined && !mesh.userData.arch)) {
   assert.equal(lintel.position.y + (model.constructionHeight - lintel.userData.lintelBottom) * lintel.scale.y / 2, 35);
 }
@@ -106,6 +114,10 @@ for (const height of [5, 15, 22, 40]) {
     if (detail.visible) assert.ok(detail.position.y + (top-bottom)*detail.scale.y/2 <= height+1e-9);
   }
   assert.equal(arch.material[0].clippingPlanes[0].constant, height);
+  for (const trim of model.openingTrim.children.filter(mesh => mesh.visible)) {
+    const [bottom, top] = trim.userData.verticalRange;
+    assert.ok(trim.position.y + (top-bottom)*trim.scale.y/2 <= height+1e-9, "trim follows the wall cut");
+  }
   for (const cap of model.details.children.filter(mesh => mesh.userData.archCap && mesh.visible)) {
     assert.equal(cap.position.y, height, "arch cut caps follow the selected height");
     assert.ok(cap.scale.x > 0);
@@ -259,7 +271,7 @@ for (const reverse of [false,true]) {
   const openings=[[4,12],[8,16]].map(([a,b],i)=>({id:`o${i}`,opening_type:"window",purpose:i ? "ventilation" : "window",start:{x:a,y:0},end:{x:b,y:0},connected_room_ids:[]}));
   const scene=buildPlan({...sampleFloorPlan,rooms:[],walls,openings});
   assert.ok(scene.symbols.children.length <= 8,"overlapping windows do not duplicate endpoint symbols");
-  assert.ok(scene.details.children.filter(mesh=>mesh.material?.userData?.vizColor==="window").length <= 3,"overlapping windows form one non-overlapping pane union");
+  assert.ok(scene.details.children.filter(mesh=>mesh.material?.userData?.vizColor==="window-glass").length <= 3,"overlapping windows form one non-overlapping pane union");
   disposeTree(scene.root);
 }
 // Passage openings take precedence over overlapping glazing regardless of input order.
@@ -270,7 +282,7 @@ for (const reverse of [false,true]) {
     {id:"door",opening_type:"door",purpose:"door",start:{x:10,y:0},end:{x:18,y:0},connected_room_ids:[]},
   ]; if (reverse) openings.reverse();
   const scene=buildPlan({...sampleFloorPlan,rooms:[],walls:[wall],openings}); scene.root.updateMatrixWorld(true);
-  const paneAt=x=>new Raycaster(new Vector3(x,15,2),new Vector3(0,0,-1)).intersectObjects(scene.details.children).some(hit=>hit.object.material.userData.vizColor==="window");
+  const paneAt=x=>new Raycaster(new Vector3(x,15,2),new Vector3(0,0,-1)).intersectObjects(scene.details.children).some(hit=>hit.object.material.userData.vizColor==="window-glass");
   assert.ok(paneAt(7),"window portion outside the doorway remains glazed");
   assert.ok(!paneAt(12),"doorway wins the conflicting window span");
   assert.ok(!paneAt(16),"door remains clear outside the window span");

@@ -287,14 +287,16 @@ export class PlanViewport {
   }
   private applyContactVisibility() {
     if (!this.model) return;
-    const { wallContact, groundShadow } = this.model;
+    const { wallContact, groundShadow, floorFinishes } = this.model;
     const show = this.model.root.visible && !this.provisional && this.settings.mode === "3d";
+    const heatmap = this.trafficHeatmap.group.visible || this.ventilationHeatmap.group.visible;
+    if (floorFinishes) floorFinishes.visible = show && this.presentation > 0 && !heatmap;
     const opacity = CONTACT_OPACITY[this.settings.appearance];
     if (wallContact) {
       const progress = this.planPresentationProgress();
       const height = progress * this.settings.wallHeight;
       wallContact.material.opacity = opacity.walls * progress * THREE.MathUtils.smoothstep(height, .22, 5);
-      wallContact.visible = show && wallContact.material.opacity > 0 && !this.trafficHeatmap.group.visible && !this.ventilationHeatmap.group.visible;
+      wallContact.visible = show && wallContact.material.opacity > 0 && !heatmap;
     }
     if (groundShadow) {
       const transition = this.planTransition;
@@ -760,7 +762,9 @@ export class PlanViewport {
     };
     if (group) {
       if (!Object.prototype.hasOwnProperty.call(groups, group)) throw new Error("Unknown scene group");
-      return { group, state: summarize(groups[group as keyof typeof groups]), shadow: { visible: this.model?.floorShadow?.visible ?? false, updates: this.shadowUpdates } };
+      return { group, state: summarize(groups[group as keyof typeof groups]), shadow: { visible: this.model?.floorShadow?.visible ?? false, updates: this.shadowUpdates },
+        floorFinishesVisible: this.model?.floorFinishes?.visible ?? false,
+        visibleTrimBatches: this.model?.details.visible ? this.model.openingTrim.children.filter(mesh => mesh.visible).length : 0 };
     }
     const { render, memory } = this.renderer.info;
     return { workspace: this.workspace, settings: { ...this.settings }, camera: { type: this.camera.type, position: vector(this.camera.position), target: vector(this.controls.target), zoom: round(this.camera.zoom), near: this.camera.near, far: this.camera.far }, viewport: { rendererId: this.rendererId, sceneId: this.scene.uuid, width: this.width, height: this.height, pixelRatio: this.renderer.getPixelRatio() }, groups: Object.fromEntries(Object.entries(groups).map(([name, object]) => [name, summarize(object)])), rendering: { calls: render.calls, triangles: render.triangles, lines: render.lines, geometries: memory.geometries, textures: memory.textures } };
