@@ -1,7 +1,7 @@
 import type { GenerationState } from "./job-state";
-import { area } from "../land/geometry";
 import type { ViewSettings } from "../visualization/plan-viewport";
-import { EvaluationPanel, type AnalyticsChange, type VentilationControls } from "./EvaluationPanel";
+import { FinalResultPanel } from "./FinalResultPanel";
+import type { AnalyticsChange, VentilationControls } from "./EvaluationPanel";
 import type { VentilationMetric } from "./ventilation-evaluation";
 
 const outcomes:Record<string,string>={target_reached:"Target quality reached",acceptable_fallback:"Acceptable fallback selected",budget_exhausted:"Time budget exhausted",cancelled:"Cancelled",shutdown:"Server shut down",error:"Generation failed"};
@@ -30,6 +30,8 @@ export function JobPanel({state,settings,update,cancel,reconcile,retryResult,res
   const detail = phase === "cancelling" ? "Waiting for confirmation from the server."
     : !active && outcome && outcome !== heading && termination !== "cancelled" ? outcome : null;
 
+  if (result) return <FinalResultPanel result={result} settings={settings} update={update} feedback={saveFeedback} save={onSave} savePending={savePending} onReturn={reset} walkingRoutes={walkingRoutes} trafficHeatmap={trafficHeatmap} ventilationHeatmap={ventilationHeatmap} ventilationMetric={ventilationMetric} ventilationOpacity={ventilationOpacity} ventilationControls={ventilationControls} updateAnalytics={updateAnalytics}/>;
+
   return <div className="job-panel">
     <div className="job-status" data-tone={tone}>
       <div className="panel-heading-row">
@@ -37,7 +39,6 @@ export function JobPanel({state,settings,update,cancel,reconcile,retryResult,res
           <h2 id="properties-title">{heading}</h2>
           {detail && !(tone === "error" && state.error) && <p className={termination === "acceptable_fallback" ? "job-fallback" : undefined}>{detail}</p>}
         </div>
-        {result && <button className="icon-button" type="button" title="Save floor plan" aria-label="Save floor plan" disabled={savePending} onClick={onSave}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12l4 4v14H3V3zM7 3v6h10V3M7 21v-7h10v7"/></svg></button>}
       </div>
       {tone === "error" && state.error && <p role="alert">{state.error}</p>}
       {saveFeedback && <p role="status">{saveFeedback}</p>}
@@ -54,20 +55,6 @@ export function JobPanel({state,settings,update,cancel,reconcile,retryResult,res
       {assessment && <div><dt>Latest assessment{assessment.run !== null ? ` · run ${assessment.run}` : ""}</dt><dd>{assessment.score.toFixed(1)}</dd></div>}
     </dl>}
     {state.preview && !result && <p className="job-preview-note">Provisional geometry may be from an earlier attempt.</p>}
-
-    {result && <>
-      <dl className="summary-list job-metrics">
-        <div><dt>Overall score</dt><dd>{result.score.toFixed(1)}</dd></div>
-        <div><dt>Duration</dt><dd>{result.duration_seconds.toFixed(1)} s</dd></div>
-        <div><dt>Floor dimensions</dt><dd>{(result.floor_plan.width/10).toFixed(1)} × {(result.floor_plan.length/10).toFixed(1)} m</dd></div>
-        <div><dt>Floor area</dt><dd>{(area(result.floor_plan.boundary)/100).toFixed(1)} m²</dd></div>
-      </dl>
-      {result.warnings.length > 0 && <div className="land-message land-message-stale job-notice">
-        <h3>Warnings</h3>
-        <ul>{result.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>
-      </div>}
-      <EvaluationPanel result={result} walkingRoutes={walkingRoutes} heatmap={trafficHeatmap} ventilationHeatmap={ventilationHeatmap} ventilationMetric={ventilationMetric} ventilationOpacity={ventilationOpacity} ventilationControls={ventilationControls} onChange={updateAnalytics}/>
-    </>}
 
     {(phase === "queued" || phase === "running") && <button className="secondary-button job-cancel" type="button" onClick={cancel}>Cancel generation</button>}
     {!active && <div className="job-actions">
