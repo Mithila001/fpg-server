@@ -3,6 +3,9 @@ import type { TrafficRoute } from "../generation/analytics-types";
 import type { CanvasAppearance } from "./colors";
 import type { FloorPlan, Point } from "./floor-plan";
 import { openingsOnWall } from "./wall-openings.ts";
+import { normalizeTurnClusters } from "./walking-route-normalization.ts";
+import { assignRouteElevations, interpolateRoute, resampleRoute } from "./walking-route-presentation.ts";
+import { bidirectionalRouteDistance, createRouteMarker } from "./walking-route-marker.ts";
 
 const ROUTE_CONFIG = {
   width: 0.4,
@@ -11,6 +14,11 @@ const ROUTE_CONFIG = {
   hoverTolerance: 13,
   laneSpacing: 0.8,
   maxLaneOffset: 1.2,
+  maxStackHeight: 10,
+  verticalSpacing: 1,
+  markerHeight: 0.08,
+  animationSpeed: 5.2,
+  markerRadiusMultiplier: 1.1,
   exteriorWallThickness: 1.8,
   interiorWallThickness: 1.05,
   cornerRadius: 2.25,
@@ -18,17 +26,13 @@ const ROUTE_CONFIG = {
   straightCrossTolerance: 0.12,
   cornerSteps: 5,
   floorHeight: 0.16,
-  animationSpeed: 5.2,
-  pulseCount: 2,
-  pulseRadius: 0.2,
-  pulseOpacity: 0.9,
   trimRoomFraction: 0.2,
   trimMaxUnits: 6,
   trimRouteFraction: 0.2,
-  routeShadeSteps: [-0.12, 0, 0.12],
+  routeShadeSteps: [-0.035, 0, 0.035],
   palette: {
-    light: ["#087c91", "#bd5a09", "#6652ad", "#24753e", "#ae334c", "#2560a8"],
-    dark: ["#54d8ed", "#ffad65", "#b6a2ff", "#83dc9b", "#ff879b", "#8bbcff"],
+    light: ["#2563EB", "#059669", "#EA580C", "#9333EA", "#DB2777", "#0891B2", "#CA8A04", "#DC2626"],
+    dark: ["#60A5FA", "#34D399", "#FB923C", "#C084FC", "#F472B6", "#22D3EE", "#FACC15", "#F87171"],
   },
 } as const;
 
@@ -36,10 +40,21 @@ type ScreenPointer = { x: number; y: number } | null;
 type RenderedRoute = {
   group: THREE.Group;
   points: Point[];
+  lanePoints: Point[];
+  centerPoints: Point[];
+  morphSafe: boolean;
+  elevation: number;
+  baseMesh: THREE.Mesh;
+  highlightMesh: THREE.Mesh;
+  alternateBase: THREE.Mesh | null;
+  alternateHighlight: THREE.Mesh | null;
   base: THREE.MeshBasicMaterial;
   highlight: THREE.MeshBasicMaterial;
-  pulseMaterials: THREE.MeshBasicMaterial[];
-  pulseMeshes: THREE.Mesh[];
+  marker: THREE.Group;
+  markerMaterial: THREE.MeshBasicMaterial;
+  markerOutlineMaterial: THREE.MeshBasicMaterial;
+  phaseDistance: number;
+  paletteIndex: number;
   length: number;
   cumulative: number[];
   color: string;
@@ -84,7 +99,7 @@ const polygonEdges = (polygon: Point[]) => polygon.map((a, index) => [a, polygon
   .filter(([a, b]) => segmentLength(a, b) > 1e-8);
 
 function routeClearance(plan: FloorPlan) {
-  const radius = Math.max(ROUTE_CONFIG.highlightWidth / 2, ROUTE_CONFIG.width / 2, ROUTE_CONFIG.pulseRadius);
+  const radius = Math.max(ROUTE_CONFIG.highlightWidth / 2, ROUTE_CONFIG.width / 2, ROUTE_CONFIG.width * ROUTE_CONFIG.markerRadiusMultiplier);
   const rooms = plan.rooms.filter(room => room.boundary.length >= 3).map(room => room.boundary);
   const solids: Point[][] = [];
   const passages = plan.openings.filter(opening => opening.opening_type === "door");
@@ -231,11 +246,28 @@ function trimRouteEndpoints(points: readonly Point[], route: TrafficRoute, plan:
   return trimEndpoint(trimEndpoint(points, byId.get(route.source_id), true), byId.get(route.destination_id), false);
 }
 
-function sourceColor(sourceId: string, variant: number, appearance: CanvasAppearance) {
-  const colors = ROUTE_CONFIG.palette[appearance];
+function sourceHash(sourceId: string) {
   let hash = 2166136261;
   for (let index = 0; index < sourceId.length; index++) hash = Math.imul(hash ^ sourceId.charCodeAt(index), 16777619);
-  const color = new THREE.Color(colors[(hash >>> 0) % colors.length]);
+  return hash >>> 0;
+}
+
+function sourcePaletteIndices(sourceIds: readonly string[]) {
+  const count = ROUTE_CONFIG.palette.light.length;
+  const used = new Set<number>(), indices = new Map<string, number>();
+  for (const sourceId of [...new Set(sourceIds)].sort()) {
+    const hashed = sourceHash(sourceId) % count;
+    let index = hashed;
+    while (used.has(index) && used.size < count) index = (index + 1) % count;
+    indices.set(sourceId, index);
+    used.add(index);
+  }
+  return indices;
+}
+
+function sourceColor(sourceId: string, variant: number, appearance: CanvasAppearance, paletteIndex?: number) {
+  const colors = ROUTE_CONFIG.palette[appearance];
+  const color = new THREE.Color(colors[paletteIndex ?? sourceHash(sourceId) % colors.length]);
   const shade = ROUTE_CONFIG.routeShadeSteps[variant % ROUTE_CONFIG.routeShadeSteps.length];
   return color.offsetHSL(0, 0, shade).getStyle();
 }
@@ -321,37 +353,53 @@ function sharedLanes(routes: readonly { points: Point[] }[], isWalkable?: Return
 }
 
 function strokeShape(points: readonly Point[], width: number) {
-  const half = width / 2;
-  const vertices: number[] = [], indices: number[] = [];
-  const sides = points.map((_, index) => {
-    const previous = points[Math.max(0, index - 1)], next = points[Math.min(points.length - 1, index + 1)];
-    const dx = next.x - previous.x, dy = next.y - previous.y, length = Math.hypot(dx, dy) || 1;
-    return { x: -dy / length, y: dx / length };
-  });
-  // Each pair of triangles stays in the swept disk of its own segment, even at a tight turn.
-  points.forEach((point, i) => {
-    const { x, y } = sides[i];
-    vertices.push(point.x + x * half, 0, -(point.y + y * half), point.x - x * half, 0, -(point.y - y * half));
-    if (i > 0) indices.push(2*i-2, 2*i-1, 2*i, 2*i, 2*i-1, 2*i+1);
-  });
+  const geometry = new THREE.BufferGeometry();
+  const indices: number[] = [];
+  for (let i = 1; i < points.length; i++) indices.push(2*i-2, 2*i-1, 2*i, 2*i, 2*i-1, 2*i+1);
   for (const endpoint of [0, points.length - 1]) {
-    const point = points[endpoint], side = sides[endpoint];
-    const angle = Math.atan2(side.y, side.x) + (endpoint ? Math.PI : 0);
-    const center = vertices.length / 3;
-    vertices.push(point.x, 0, -point.y);
+    const center = 2 * points.length + (endpoint ? 6 : 0);
+    const first = 2 * points.length + (endpoint ? 7 : 1);
     let previous = 2 * endpoint + Number(endpoint !== 0);
     for (let step = 1; step < 6; step++) {
-      const theta = angle + Math.PI * step / 6, current = vertices.length / 3;
-      vertices.push(point.x + half * Math.cos(theta), 0, -(point.y + half * Math.sin(theta)));
+      const current = first + step - 1;
       indices.push(center, previous, current);
       previous = current;
     }
     indices.push(center, previous, 2 * endpoint + Number(endpoint === 0));
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(points.length * 2 * 3 + 12 * 3), 3));
   geometry.setIndex(indices);
+  updateStrokeShape(geometry, points, width);
   return geometry;
+}
+
+function updateStrokeShape(geometry: THREE.BufferGeometry, points: readonly Point[], width: number, updateBounds = true) {
+  const half = width / 2;
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  let startSideX = 0, startSideY = 1, endSideX = 0, endSideY = 1;
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index];
+    const previous = points[Math.max(0, index - 1)], next = points[Math.min(points.length - 1, index + 1)];
+    const dx = next.x - previous.x, dy = next.y - previous.y, length = Math.hypot(dx, dy) || 1;
+    const sideX = -dy / length, sideY = dx / length;
+    if (index === 0) { startSideX = sideX; startSideY = sideY; }
+    if (index === points.length - 1) { endSideX = sideX; endSideY = sideY; }
+    position.setXYZ(2 * index, point.x + sideX * half, 0, -(point.y + sideY * half));
+    position.setXYZ(2 * index + 1, point.x - sideX * half, 0, -(point.y - sideY * half));
+  }
+  for (const endpoint of [0, points.length - 1]) {
+    const point = points[endpoint];
+    const sideX = endpoint ? endSideX : startSideX, sideY = endpoint ? endSideY : startSideY;
+    const angle = Math.atan2(sideY, sideX) + (endpoint ? Math.PI : 0);
+    const center = points.length * 2 + (endpoint ? 6 : 0);
+    position.setXYZ(center, point.x, 0, -point.y);
+    for (let step = 1; step < 6; step++) {
+      const theta = angle + Math.PI * step / 6, current = center + step;
+      position.setXYZ(current, point.x + half * Math.cos(theta), 0, -(point.y + half * Math.sin(theta)));
+    }
+  }
+  position.needsUpdate = true;
+  if (updateBounds) geometry.computeBoundingSphere();
 }
 
 export class WalkingRouteOverlay {
@@ -360,6 +408,7 @@ export class WalkingRouteOverlay {
   private visible = false;
   private motionEnabled = typeof window === "undefined" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   private hovered: number | null = null;
+  private presentation = 0;
   private frame: number | null = null;
   private animationStart = 0;
   private readonly onChange: () => void;
@@ -377,16 +426,34 @@ export class WalkingRouteOverlay {
     const valid = routes.flatMap(route => {
       const points = route.points.map(([x, y]) => ({ x, y })).filter((point, i, all) => !i || segmentLength(all[i - 1], point) > 1e-5);
       const trimmed = trimRouteEndpoints(points, route, plan);
-      if (isWalkable(trimmed)) return [{ route, points: trimmed }];
-      return isWalkable(points) ? [{ route, points }] : [];
+      const walkable = isWalkable(trimmed) ? trimmed : isWalkable(points) ? points : null;
+      if (!walkable) return [];
+      const normalized = normalizeTurnClusters(walkable, isWalkable);
+      return [{ route, points: isWalkable(normalized) ? normalized : walkable }];
     });
     const paths = sharedLanes(valid, isWalkable);
-    const shadeBySource = new Map<string, number>();
-    valid.forEach(({ route, points: original }, index) => {
+    const prepared = valid.map(({ route, points: centerline }, index) => {
       const lane = paths[index];
-      const separated = isWalkable(lane.points) ? lane.points : original;
-      const rounded = smooth(separated, isWalkable, lane.transitions);
-      const points = isWalkable(rounded) ? rounded : separated;
+      const separated = isWalkable(lane.points) ? lane.points : centerline;
+      const roundedLane = smooth(separated, isWalkable, lane.transitions);
+      const laneBase = isWalkable(roundedLane) ? roundedLane : separated;
+      const normalizedLane = normalizeTurnClusters(laneBase, isWalkable, { clusterDistance: 5, maxDeviation: 0.1 });
+      const lanePoints = isWalkable(normalizedLane) ? normalizedLane : laneBase;
+      const roundedCenter = smooth(centerline, isWalkable);
+      const centerPoints = isWalkable(roundedCenter) ? roundedCenter : centerline;
+      const count = Math.max(lanePoints.length, centerPoints.length, 2);
+      const from = resampleRoute(lanePoints, count), to = resampleRoute(centerPoints, count);
+      const morphSafe = [from, to, ...Array.from({ length: 19 }, (_, step) => interpolateRoute(from, to, (step + 1) / 20, count))]
+        .every(candidate => isWalkable(candidate));
+      return { route, lanePoints: morphSafe ? from : lanePoints, centerPoints: morphSafe ? to : centerPoints, morphSafe };
+    });
+    const elevations = assignRouteElevations(prepared.map(item => item.centerPoints), ROUTE_CONFIG.floorHeight,
+      ROUTE_CONFIG.maxStackHeight - ROUTE_CONFIG.floorHeight - ROUTE_CONFIG.markerHeight,
+      ROUTE_CONFIG.verticalSpacing);
+    const paletteIndices = sourcePaletteIndices(prepared.map(({ route }) => route.source_id));
+    const shadeBySource = new Map<string, number>();
+    prepared.forEach(({ route, lanePoints, centerPoints, morphSafe }, index) => {
+      const points = lanePoints;
       const cumulative = [0];
       for (let i = 1; i < points.length; i++) cumulative.push(cumulative[i - 1] + segmentLength(points[i - 1], points[i]));
       const length = cumulative[cumulative.length - 1];
@@ -396,30 +463,43 @@ export class WalkingRouteOverlay {
       group.userData.routeIndex = this.rendered.length;
       const variant = shadeBySource.get(route.source_id) ?? 0;
       shadeBySource.set(route.source_id, variant + 1);
-      const color = sourceColor(route.source_id, variant, appearance);
+      const color = sourceColor(route.source_id, variant, appearance, paletteIndices.get(route.source_id));
+      const paletteIndex = paletteIndices.get(route.source_id)!;
       const base = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const highlight = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
       const baseMesh = new THREE.Mesh(strokeShape(points, ROUTE_CONFIG.width), base);
+      baseMesh.frustumCulled = false;
       baseMesh.position.y = ROUTE_CONFIG.floorHeight;
       baseMesh.userData.routeIndex = this.rendered.length;
       group.add(baseMesh);
       const highlightMesh = new THREE.Mesh(strokeShape(points, ROUTE_CONFIG.highlightWidth), highlight);
+      highlightMesh.frustumCulled = false;
       highlightMesh.position.y = ROUTE_CONFIG.floorHeight + 0.015;
       highlightMesh.visible = false;
       highlightMesh.userData.routeIndex = this.rendered.length;
       group.add(highlightMesh);
-      const pulseMaterials: THREE.MeshBasicMaterial[] = [], pulseMeshes: THREE.Mesh[] = [];
-      for (let pulse = 0; pulse < ROUTE_CONFIG.pulseCount; pulse++) {
-        const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: ROUTE_CONFIG.pulseOpacity, depthWrite: false });
-        const mesh = new THREE.Mesh(new THREE.SphereGeometry(ROUTE_CONFIG.pulseRadius, 8, 6), material);
-        mesh.visible = false;
-        group.add(mesh);
-        pulseMaterials.push(material); pulseMeshes.push(mesh);
+      const alternateBaseMaterial = morphSafe ? null : new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      const alternateHighlightMaterial = morphSafe ? null : new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      const alternateBase = alternateBaseMaterial ? new THREE.Mesh(strokeShape(centerPoints, ROUTE_CONFIG.width), alternateBaseMaterial) : null;
+      const alternateHighlight = alternateHighlightMaterial ? new THREE.Mesh(strokeShape(centerPoints, ROUTE_CONFIG.highlightWidth), alternateHighlightMaterial) : null;
+      if (alternateBase && alternateHighlight) {
+        alternateBase.position.y = elevations[index]; alternateHighlight.position.y = elevations[index] + 0.015;
+        alternateHighlight.visible = false;
+        group.add(alternateBase, alternateHighlight);
       }
+      const marker = createRouteMarker(color, ROUTE_CONFIG.width, appearance === "dark" ? "#f8fafc" : "#172033", ROUTE_CONFIG.markerRadiusMultiplier);
+      const markerOutlineMaterial = (marker.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      const markerMaterial = (marker.children[1] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      const phaseDistance = sourceHash(`${route.source_id}\u0000${route.destination_id}\u0000${variant}`) / 0x100000000 * length * 2;
+      marker.visible = false;
+      group.add(marker);
       group.visible = this.visible;
       this.group.add(group);
-      this.rendered.push({ group, points, base, highlight, pulseMaterials, pulseMeshes, length, cumulative, color, sourceId: route.source_id, shadeVariant: variant });
+      this.rendered.push({ group, points: points.map(point => ({ ...point })), lanePoints, centerPoints, morphSafe, elevation: elevations[index], baseMesh,
+        highlightMesh, alternateBase, alternateHighlight, base, highlight, marker, markerMaterial, markerOutlineMaterial, phaseDistance,
+        paletteIndex, length, cumulative, color, sourceId: route.source_id, shadeVariant: variant });
     });
+    this.updatePresentation(this.presentation, true);
     this.setAppearance(appearance);
     this.updateEmphasis();
     if (this.visible) this.startAnimation();
@@ -428,10 +508,13 @@ export class WalkingRouteOverlay {
 
   setAppearance(appearance: CanvasAppearance) {
     for (const route of this.rendered) {
-      const color = sourceColor(route.sourceId, route.shadeVariant, appearance);
+      const color = sourceColor(route.sourceId, route.shadeVariant, appearance, route.paletteIndex);
       route.color = color;
       route.base.color.set(color); route.highlight.color.set(color);
-      route.pulseMaterials.forEach(material => material.color.set(color));
+      route.markerMaterial.color.set(color);
+      route.markerOutlineMaterial.color.set(appearance === "dark" ? "#f8fafc" : "#172033");
+      if (route.alternateBase) (route.alternateBase.material as THREE.MeshBasicMaterial).color.set(color);
+      if (route.alternateHighlight) (route.alternateHighlight.material as THREE.MeshBasicMaterial).color.set(color);
     }
     this.onChange();
   }
@@ -441,15 +524,65 @@ export class WalkingRouteOverlay {
     this.visible = visible;
     this.group.visible = visible;
     this.rendered.forEach(route => { route.group.visible = visible; });
-    if (visible) this.startAnimation(); else { this.stopAnimation(); this.setHovered(null); }
+    if (visible) {
+      if (this.motionEnabled) this.startAnimation(); else this.updateMarkerPositions(0);
+    } else { this.stopAnimation(); this.setHovered(null); }
     this.onChange();
   }
 
   setMotionEnabled(enabled: boolean) {
     this.motionEnabled = enabled;
-    if (enabled && this.visible) this.startAnimation(); else this.stopAnimation();
-    this.rendered.forEach(route => route.pulseMeshes.forEach(mesh => { mesh.visible = enabled && this.visible; }));
+    if (enabled && this.visible) this.startAnimation();
+    else {
+      this.stopAnimation();
+      if (this.visible) this.updateMarkerPositions(0);
+      else this.rendered.forEach(route => { route.marker.visible = false; });
+    }
     this.onChange();
+  }
+
+  updatePresentation(value: number, force = false) {
+    const next = THREE.MathUtils.clamp(value, 0, 1);
+    if (!force && next === this.presentation) return;
+    this.presentation = next;
+    const progress = this.presentation;
+    this.rendered.forEach((route, index) => {
+      const elevation = THREE.MathUtils.lerp(ROUTE_CONFIG.floorHeight, route.elevation, progress);
+      if (route.morphSafe) {
+        route.lanePoints.forEach((from, point) => {
+          route.points[point].x = from.x + (route.centerPoints[point].x - from.x) * progress;
+          route.points[point].y = from.y + (route.centerPoints[point].y - from.y) * progress;
+        });
+        updateStrokeShape(route.baseMesh.geometry, route.points, ROUTE_CONFIG.width, false);
+        updateStrokeShape(route.highlightMesh.geometry, route.points, ROUTE_CONFIG.highlightWidth, false);
+        route.baseMesh.position.y = elevation;
+        route.highlightMesh.position.y = elevation + 0.015;
+      } else {
+        const fade = THREE.MathUtils.smoothstep(progress, 0.35, 0.65);
+        route.points = progress < 0.5 ? route.lanePoints : route.centerPoints;
+        route.baseMesh.position.y = elevation;
+        route.highlightMesh.position.y = elevation + 0.015;
+        if (route.alternateBase && route.alternateHighlight) {
+          route.alternateBase.position.y = elevation;
+          route.alternateHighlight.position.y = elevation + 0.015;
+          const emphasis = this.hovered === null ? 0.9 : index === this.hovered ? 1 : ROUTE_CONFIG.inactiveOpacity;
+          (route.baseMesh.material as THREE.MeshBasicMaterial).opacity = emphasis * (1 - fade);
+          (route.alternateBase.material as THREE.MeshBasicMaterial).opacity = emphasis * fade;
+          route.alternateHighlight.visible = this.visible && index === this.hovered;
+          route.highlightMesh.visible = this.visible && index === this.hovered && fade < 1;
+          (route.alternateHighlight.material as THREE.MeshBasicMaterial).opacity = 0.95 * fade;
+        }
+      }
+      let length = 0;
+      if (route.cumulative.length !== route.points.length) route.cumulative = new Array(route.points.length);
+      route.cumulative[0] = 0;
+      for (let point = 1; point < route.points.length; point++) {
+        length += segmentLength(route.points[point - 1], route.points[point]);
+        route.cumulative[point] = length;
+      }
+      route.length = length;
+    });
+    this.updateMarkerPositions(this.motionEnabled && this.visible ? (performance.now() - this.animationStart) / 1000 : 0);
   }
 
   clearRoutes() {
@@ -467,23 +600,23 @@ export class WalkingRouteOverlay {
     camera.updateMatrixWorld(true);
     const mouse = new THREE.Vector2(pointer.x / width * 2 - 1, 1 - pointer.y / height * 2);
     const raycaster = new THREE.Raycaster(); raycaster.setFromCamera(mouse, camera);
-    let bestRoute: number | null = null, bestDistance: number = ROUTE_CONFIG.hoverTolerance;
+    let bestRoute: number | null = null, bestDistance: number = ROUTE_CONFIG.hoverTolerance, bestDepth = Infinity;
     this.rendered.forEach((route, routeIndex) => {
       for (let segment = 1; segment < route.points.length; segment++) {
-        const a = new THREE.Vector3(route.points[segment - 1].x, ROUTE_CONFIG.floorHeight + 0.015, -route.points[segment - 1].y).applyMatrix4(this.group.matrixWorld).project(camera);
-        const b = new THREE.Vector3(route.points[segment].x, ROUTE_CONFIG.floorHeight + 0.015, -route.points[segment].y).applyMatrix4(this.group.matrixWorld).project(camera);
+        const a = new THREE.Vector3(route.points[segment - 1].x, route.baseMesh.position.y + 0.015, -route.points[segment - 1].y).applyMatrix4(this.group.matrixWorld).project(camera);
+        const b = new THREE.Vector3(route.points[segment].x, route.baseMesh.position.y + 0.015, -route.points[segment].y).applyMatrix4(this.group.matrixWorld).project(camera);
         const ax = (a.x + 1) * width / 2, ay = (1 - a.y) * height / 2, bx = (b.x + 1) * width / 2, by = (1 - b.y) * height / 2;
         const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
         const t = length2 ? Math.max(0, Math.min(1, ((pointer.x - ax) * dx + (pointer.y - ay) * dy) / length2)) : 0;
         const distance = Math.hypot(pointer.x - ax - t * dx, pointer.y - ay - t * dy);
-        if (distance >= bestDistance) continue;
+        if (distance > bestDistance + 0.25) continue;
         const candidate = new THREE.Vector3().lerpVectors(a, b, t);
         raycaster.setFromCamera(new THREE.Vector2(candidate.x, candidate.y), camera);
-        const worldPoint = new THREE.Vector3(route.points[segment - 1].x + (route.points[segment].x - route.points[segment - 1].x) * t, ROUTE_CONFIG.floorHeight + 0.015, -(route.points[segment - 1].y + (route.points[segment].y - route.points[segment - 1].y) * t)).applyMatrix4(this.group.matrixWorld);
+        const worldPoint = new THREE.Vector3(route.points[segment - 1].x + (route.points[segment].x - route.points[segment - 1].x) * t, route.baseMesh.position.y + 0.015, -(route.points[segment - 1].y + (route.points[segment].y - route.points[segment - 1].y) * t)).applyMatrix4(this.group.matrixWorld);
         const routeDistance = raycaster.ray.origin.distanceTo(worldPoint);
         const hit = raycaster.intersectObjects([...occluders], true).find(item => visibleInTree(item.object) && item.object.userData.routeIgnoreOcclusion !== true);
         if (hit && hit.distance + 0.25 < routeDistance) continue;
-        bestDistance = distance; bestRoute = routeIndex;
+        if (distance < bestDistance - 0.25 || routeDistance < bestDepth) { bestDistance = distance; bestDepth = routeDistance; bestRoute = routeIndex; }
       }
     });
     this.setHovered(bestRoute);
@@ -507,13 +640,16 @@ export class WalkingRouteOverlay {
     this.rendered.forEach((route, index) => {
       const isHovered = index === this.hovered;
       route.base.opacity = this.hovered === null ? 0.9 : isHovered ? 1 : ROUTE_CONFIG.inactiveOpacity;
-      const highlight = route.group.children[1];
-      highlight.visible = this.visible && isHovered;
+      route.markerMaterial.opacity = route.base.opacity;
+      route.markerOutlineMaterial.opacity = 0.82 * route.base.opacity;
+      route.highlightMesh.visible = this.visible && isHovered;
+      if (route.alternateHighlight) route.alternateHighlight.visible = this.visible && isHovered && this.presentation > 0.35;
     });
+    this.updatePresentation(this.presentation, true);
   }
 
   private pointAt(route: RenderedRoute, distance: number) {
-    const d = ((distance % route.length) + route.length) % route.length;
+    const d = THREE.MathUtils.clamp(distance, 0, route.length);
     let index = 1;
     while (index < route.cumulative.length - 1 && route.cumulative[index] < d) index++;
     const span = route.cumulative[index] - route.cumulative[index - 1];
@@ -524,36 +660,41 @@ export class WalkingRouteOverlay {
   private startAnimation() {
     if (!this.motionEnabled || !this.visible || this.frame !== null || !this.rendered.length) return;
     this.animationStart = performance.now();
+    this.updateMarkerPositions(0);
     const tick = (now: number) => {
       this.frame = null;
       if (!this.motionEnabled || !this.visible) return;
       const elapsed = (now - this.animationStart) / 1000;
-      for (const route of this.rendered) route.pulseMeshes.forEach((mesh, index) => {
-        const point = this.pointAt(route, elapsed * ROUTE_CONFIG.animationSpeed + index / route.pulseMeshes.length * route.length);
-        mesh.position.set(point.x, ROUTE_CONFIG.floorHeight + 0.08, -point.y);
-        mesh.visible = true;
-      });
+      this.updateMarkerPositions(elapsed);
       this.onChange();
       this.frame = requestAnimationFrame(tick);
     };
     this.frame = requestAnimationFrame(tick);
   }
 
+  private updateMarkerPositions(elapsed: number) {
+    for (const route of this.rendered) {
+      route.marker.visible = this.visible;
+      if (!this.visible || route.length <= 0) continue;
+      const distance = bidirectionalRouteDistance(elapsed, route.length, route.phaseDistance, ROUTE_CONFIG.animationSpeed);
+      const point = this.pointAt(route, distance);
+      route.marker.position.set(point.x, route.baseMesh.position.y + ROUTE_CONFIG.markerHeight - 0.022, -point.y);
+    }
+  }
+
   private stopAnimation() {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
-    this.rendered.forEach(route => route.pulseMeshes.forEach(mesh => { mesh.visible = false; }));
   }
 
   private clear() {
     for (const route of this.rendered) {
-      for (const child of route.group.children) {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          const materials = Array.isArray(child.material) ? child.material : [child.material];
-          materials.forEach(material => material.dispose());
-        }
-      }
+      route.group.traverse(object => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.geometry.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach(material => material.dispose());
+      });
       route.group.removeFromParent();
     }
     this.rendered = [];
@@ -563,5 +704,6 @@ export class WalkingRouteOverlay {
 }
 
 export { routeIsWalkable, trimRouteEndpoints, sourceColor as sourceRouteColor };
+export const WALKING_ROUTE_PALETTE = ROUTE_CONFIG.palette;
 export const smoothWalkingRoute = (points: readonly Point[], plan: FloorPlan) => smooth(points, routeClearance(plan));
 export const separateSharedRoutes = (routes: readonly { points: Point[] }[]) => sharedLanes(routes).map(path => path.points);

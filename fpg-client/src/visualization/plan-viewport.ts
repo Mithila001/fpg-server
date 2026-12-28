@@ -155,6 +155,7 @@ export class PlanViewport {
   private renderScene() {
     this.updateCameraDepthRange();
     this.trafficHeatmap.updatePresentation(this.camera, this.presentation);
+    this.walkingRoutes.updatePresentation(this.presentation);
     this.renderer.render(this.scene, this.camera);
   }
   private updateCameraDepthRange() {

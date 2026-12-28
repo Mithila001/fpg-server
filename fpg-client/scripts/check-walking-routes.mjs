@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { routeIsWalkable, separateSharedRoutes, smoothWalkingRoute, sourceRouteColor, trimRouteEndpoints, WalkingRouteOverlay } from "../src/visualization/walking-routes.ts";
+import { routeIsWalkable, separateSharedRoutes, smoothWalkingRoute, sourceRouteColor, trimRouteEndpoints, WalkingRouteOverlay, WALKING_ROUTE_PALETTE } from "../src/visualization/walking-routes.ts";
 import * as THREE from "three";
+import { bidirectionalRouteDistance } from "../src/visualization/walking-route-marker.ts";
 
 const room = { id: "room", room_type: "hallway", name: "Hallway", boundary: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }] };
 const wall = { id: "wall", kind: "interior", start: { x: 50, y: 0 }, end: { x: 50, y: 100 }, room_ids: [room.id] };
@@ -31,6 +32,8 @@ assert.equal(routeIsWalkable(displayPoints, endpointPlan), true, "endpoint trimm
 assert.deepEqual(evaluatedPoints, [{ x: 20, y: 50 }, { x: 80, y: 50 }], "display trimming never mutates evaluated coordinates");
 assert.equal(sourceRouteColor("source", 0, "light"), sourceRouteColor("source", 0, "light"), "source colors are stable");
 assert.notEqual(sourceRouteColor("source", 0, "light"), sourceRouteColor("source", 1, "light"), "routes within one source family have shade variation");
+assert.deepEqual(WALKING_ROUTE_PALETTE.light, ["#2563EB", "#059669", "#EA580C", "#9333EA", "#DB2777", "#0891B2", "#CA8A04", "#DC2626"]);
+assert.deepEqual(WALKING_ROUTE_PALETTE.dark, ["#60A5FA", "#34D399", "#FB923C", "#C084FC", "#F472B6", "#22D3EE", "#FACC15", "#F87171"]);
 
 const openPlan = { ...basePlan, walls: [] };
 const turn = [{ x: 10, y: 10 }, { x: 50, y: 50 }, { x: 90, y: 10 }];
@@ -87,8 +90,9 @@ assert.deepEqual(separateSharedRoutes([{ points: [{ x: 10, y: 50 }, { x: 80, y: 
 
 let nextFrame = 0;
 const cancelled = new Set();
-globalThis.requestAnimationFrame = () => ++nextFrame;
-globalThis.cancelAnimationFrame = id => cancelled.add(id);
+const scheduledFrames = new Map();
+globalThis.requestAnimationFrame = callback => { const id = ++nextFrame; scheduledFrames.set(id, callback); return id; };
+globalThis.cancelAnimationFrame = id => { cancelled.add(id); scheduledFrames.delete(id); };
 const overlay = new WalkingRouteOverlay();
 overlay.setMotionEnabled(true);
 overlay.setRoutes([{ source_id: "source", destination_id: "destination", points: [[20, 50], [80, 50]] }], endpointPlan, "light");
@@ -117,4 +121,50 @@ assert.ok(cancelled.has(clearFrame), "clearing analytical data stops its animati
 assert.equal(overlay.group.children.length, 0, "clearing analytical data disposes route geometry");
 overlay.dispose();
 assert.equal(overlay.group.children.length, 0, "dispose releases route groups");
+
+const stacked = new WalkingRouteOverlay();
+stacked.setRoutes([
+  { source_id: "source", destination_id: "destination", points: [[20, 50], [80, 50]] },
+  { source_id: "other", destination_id: "destination", points: [[20, 50], [80, 50]] },
+], endpointPlan, "light");
+assert.notEqual(stacked.rendered[0].elevation, stacked.rendered[1].elevation, "routes sharing a path receive separate 3D levels");
+assert.notEqual(stacked.rendered[0].color, stacked.rendered[1].color, "distinct source groups receive distinct palette colors");
+assert.ok(stacked.rendered.every(route => route.group.children.filter(child => child.userData.routeMarker).length === 1), "each route has exactly one circular marker");
+assert.ok(stacked.rendered.every(route => route.elevation + 0.08 <= 10 + 1e-8), "flat route markers stay under the one-metre ceiling");
+stacked.updatePresentation(1);
+assert.ok(stacked.rendered.every(route => route.baseMesh.position.y === route.elevation), "each route stays at one elevation in expanded 3D");
+assert.deepEqual(stacked.rendered[0].points, stacked.rendered[0].centerPoints, "3D routes have no decorative horizontal lane offset");
+stacked.setVisible(true);
+const animationFrame = stacked.frame;
+const animationTick = scheduledFrames.get(animationFrame);
+stacked.animationStart = 1000;
+animationTick(2000);
+const movingRoute = stacked.rendered[0];
+const travelDistance = bidirectionalRouteDistance(1, movingRoute.length, movingRoute.phaseDistance, 5.2);
+const travelPoint = stacked.pointAt(movingRoute, travelDistance);
+assert.ok(Math.hypot(movingRoute.marker.position.x - travelPoint.x, -movingRoute.marker.position.z - travelPoint.y) < 1e-8,
+  "the shared animation loop positions each marker by arc-length distance");
+assert.deepEqual(stacked.pointAt(movingRoute, movingRoute.length), movingRoute.points.at(-1), "endpoint arrival stays on the destination through reversal");
+const transitionAnimationStart = stacked.animationStart;
+stacked.updatePresentation(0.5);
+assert.equal(stacked.animationStart, transitionAnimationStart, "presentation transitions do not restart marker travel");
+const activeRoute = stacked.rendered[0];
+const markerPoint = { x: activeRoute.marker.position.x, y: -activeRoute.marker.position.z };
+assert.ok(activeRoute.points.slice(1).some((point, index) => distanceToLine(markerPoint, activeRoute.points[index], point) < 1e-5), "the moving marker follows the currently presented route geometry");
+stacked.setPointer({ x: 100, y: 100 }, camera, canvas, []);
+assert.equal(stacked.hovered, 1, "hover selects the foreground route when elevated routes overlap in projection");
+stacked.setVisible(false);
+stacked.updatePresentation(0);
+assert.deepEqual(stacked.rendered[0].points, stacked.rendered[0].lanePoints, "2D routes retain their horizontal lane separation");
+stacked.setMotionEnabled(false);
+stacked.setVisible(true);
+assert.equal(stacked.frame, null, "reduced motion leaves the route marker static");
+assert.ok(stacked.rendered.every(route => route.marker.visible), "reduced motion retains a static marker visualization");
+const lightColor = stacked.rendered[0].color;
+stacked.setAppearance("dark");
+assert.notEqual(stacked.rendered[0].color, lightColor, "dark canvas appearance uses the corresponding palette");
+stacked.setAppearance("light");
+assert.equal(stacked.rendered[0].color, lightColor, "returning to the light canvas preserves route color identity");
+stacked.setVisible(false);
+stacked.dispose();
 console.log("Walking route geometry checks passed.");

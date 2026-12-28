@@ -48,6 +48,10 @@ Run `node --experimental-strip-types scripts/check-generation-events.mjs` for th
 
 Walking-route geometry, wall and door clearance, corner smoothing and shared-lane checks are covered by `node --experimental-strip-types scripts/check-walking-routes.mjs`.
 
+Walking routes normalize only short, low-deviation turn clusters that remain walkable. During the viewport's existing 2D/3D transition, their horizontal lanes move toward the normalized centerlines and conflicting routes separate vertically; route ribbons remain flat and their marker bounds stay within 10 project units above the floor. Unsafe intermediate path morphs crossfade between validated route geometries. Focused checks for turn normalization and elevation assignment are in `scripts/check-walking-route-normalization.mjs` and `scripts/check-walking-route-presentation.mjs`.
+
+Walking routes use a deterministic eight-color light/dark categorical palette. One flat circular marker per route travels between its trimmed endpoints and reverses continuously; reduced motion keeps the marker static. Run `node --experimental-strip-types scripts/check-walking-route-marker.mjs` for focused movement and marker-geometry checks.
+
 Check heatmap density normalization, slice geometry and resource reuse with `node --experimental-strip-types scripts/check-traffic-heatmap.mjs`.
 
 Check presentation-only traffic endpoint trimming and retained overlapping contributions with `node --experimental-strip-types scripts/check-traffic-heatmap-density.mjs`.
