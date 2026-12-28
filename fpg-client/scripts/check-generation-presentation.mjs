@@ -7,16 +7,17 @@ const bundle = await build({
 });
 const { SearchVisualization } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
 
+let canvasAllocations=0;
 globalThis.document = {
   documentElement: {},
   addEventListener() {},
   removeEventListener() {},
-  createElement: () => ({
+  createElement: () => { canvasAllocations++; return {
     getContext: () => ({
       createLinearGradient: () => ({ addColorStop() {} }),
       fillRect() {}, clearRect() {}, fillText() {}, measureText: text => ({ width: String(text).length * 12 }),
     }),
-  }),
+  }; },
 };
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#424a6b" });
 globalThis.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
@@ -38,11 +39,32 @@ assert.ok(Math.abs(timer.material.map.image.width/timer.material.map.image.heigh
 const description=labels.find(label=>label.userData.generationText.text==="Searching for a layout");
 assert.equal(description.userData.generationText.align,"center","central description uses centered texture alignment");
 assert.equal(description.userData.searchCore,true,"central description fades with provisional geometry");
+const timerTexture=timer.material.map,firstTimerVersion=timerTexture.version,allocatedCanvases=canvasAllocations,sceneChildCount=search.group.children.length;
+search.set({active:true,animated:false,disconnected:false,hasPreview:false,selected:false,preparingFinal:false,queued:false,cancelling:false,submitting:false,run:1,stage:"run_started",elapsed:1.3,budget:120,candidate:null});
+assert.equal(timer.material.map,timerTexture,"timer ticks reuse the existing texture");
+assert.ok(timerTexture.version>firstTimerVersion,"visible timer text refreshes its existing texture");
+assert.equal(canvasAllocations,allocatedCanvases,"timer ticks do not allocate additional canvases");
+assert.equal(search.group.children.length,sceneChildCount,"timer ticks do not recreate scene geometry");
+const versionBeforeHiddenTick=timerTexture.version,descriptionTexture=description.material.map,descriptionVersion=descriptionTexture.version;
 search.set({active:true,animated:false,disconnected:false,hasPreview:true,selected:false,preparingFinal:false,queued:false,cancelling:false,submitting:false,run:1,stage:"initial_geometry",elapsed:1.3,budget:120,candidate:null});
 assert.equal(timer.visible,false,"provisional geometry hides the central timer");
 assert.equal(description.visible,false,"provisional geometry hides the central description");
 assert.equal(labels.find(label=>label.userData.generationText.text==="RUN 01").visible,true,"left-side run information remains visible with provisional geometry");
+search.set({active:true,animated:false,disconnected:true,hasPreview:true,selected:false,preparingFinal:false,queued:false,cancelling:false,submitting:false,run:1,stage:"initial_geometry",elapsed:1.4,budget:120,candidate:null});
+assert.equal(timerTexture.version,versionBeforeHiddenTick,"hidden central timer skips texture updates");
+assert.equal(descriptionTexture.version,descriptionVersion,"hidden central description skips texture updates");
+search.set({active:true,animated:false,disconnected:false,hasPreview:false,selected:false,preparingFinal:false,queued:false,cancelling:false,submitting:false,run:1,stage:"initial_geometry",elapsed:1.5,budget:120,candidate:null});
+assert.equal(timer.userData.generationText.text,"1.5 s","central timer refreshes to the latest presentation when visible again");
+assert.ok(timerTexture.version>versionBeforeHiddenTick,"central timer redraws after becoming visible again");
+assert.equal(timer.material.map,timerTexture,"restoring central loading reuses its texture");
 search.dispose();
+function verifyTextureBounds(width,length) {
+  const instance=new SearchVisualization(width,length,"light",()=>{},8),textMeshes=[];instance.group.traverse(object=>{if(object.userData.generationText)textMeshes.push(object);});
+  for(const mesh of textMeshes){const image=mesh.material.map.image,planeAspect=mesh.geometry.parameters.width/mesh.geometry.parameters.height;assert.ok(image.width<=1024&&image.height<=1024,"generation text texture edges are capped at 1024 px");assert.ok(image.width>=1&&image.height>=1,"generation text texture edges remain valid");assert.ok(Math.abs(image.width/image.height-planeAspect)/planeAspect<.01,`bounded texture preserves plane aspect ratio (${image.width}x${image.height}, plane aspect ${planeAspect})`);}
+  const timerDimensions=textMeshes.find(mesh=>mesh.userData.generationText.text==="Waiting").material.map.image;
+  instance.dispose();return [timerDimensions.width,timerDimensions.height];
+}
+assert.deepEqual(verifyTextureBounds(2,1.6),verifyTextureBounds(2000,1600),"texture dimensions are independent of architectural scale");
 let frameId=0;const frames=new Map();
 globalThis.requestAnimationFrame=callback=>{const id=++frameId;frames.set(id,callback);return id;};
 globalThis.cancelAnimationFrame=id=>frames.delete(id);

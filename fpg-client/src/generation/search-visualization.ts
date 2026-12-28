@@ -7,7 +7,7 @@ function drawText(canvas:HTMLCanvasElement,text:string,size:number,color:string,
   const context=canvas.getContext("2d")!;context.clearRect(0,0,canvas.width,canvas.height);context.fillStyle=color;const inset=Math.min(18,canvas.width*.035),available=canvas.width-inset*2;let fontSize=size;context.font=`650 ${fontSize}px system-ui, sans-serif`;const measured=context.measureText(text).width;if(measured>available)fontSize*=available/measured;context.font=`650 ${fontSize}px system-ui, sans-serif`;context.textAlign=align;context.textBaseline="middle";const x=align==="left"?inset:align==="center"?canvas.width/2:canvas.width-inset;context.fillText(text,x,canvas.height/2);
 }
 function textPlane(text:string,width:number,height:number,size:number,token:string,appearance:CanvasAppearance,anisotropy:number,align:CanvasTextAlign="left") {
-  const canvas=document.createElement("canvas"),resolution=256;canvas.width=Math.max(128,Math.round(width*resolution));canvas.height=Math.max(64,Math.round(height*resolution));const context=canvas.getContext("2d")!,inset=Math.min(18,canvas.width*.035);let fontSize=size*resolution/.72;context.font=`650 ${fontSize}px system-ui, sans-serif`;const available=canvas.width-inset*2,measured=context.measureText(text).width;if(measured>available)fontSize*=available/measured;drawText(canvas,text,fontSize,visualizationColor(token,appearance),align);
+  const canvas=document.createElement("canvas"),aspect=width/height,maxTextureEdge=1024;canvas.width=Math.max(1,Math.round(maxTextureEdge*Math.min(1,aspect)));canvas.height=Math.max(1,Math.round(maxTextureEdge*Math.min(1,1/aspect)));const context=canvas.getContext("2d")!,inset=Math.min(18,canvas.width*.035),pixelsPerUnit=canvas.height/height;let fontSize=size*pixelsPerUnit/.72;context.font=`650 ${fontSize}px system-ui, sans-serif`;const available=canvas.width-inset*2,measured=context.measureText(text).width;if(measured>available)fontSize*=available/measured;drawText(canvas,text,fontSize,visualizationColor(token,appearance),align);
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=anisotropy;
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
   mesh.rotation.x=-Math.PI/2;mesh.userData.generationText={text,size:fontSize,token,align};return mesh;
@@ -104,8 +104,8 @@ export class SearchVisualization {
     else if(value.preparingFinal){this.stop();this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;}
     else if(value.hasPreview){this.stop();this.fadeForPreview();}
     else {this.stopFade();this.coreFaded=false;this.group.traverse(object=>{if(object.userData.searchCore)object.visible=!value.disconnected;});this.restoreCoreOpacity();}
-    this.draw(this.timer,value.elapsed===null?"Waiting":`${value.elapsed.toFixed(1)} s`);
-    this.draw(this.description,value.preparingFinal?"Preparing final model":value.disconnected?"Checking connection":"Searching for a layout");
+    if(value.active&&this.timer.visible)this.draw(this.timer,value.elapsed===null?"Waiting":`${value.elapsed.toFixed(1)} s`);
+    if(value.active&&this.description.visible)this.draw(this.description,value.preparingFinal?"Preparing final model":value.disconnected?"Checking connection":"Searching for a layout");
     this.updateInformation(value);
     if(value.active&&value.animated&&!value.hasPreview&&!value.preparingFinal&&!this.reduced)this.start();else this.stop();
   }

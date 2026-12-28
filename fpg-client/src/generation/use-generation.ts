@@ -50,7 +50,7 @@ export class GenerationController {
     if(!Number.isFinite(serverElapsed)||serverElapsed<0||serverElapsed<this.lastServerElapsed)return;
     this.clockStarted=true;
     const now=performance.now(),current=this.clockValue(now);this.lastServerElapsed=serverElapsed;
-    if(current===null){this.clockBase=serverElapsed;this.clockCorrection=0;}else this.clockCorrection+=serverElapsed-current;
+    if(current===null){this.clockBase=serverElapsed;this.clockCorrection=0;}else this.clockCorrection=serverElapsed-current;
     this.clockAt=now;
     if(this.clockTimer===null)this.clockTimer=setInterval(()=>this.set({displayElapsed:this.clockValue()}),100);
   }
