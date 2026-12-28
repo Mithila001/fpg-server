@@ -14,7 +14,7 @@ export const HEATMAP_PRESENTATION = {
   alphaFalloff: 0.72,
   elevation: 0.125,
   volumeHeight: 12,
-  maxSlices: 32,
+  maxSlices: 16,
   volumeVerticalFalloff: 3,
   volumeGrazingCosine: 0.35,
   wallClearance: 0.3,
@@ -175,12 +175,17 @@ export function buildHeatmapDensity(heatmap: Heatmap, bounds: HeatmapBounds, wid
 
 const vertexShader = `
   attribute float volumeSlice;
+  attribute float layerHeight;
   varying vec3 fieldPosition;
   varying float slice;
+  varying float normalizedHeight;
+  uniform float height;
   void main() {
-    fieldPosition = position;
     slice = volumeSlice;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    normalizedHeight = layerHeight;
+    fieldPosition = position;
+    fieldPosition.y += layerHeight * height;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(fieldPosition, 1.0);
   }
 `;
 
@@ -195,6 +200,7 @@ const fragmentShader = `
   uniform float progress;
   varying vec3 fieldPosition;
   varying float slice;
+  varying float normalizedHeight;
   void main() {
     // Raster rows run from architectural +Y to -Y, or Three.js -Z to +Z.
     vec2 uv = (fieldPosition.xz - footprint.xy) / footprint.zw;
@@ -206,14 +212,16 @@ const fragmentShader = `
     float opticalDepth = -log(1.0 - surfaceAlpha);
     float alpha = surfaceAlpha;
     if (slice > 0.5) {
-      float y = clamp((fieldPosition.y - ${HEATMAP.elevation}) / height, 0.0, 1.0);
-      // A short fade at the floor keeps the hard volume boundary from outlining the slices.
-      float falloff = y * pow(1.0 - y, ${HEATMAP.volumeVerticalFalloff.toFixed(1)});
+      // Weak concentrations fade lower; dense traffic keeps a taller, softly fading column.
+      float effectiveHeight = mix(0.22, 1.0, smoothstep(0.035, 0.7, value));
+      float y = normalizedHeight / effectiveHeight;
+      float falloff = y * exp(-${HEATMAP.volumeVerticalFalloff.toFixed(1)} * y);
       vec3 ray = isOrthographic ? viewDirection : normalize(fieldPosition - localEye);
-      // Correct the slice interval along the ray and temper grazing-angle buildup.
-      float path = spacing * max(abs(ray.y), ${HEATMAP.volumeGrazingCosine}) / max(dot(ray, viewDirection), 0.01);
-      // Integral of y * (1 - y)^n over normalized height is 1 / ((n + 1) * (n + 2)).
-      alpha = 1.0 - exp(-opticalDepth * falloff * path * ${((HEATMAP.volumeVerticalFalloff + 1) * (HEATMAP.volumeVerticalFalloff + 2) / HEATMAP.volumeHeight).toFixed(6)});
+      // Compensate for the ray crossing horizontal layers and temper grazing-angle buildup.
+      float path = spacing / max(abs(ray.y), ${HEATMAP.volumeGrazingCosine});
+      float k = ${HEATMAP.volumeVerticalFalloff.toFixed(1)};
+      float profileIntegral = effectiveHeight * effectiveHeight / (k * k) * (1.0 - (1.0 + k / effectiveHeight) * exp(-k / effectiveHeight));
+      alpha = 1.0 - exp(-opticalDepth * falloff * path / max(height * profileIntegral, 0.0001));
     } else if (progress > 0.0) {
       // Crossfade optical depth so the two contributions compose without a bright seam.
       alpha = 1.0 - exp(-opticalDepth * (1.0 - progress));
@@ -227,7 +235,7 @@ const fragmentShader = `
 `;
 
 const surfaceVertices = 6;
-const verticesPerSlice = 12; // A plane intersects a box in at most six vertices (four triangles).
+const verticesPerSlice = 6;
 
 export class TrafficHeatmapOverlay {
   readonly group = new THREE.Group();
@@ -237,17 +245,8 @@ export class TrafficHeatmapOverlay {
   private planRef: FloorPlan | null = null;
   private appearance: CanvasAppearance = "light";
   private visible = false;
-
   private readonly inverseWorld = new THREE.Matrix4();
   private readonly direction = new THREE.Vector3();
-  private readonly right = new THREE.Vector3();
-  private readonly up = new THREE.Vector3();
-  private readonly center = new THREE.Vector3();
-  private readonly corners = Array.from({ length: 8 }, () => new THREE.Vector3());
-  private readonly depths = new Float64Array(8);
-  private readonly polygon = Array.from({ length: 6 }, () => new THREE.Vector3());
-  private readonly angles = new Float64Array(6);
-  private readonly order = new Uint8Array(6);
 
   constructor() {
     this.group.name = "traffic-heatmap";
@@ -277,8 +276,9 @@ export class TrafficHeatmapOverlay {
     field.needsUpdate = true;
 
     const vertexCount = surfaceVertices + HEATMAP.maxSlices * verticesPerSlice;
-    const position = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3).setUsage(THREE.DynamicDrawUsage);
-    const slices = new Float32Array(vertexCount).fill(1, surfaceVertices);
+    const position = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3).setUsage(THREE.StaticDrawUsage);
+    const slices = new Float32Array(vertexCount);
+    const layerHeights = new Float32Array(vertexCount);
     const { minX, maxX, minY, maxY } = bounds;
     const floor = HEATMAP.elevation;
     position.setXYZ(0, minX, floor, -maxY);
@@ -287,11 +287,22 @@ export class TrafficHeatmapOverlay {
     position.setXYZ(3, minX, floor, -maxY);
     position.setXYZ(4, maxX, floor, -minY);
     position.setXYZ(5, maxX, floor, -maxY);
+    for (let layer = 0; layer < HEATMAP.maxSlices; layer++) {
+      const y = (layer + 0.5) / HEATMAP.maxSlices;
+      const start = surfaceVertices + layer * verticesPerSlice;
+      const corners = [[minX, -maxY], [minX, -minY], [maxX, -minY], [minX, -maxY], [maxX, -minY], [maxX, -maxY]];
+      for (let index = 0; index < verticesPerSlice; index++) {
+        position.setXYZ(start + index, corners[index][0], floor, corners[index][1]);
+        slices[start + index] = 1;
+        layerHeights[start + index] = y;
+      }
+    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", position);
     geometry.setAttribute("volumeSlice", new THREE.BufferAttribute(slices, 1));
+    geometry.setAttribute("layerHeight", new THREE.BufferAttribute(layerHeights, 1));
     geometry.setDrawRange(0, surfaceVertices);
-    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, floor, -maxY), new THREE.Vector3(maxX, floor, -minY));
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, floor, -maxY), new THREE.Vector3(maxX, floor + HEATMAP.volumeHeight, -minY));
     geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
 
     const material = new THREE.ShaderMaterial({
@@ -350,89 +361,21 @@ export class TrafficHeatmapOverlay {
     const { geometry, material: { uniforms } } = mesh;
     const amount = THREE.MathUtils.clamp(progress, 0, 1);
     const height = amount * HEATMAP.volumeHeight;
-    const box = geometry.boundingBox!;
     const heightChanged = amount !== uniforms.progress.value;
     if (heightChanged) {
       uniforms.progress.value = amount;
       uniforms.height.value = height;
-      box.max.y = box.min.y + height;
-      box.getBoundingSphere(geometry.boundingSphere!);
+      const volumeVertices = HEATMAP.maxSlices * verticesPerSlice;
+      geometry.setDrawRange(amount === 0 ? 0 : (amount === 1 ? surfaceVertices : 0), amount === 0 ? surfaceVertices : volumeVertices + (amount < 1 ? surfaceVertices : 0));
     }
-    if (amount === 0) {
-      if (heightChanged) geometry.setDrawRange(0, surfaceVertices);
-      return;
-    }
-
     this.group.updateWorldMatrix(true, false);
     this.inverseWorld.copy(this.group.matrixWorld).invert();
     camera.getWorldDirection(this.direction).transformDirection(this.inverseWorld);
+    uniforms.viewDirection.value.copy(this.direction);
     if (camera instanceof THREE.PerspectiveCamera) {
       uniforms.localEye.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(this.inverseWorld);
     }
-    const previous = uniforms.viewDirection.value as THREE.Vector3;
-    if (!heightChanged && this.direction.distanceToSquared(previous) < 1e-12) return;
-    previous.copy(this.direction);
-    this.updateSlices(geometry, amount, box, uniforms.spacing);
-  }
-
-  private updateSlices(geometry: THREE.BufferGeometry, progress: number, box: THREE.Box3, spacingUniform: THREE.IUniform<number>) {
-    const { corners, depths, direction, right, up, polygon, center, order, angles } = this;
-    // An orthonormal basis with normal facing the camera defines the polygon winding.
-    right.set(0, 1, 0);
-    if (Math.abs(direction.y) > 0.9) right.set(1, 0, 0);
-    right.cross(direction).normalize();
-    up.crossVectors(right, direction);
-    let front = Infinity;
-    let back = -Infinity;
-    for (let index = 0; index < corners.length; index++) {
-      const point = corners[index].set(index & 1 ? box.max.x : box.min.x, index & 2 ? box.max.y : box.min.y, index & 4 ? box.max.z : box.min.z);
-      const depth = point.dot(direction);
-      depths[index] = depth;
-      front = Math.min(front, depth);
-      back = Math.max(back, depth);
-    }
-
-    const spacing = (back - front) / HEATMAP.maxSlices;
-    spacingUniform.value = spacing;
-    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
-    let vertex = surfaceVertices;
-    for (let slice = 0; slice < HEATMAP.maxSlices; slice++) {
-      const depth = back - (slice + 0.5) * spacing;
-      let count = 0;
-      center.set(0, 0, 0);
-      for (let start = 0; start < corners.length; start++) {
-        for (let axis = 1; axis <= 4; axis *= 2) {
-          const end = start | axis;
-          if (end === start || (depths[start] < depth) === (depths[end] < depth)) continue;
-          const point = polygon[count++].lerpVectors(corners[start], corners[end], (depth - depths[start]) / (depths[end] - depths[start]));
-          center.add(point);
-        }
-      }
-      if (count < 3) continue;
-      center.multiplyScalar(1 / count);
-      for (let index = 0; index < count; index++) {
-        const point = polygon[index].sub(center);
-        angles[index] = Math.atan2(point.dot(up), point.dot(right));
-        point.add(center);
-        let slot = index;
-        while (slot > 0 && angles[order[slot - 1]] > angles[index]) {
-          order[slot] = order[slot - 1];
-          slot--;
-        }
-        order[slot] = index;
-      }
-      for (let index = 1; index < count - 1; index++) {
-        const first = polygon[order[0]], second = polygon[order[index]], third = polygon[order[index + 1]];
-        position.setXYZ(vertex++, first.x, first.y, first.z);
-        position.setXYZ(vertex++, second.x, second.y, second.z);
-        position.setXYZ(vertex++, third.x, third.y, third.z);
-      }
-    }
-    const start = progress === 1 ? surfaceVertices : 0;
-    geometry.setDrawRange(start, vertex - start);
-    position.clearUpdateRanges();
-    position.addUpdateRange(surfaceVertices * 3, (vertex - surfaceVertices) * 3);
-    position.needsUpdate = true;
+    uniforms.spacing.value = height / HEATMAP.maxSlices;
   }
 
   clear() {

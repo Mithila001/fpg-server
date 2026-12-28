@@ -52,47 +52,46 @@ overlay.group.position.set(5, 2, -3);
 overlay.group.rotation.y = 0.4;
 
 overlay.updatePresentation(camera, 1);
-assert.deepEqual(geometry.drawRange, { start: 0, count: 6 }, "hidden heatmaps skip slice updates");
+assert.deepEqual(geometry.drawRange, { start: 0, count: 6 }, "2D draws only the floor-aligned field");
 overlay.setVisible(true);
+const positions = geometry.getAttribute("position");
+const initialVersion = positions.version;
+const heights = geometry.getAttribute("layerHeight");
+assert.equal(HEATMAP_PRESENTATION.maxSlices, 16, "volume starts with sixteen horizontal slices");
+assert.equal(positions.count, 6 + HEATMAP_PRESENTATION.maxSlices * 6);
+assert.equal(positions.usage, THREE.StaticDrawUsage, "slice geometry is reusable static geometry");
+for (let layer = 0; layer < HEATMAP_PRESENTATION.maxSlices; layer++) {
+  const index = 6 + layer * 6;
+  const expectedHeight = (layer + 0.5) / HEATMAP_PRESENTATION.maxSlices;
+  assert.ok(Math.abs(heights.getX(index) - expectedHeight) < 1e-6, "each horizontal slice has a normalized height");
+  for (let vertex = index; vertex < index + 6; vertex++) {
+    assert.ok(Math.abs(positions.getY(vertex) - HEATMAP_PRESENTATION.elevation) < 1e-6, "slice sampling surfaces are horizontal");
+  }
+}
 overlay.updatePresentation(camera, 0.5);
 assert.equal(geometry.drawRange.start, 0, "intermediate progress keeps a surface contribution");
-assert.equal(geometry.boundingBox.max.y - geometry.boundingBox.min.y, HEATMAP_PRESENTATION.volumeHeight / 2);
+assert.equal(geometry.drawRange.count, 6 + HEATMAP_PRESENTATION.maxSlices * 6);
+assert.equal(material.uniforms.height.value, HEATMAP_PRESENTATION.volumeHeight / 2, "transition scales slice height");
 overlay.updatePresentation(camera, 1);
 assert.equal(geometry.drawRange.start, 6, "fully expanded heatmaps draw volume slices only");
-assert.equal(geometry.boundingBox.max.y - geometry.boundingBox.min.y, HEATMAP_PRESENTATION.volumeHeight);
-
-const normal = camera.getWorldDirection(new THREE.Vector3()).transformDirection(overlay.group.matrixWorld.clone().invert());
-const positions = geometry.getAttribute("position");
-const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-let previousDepth = Infinity;
-let sliceCount = 0;
-for (let index = 6; index < 6 + geometry.drawRange.count; index += 3) {
-  a.fromBufferAttribute(positions, index);
-  b.fromBufferAttribute(positions, index + 1);
-  c.fromBufferAttribute(positions, index + 2);
-  for (const point of [a, b, c]) {
-    assert.ok(geometry.boundingBox.containsPoint(point), "slice vertices stay inside the local volume");
-    assert.ok(Math.abs(point.dot(normal) - a.dot(normal)) < 1e-5, "triangles are perpendicular to the local camera direction");
-  }
-  const depth = a.dot(normal);
-  assert.ok(depth <= previousDepth + 1e-5, "triangles are ordered back to front");
-  if (depth < previousDepth - 1e-5) sliceCount++;
-  previousDepth = depth;
-  assert.ok(b.sub(a).cross(c.sub(a)).dot(normal) < 0, "slice fronts face the camera");
-}
-assert.equal(sliceCount, HEATMAP_PRESENTATION.maxSlices);
+assert.equal(geometry.drawRange.count, HEATMAP_PRESENTATION.maxSlices * 6);
+assert.equal(geometry.boundingBox.max.y - geometry.boundingBox.min.y, HEATMAP_PRESENTATION.volumeHeight, "static bounds cover the maximum volume height");
 
 const eye = localEye.value.clone();
 const positionVersion = positions.version;
 camera.position.x += 5;
 overlay.updatePresentation(camera, 1);
-assert.equal(positions.version, positionVersion, "panning does not rewrite slice geometry");
+camera.position.z += 4;
+camera.lookAt(0, 0, 0);
+overlay.updatePresentation(camera, 1);
+assert.equal(positions.version, positionVersion, "camera movement and rotation do not rewrite fixed slices");
+assert.equal(positions.version, initialVersion, "presentation updates leave static buffer geometry untouched");
 assert.ok(!localEye.value.equals(eye), "perspective ray origin follows the camera");
 overlay.setAppearance("dark");
 assert.ok(ramp.value[0].r > 0.999, "appearance updates the shader palette");
 overlay.updatePresentation(camera, 0);
 assert.deepEqual(geometry.drawRange, { start: 0, count: 6 });
-assert.equal(geometry.boundingBox.max.y, HEATMAP_PRESENTATION.elevation);
+assert.equal(geometry.boundingBox.max.y, HEATMAP_PRESENTATION.elevation + HEATMAP_PRESENTATION.volumeHeight, "presentation keeps the static maximum-volume bounds");
 assert.equal(overlay.group.children[0], mesh, "presentation changes reuse the mesh");
 assert.equal(field.value, texture);
 assert.equal(texture.version, textureVersion, "presentation and appearance reuse the density texture without uploading it");
