@@ -14,8 +14,8 @@ const ROUTE_CONFIG = {
   hoverTolerance: 13,
   laneSpacing: 0.8,
   maxLaneOffset: 1.2,
-  maxStackHeight: 10,
-  verticalSpacing: 1,
+  minimumElevation: 2,
+  maximumElevation: 9.92,
   markerHeight: 0.08,
   animationSpeed: 5.2,
   markerRadiusMultiplier: 1.1,
@@ -163,13 +163,13 @@ function routeClearance(plan: FloorPlan) {
 
 const routeIsWalkable = (points: readonly Point[], plan: FloorPlan) => routeClearance(plan)(points);
 
-function smooth(points: readonly Point[], isWalkable: ReturnType<typeof routeClearance>, transitions: ReadonlySet<Point> = new Set()) {
+function smooth(points: readonly Point[], isWalkable: ReturnType<typeof routeClearance>) {
   if (points.length < 3) return points.map(point => ({ ...point }));
   const result: Point[] = [{ ...points[0] }];
   for (let i = 1; i < points.length - 1; i++) {
     const previous = points[i - 1], corner = points[i], next = points[i + 1];
     const before = segmentLength(previous, corner), after = segmentLength(corner, next);
-    if (before < 0.01 || after < 0.01 || transitions.has(corner)) { result.push(corner); continue; }
+    if (before < 0.01 || after < 0.01) { result.push(corner); continue; }
     const incoming = subtract(corner, previous), outgoing = subtract(next, corner);
     const turn = Math.atan2(cross(incoming, outgoing), incoming.x * outgoing.x + incoming.y * outgoing.y);
     if (Math.abs(Math.sin(turn)) < ROUTE_CONFIG.straightCrossTolerance) {
@@ -314,7 +314,6 @@ function sharedLanes(routes: readonly { points: Point[] }[], isWalkable?: Return
       const offset = (members.indexOf(routeIndex) - (members.length - 1) / 2) * spacing * scale;
       return { x: normal.x * offset, y: normal.y * offset };
     });
-    const transitions = new Set<Point>();
     const path = points.flatMap((point, i) => {
       const before = shifts[i - 1], after = shifts[i];
       if (!before || !after) return [add(point, before ?? after ?? { x: 0, y: 0 })];
@@ -334,11 +333,9 @@ function sharedLanes(routes: readonly { points: Point[] }[], isWalkable?: Return
       // Keep an offset change local to the join instead of tilting either entire span.
       const entry = mix(start, add(points[i - 1], before), limit / incoming.length);
       const exit = mix(end, add(points[i + 1], after), limit / outgoing.length);
-      transitions.add(entry);
-      transitions.add(exit);
       return [entry, exit];
     });
-    return { points: path, transitions };
+    return { points: path };
   });
   let paths = buildPaths();
   if (!isWalkable) return paths;
@@ -435,9 +432,9 @@ export class WalkingRouteOverlay {
     const prepared = valid.map(({ route, points: centerline }, index) => {
       const lane = paths[index];
       const separated = isWalkable(lane.points) ? lane.points : centerline;
-      const roundedLane = smooth(separated, isWalkable, lane.transitions);
+      const roundedLane = smooth(separated, isWalkable);
       const laneBase = isWalkable(roundedLane) ? roundedLane : separated;
-      const normalizedLane = normalizeTurnClusters(laneBase, isWalkable, { clusterDistance: 5, maxDeviation: 0.1 });
+      const normalizedLane = normalizeTurnClusters(laneBase, isWalkable);
       const lanePoints = isWalkable(normalizedLane) ? normalizedLane : laneBase;
       const roundedCenter = smooth(centerline, isWalkable);
       const centerPoints = isWalkable(roundedCenter) ? roundedCenter : centerline;
@@ -447,9 +444,8 @@ export class WalkingRouteOverlay {
         .every(candidate => isWalkable(candidate));
       return { route, lanePoints: morphSafe ? from : lanePoints, centerPoints: morphSafe ? to : centerPoints, morphSafe };
     });
-    const elevations = assignRouteElevations(prepared.map(item => item.centerPoints), ROUTE_CONFIG.floorHeight,
-      ROUTE_CONFIG.maxStackHeight - ROUTE_CONFIG.floorHeight - ROUTE_CONFIG.markerHeight,
-      ROUTE_CONFIG.verticalSpacing);
+    const elevations = assignRouteElevations(prepared.map(item => item.centerPoints),
+      ROUTE_CONFIG.minimumElevation, ROUTE_CONFIG.maximumElevation);
     const paletteIndices = sourcePaletteIndices(prepared.map(({ route }) => route.source_id));
     const shadeBySource = new Map<string, number>();
     prepared.forEach(({ route, lanePoints, centerPoints, morphSafe }, index) => {

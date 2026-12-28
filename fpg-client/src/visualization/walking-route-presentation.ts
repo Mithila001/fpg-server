@@ -37,13 +37,12 @@ function routesConflict(a: readonly Point[], b: readonly Point[]) {
 /** Assign stable greedy elevation levels to routes sharing a run or crossing. */
 export function assignRouteElevations(
   paths: readonly (readonly Point[])[],
-  floorHeight: number,
-  maxStackHeight = 10,
-  preferredSpacing = 1,
+  minimumElevation = 2,
+  maximumElevation = 9.92,
 ): number[] {
   if (!paths.length) return [];
-  const maxHeight = Math.max(0, Number.isFinite(maxStackHeight) ? maxStackHeight : 10);
-  const spacing = Math.max(0, Number.isFinite(preferredSpacing) ? preferredSpacing : 1);
+  const minimum = Number.isFinite(minimumElevation) ? minimumElevation : 2;
+  const maximum = Math.max(minimum, Number.isFinite(maximumElevation) ? maximumElevation : 9.92);
   const neighbors = paths.map(() => new Set<number>());
   for (let i = 0; i < paths.length; i++) for (let j = i + 1; j < paths.length; j++) {
     if (!routesConflict(paths[i], paths[j])) continue;
@@ -58,11 +57,13 @@ export function assignRouteElevations(
     colors.push(level);
   }
   const maxLevel = Math.max(...colors);
-  const boundedSpacing = maxLevel ? Math.min(spacing, maxHeight / maxLevel) : 0;
-  return colors.map(level => floorHeight + level * boundedSpacing);
+  const levelCount = maxLevel + 1;
+  const spacing = levelCount > 1 ? (maximum - minimum) / (levelCount - 1) : 0;
+  const singleLevelElevation = (minimum + maximum) / 2;
+  return colors.map(level => levelCount === 1 ? singleLevelElevation : minimum + level * spacing);
 }
 
-/** Sample a polyline at evenly spaced normalized arc-length positions. */
+/** Resample a polyline while retaining its vertices when the requested count allows it. */
 export function resampleRoute(points: readonly Point[], count: number): Point[] {
   const size = Math.max(0, Math.floor(count));
   if (!size || !points.length) return [];
@@ -71,6 +72,27 @@ export function resampleRoute(points: readonly Point[], count: number): Point[] 
   for (let i = 1; i < points.length; i++) cumulative.push(cumulative[i - 1] + distance(points[i - 1], points[i]));
   const total = cumulative[cumulative.length - 1];
   if (total < 1e-8) return Array.from({ length: size }, () => ({ ...points[0] }));
+  if (size >= points.length) {
+    const intervals = new Array(points.length - 1).fill(1);
+    for (let remaining = size - points.length; remaining > 0; remaining--) {
+      let selected = 0;
+      for (let index = 1; index < intervals.length; index++) {
+        const selectedLength = cumulative[selected + 1] - cumulative[selected];
+        const candidateLength = cumulative[index + 1] - cumulative[index];
+        if (candidateLength / (intervals[index] + 1) > selectedLength / (intervals[selected] + 1)) selected = index;
+      }
+      intervals[selected]++;
+    }
+    const sampled: Point[] = [{ ...points[0] }];
+    for (let segmentIndex = 0; segmentIndex < intervals.length; segmentIndex++) {
+      const start = points[segmentIndex], end = points[segmentIndex + 1], steps = intervals[segmentIndex];
+      for (let step = 1; step <= steps; step++) {
+        const t = step / steps;
+        sampled.push({ x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t });
+      }
+    }
+    return sampled;
+  }
   let segment = 1;
   return Array.from({ length: size }, (_, index) => {
     const target = total * index / (size - 1);
