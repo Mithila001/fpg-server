@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { FloorPlan } from "./floor-plan";
-import { buildPlan, disposeTree, FLOOR_SHADOW_OPACITY, presentPlan, type RoomVisual } from "./plan-geometry";
+import { buildPlan, buildPlanDimensions, buildRoomDimensionVisual, disposeTree, FLOOR_SHADOW_OPACITY, presentPlan, type RoomDimensionVisual, type RoomVisual } from "./plan-geometry";
+import { calculatePlanDimensions, calculateRoomDimensions, type RoomDimensionData } from "./plan-dimensions";
 import { buildLand, type LandView } from "../land/land-geometry";
 import type { Point } from "./floor-plan";
 import { buildEnvelope, type EnvelopeView } from "../generation/envelope-geometry";
@@ -27,13 +28,22 @@ const ARCHITECTURAL_STRENGTH = {
   traffic: { shadow: .75, contact: .85, finish: .75 },
   ventilation: { shadow: .6, contact: .75, finish: .6 },
 } as const;
-type PlanModel=ReturnType<typeof buildPlan>;
+type PlanModel=ReturnType<typeof buildPlan> & {overallDimensions?:THREE.Group;detailedDimensions?:THREE.Group;roomDimensionVisuals?:Map<string,RoomDimensionVisual>};
 interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];labelFrom:THREE.Vector3|null;labelTo:THREE.Vector3|null;labelTarget:THREE.Mesh|null;accent:THREE.Color;normal:THREE.Color;changed:boolean}
 type PlanTransition={kind:"reveal";model:PlanModel;plan:FloorPlan;start:number;duration:number}|{kind:"morph";old:PlanModel;next:PlanModel;plan:FloorPlan;rooms:RoomMorph[];start:number;duration:number}|{kind:"crossfade";old:PlanModel|null;next:PlanModel|null;plan:FloorPlan|null;oldOpacity:number;start:number;duration:number}|{kind:"final";old:PlanModel|null;model:PlanModel;plan:FloorPlan;oldOpacity:number;start:number|null;duration:number};
 function geometryKey(plan:FloorPlan){return JSON.stringify(plan);}
 function materialList(object:THREE.Object3D){return object instanceof THREE.Mesh||object instanceof THREE.Line||object instanceof THREE.Sprite?(Array.isArray(object.material)?object.material:[object.material]):[];}
 function finalFoundationOpacity(elapsed: number) {
   return 1 - (1 - THREE.MathUtils.clamp((elapsed - 100)/300, 0, 1))**3;
+}
+function roomMeasurements(plan:FloorPlan):Map<string,RoomDimensionData>{
+  return new Map(plan.rooms.flatMap(room=>{const data=calculateRoomDimensions(room);return data?[[room.id,data] as const]:[]}));
+}
+function prepareExteriorDimensions(model:PlanModel,plan:FloorPlan,appearance:CanvasAppearance){
+  model.dimensions.visible=false;
+  const groups=buildPlanDimensions(calculatePlanDimensions(plan),appearance,{boundary:plan.boundary});
+  model.overallDimensions=groups.overall;model.detailedDimensions=groups.detailed;
+  model.root.add(groups.overall,groups.detailed);
 }
 
 export class PlanViewport {
@@ -50,7 +60,7 @@ export class PlanViewport {
   private camera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private grid: THREE.GridHelper;
-  private model: ReturnType<typeof buildPlan> | null = null;
+  private model: PlanModel | null = null;
   private planTransition:PlanTransition|null=null;
   private planFrame:number|null=null;
   private planKey:string|null=null;
@@ -81,6 +91,17 @@ export class PlanViewport {
   private roadPicking = false;
   private locked = false;
   private dragging: number | null = null;
+  selectedDimensionRoomId: string | null = null;
+  private cachedRoomDimensionRoomId: string | null = null;
+  private roomPointer: {id:number;x:number;y:number;moved:boolean} | null = null;
+  private roomMeasurements = new Map<string,RoomDimensionData>();
+  private readonly roomRaycaster = new THREE.Raycaster();
+  private readonly roomPointerNdc = new THREE.Vector2();
+  private readonly readabilityTop = new THREE.Vector3();
+  private readonly readabilityBottom = new THREE.Vector3();
+  private readonly readabilityA = new THREE.Vector3();
+  private readonly readabilityB = new THREE.Vector3();
+  private readonly annotationReadability = new WeakMap<THREE.Object3D,boolean>();
   private callbacks: { selectVertex: (index: number) => void; moveVertex: (index: number, point: Point) => void; edge: (index: number | null, commit: boolean) => void } | null = null;
   private analyticalPresentation: AnalyticalPresentation | null = null;
   private walkingRoutes!: WalkingRouteOverlay;
@@ -136,6 +157,7 @@ export class PlanViewport {
     this.renderer.domElement.addEventListener("pointerup", this.pointerUp, true);
     this.renderer.domElement.addEventListener("pointercancel", this.pointerUp, true);
     this.renderer.domElement.addEventListener("pointerleave", this.pointerLeave);
+    window.addEventListener("keydown", this.keyDown);
     this.applyVisibility(); this.resize(); this.fit();
     if (import.meta.env.DEV) {
       Object.defineProperty(this.renderer.domElement, '__fpgInspect', { configurable: true, value: (group?: string) => this.inspectScene(group) });
@@ -194,6 +216,7 @@ export class PlanViewport {
     });
   };
   private renderScene() {
+    this.updateRoomReadability();
     this.updateCameraDepthRange();
     this.trafficHeatmap.updatePresentation(this.camera, this.presentation);
     this.ventilationHeatmap.setPresentation(this.presentation, Math.max(.22, this.settings.wallHeight * this.planPresentationProgress()), this.camera);
@@ -270,6 +293,9 @@ export class PlanViewport {
     if(this.model) {
       this.model.root.visible = this.workspace === "floor";
       presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, showFloorDimensions, this.planPresentationProgress(), this.settings.appearance);
+      if(this.model.overallDimensions)this.model.overallDimensions.visible=showFloorDimensions;
+      if(this.model.detailedDimensions)this.model.detailedDimensions.visible=showFloorDimensions;
+      for(const [id,visual] of this.model.roomDimensionVisuals??[]){const selected=showFloorDimensions&&id===this.selectedDimensionRoomId;if(visual.detailed)visual.detailed.visible=selected;if(visual.outline)visual.outline.visible=selected;}
     }
     const showEnvelope = this.workspace === "floor" && (!this.model || this.provisional);
     if (this.envelope) { this.envelope.visible = showEnvelope; if(this.envelopeDimensions)this.envelopeDimensions.visible=showEnvelope&&this.settings.dimensions; this.envelope.traverse(object=>{ if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.search?.group.visible ? .08 : this.model ? .12 : .32; }); }
@@ -436,6 +462,7 @@ export class PlanViewport {
   }
   setWorkspace(mode: "land" | "floor", settings: ViewSettings) {
     if (mode === this.workspace) return;
+    if(mode!=="floor")this.clearRoomDimensionSelection();
     this.finishTransition();
     this.views[this.workspace] = {position:this.camera.position.clone(),target:this.controls.target.clone(),zoom:this.camera.zoom,center:this.center.clone(),span:this.span};
     this.workspace = mode;
@@ -450,10 +477,14 @@ export class PlanViewport {
   frameContent() {
     const boundary = this.workspace === "land" && this.landView ? this.landView.doc.boundary : this.model && !this.provisional ? this.plan.boundary : this.envelopeBoundary ?? this.plan.boundary;
     const xs=boundary.map(p=>p.x), ys=boundary.map(p=>p.y);
+    if(this.workspace==="floor"&&this.model&&!this.provisional&&this.model.overallDimensions){
+      this.model.root.updateWorldMatrix(true,true);
+      const bounds=new THREE.Box3().setFromObject(this.model.root);
+      if(!bounds.isEmpty())xs.push(bounds.min.x,bounds.max.x),ys.push(-bounds.min.z,-bounds.max.z);
+    }
     if(this.search?.group.userData.active){const short=Math.min(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));xs.push(Math.min(...xs)-short*.52);}
-    const padding = this.workspace === "floor" && this.model && !this.provisional && this.settings.dimensions ? 20 : 0;
-    this.center.set((Math.min(...xs)+Math.max(...xs)+padding)/2,0,-(Math.min(...ys)+Math.max(...ys)+padding)/2);
-    this.span=Math.max(Math.max(...xs)-Math.min(...xs)+padding,Math.max(...ys)-Math.min(...ys)+padding,10);
+    this.center.set((Math.min(...xs)+Math.max(...xs))/2,0,-(Math.min(...ys)+Math.max(...ys))/2);
+    this.span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),10);
     this.controls.maxDistance = Math.max(800, this.span * 8);
     this.resize(); this.fit();
   }
@@ -472,8 +503,83 @@ export class PlanViewport {
     vertices.forEach((v,i)=>{ const a=this.screenPoint(v),b=this.screenPoint(vertices[(i+1)%vertices.length]),dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy; if (!den) return;
       const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/den)), d=Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy); if(d<best){best=d;index=i;} }); return index;
   }
+  private keyDown = (event: KeyboardEvent) => {
+    if(event.key === "Escape" && this.selectedDimensionRoomId !== null) this.clearRoomDimensionSelection();
+  };
+  private clearRoomDimensionSelection(){
+    if(this.selectedDimensionRoomId===null)return;
+    this.selectedDimensionRoomId=null;this.roomPointer=null;this.applyVisibility();this.render();
+  }
+  private readable(object:THREE.Object3D, pixels:number, minimum:number, restore:number){
+    const previous=this.annotationReadability.get(object)??true;
+    const visible=previous?pixels>=minimum:pixels>=restore;
+    this.annotationReadability.set(object,visible);return visible;
+  }
+  private projectedGlyphHeight(mesh:THREE.Mesh, localHeight:number){
+    mesh.updateWorldMatrix(true,false);
+    mesh.localToWorld(this.readabilityTop.set(0,localHeight/2,0)).project(this.camera);
+    mesh.localToWorld(this.readabilityBottom.set(0,-localHeight/2,0)).project(this.camera);
+    return Math.abs(this.readabilityTop.y-this.readabilityBottom.y)*this.height/2;
+  }
+  private updateRoomReadability(){
+    const model=this.model;if(!model||this.provisional||this.workspace!=="floor")return;
+    for(const [id,visual] of model.roomDimensionVisuals??[]){
+      const room=model.roomVisuals.get(id);
+      if(room?.label){
+        const info=room.label.userData.roomLabel as {height?:number;glyphHeight?:number}|undefined;
+        const height=info?.glyphHeight??(info?.height??1)*.72;
+        room.label.visible=this.settings.labels&&this.readable(room.label,this.projectedGlyphHeight(room.label,height),10,12);
+      }
+      if(visual.defaultLabel){
+        const info=visual.defaultLabel.userData.roomLabel as {height?:number;glyphHeight?:number}|undefined;
+        const height=info?.glyphHeight??(info?.height??1)*.72;
+        const data=this.roomMeasurements.get(id),hiddenByDetailed=id===this.selectedDimensionRoomId&&data?.shape==="rectangular";
+        visual.defaultLabel.visible=this.settings.dimensions&&!hiddenByDetailed&&this.readable(visual.defaultLabel,this.projectedGlyphHeight(visual.defaultLabel,height),9,11);
+      }
+      if(id!==this.selectedDimensionRoomId||!visual.detailed)continue;
+      for(const measurement of visual.detailed.children){
+        const endpoints=measurement.userData.dimensionEndpoints as [number[],number[]]|undefined;
+        if(!endpoints)continue;
+        this.readabilityA.set(endpoints[0][0],endpoints[0][1],endpoints[0][2]);
+        this.readabilityB.set(endpoints[1][0],endpoints[1][1],endpoints[1][2]);
+        model.root.localToWorld(this.readabilityA).project(this.camera);model.root.localToWorld(this.readabilityB).project(this.camera);
+        const pixels=Math.hypot((this.readabilityA.x-this.readabilityB.x)*this.width/2,(this.readabilityA.y-this.readabilityB.y)*this.height/2);
+        measurement.visible=this.readable(measurement,pixels,35,37);
+        for(const child of measurement.children)if(child instanceof THREE.Mesh&&child.userData.dimensionGlyphHeight){
+          const label=child, glyph=label.userData.dimensionGlyphHeight as number;
+          label.visible=measurement.visible&&this.readable(label,this.projectedGlyphHeight(label,glyph),9,11);
+        }
+      }
+    }
+  }
+  private selectRoomAt(event:PointerEvent){
+    const model=this.model;
+    if(!model||this.workspace!=="floor"||this.provisional||this.planTransition||!this.settings.dimensions)return;
+    const point=this.pointerPosition(event);
+    this.roomPointerNdc.set(point.x/this.width*2-1,1-point.y/this.height*2);
+    this.roomRaycaster.setFromCamera(this.roomPointerNdc,this.camera);
+    const roomMeshes=[...model.roomVisuals.values()].map(room=>room.mesh);
+    const hit=this.roomRaycaster.intersectObjects([...model.walls.children,...roomMeshes],false)[0];
+    const roomId=hit?[...model.roomVisuals.values()].find(room=>room.mesh===hit.object)?.id??null:null;
+    this.selectedDimensionRoomId=roomId===this.selectedDimensionRoomId?null:roomId;
+    if(this.cachedRoomDimensionRoomId&&this.selectedDimensionRoomId&&this.cachedRoomDimensionRoomId!==this.selectedDimensionRoomId){
+      const old=model.roomDimensionVisuals?.get(this.cachedRoomDimensionRoomId);
+      if(old?.detailed){model.root.remove(old.detailed);disposeTree(old.detailed);old.detailed=null;}
+      if(old?.outline){model.root.remove(old.outline);disposeTree(old.outline);old.outline=null;}
+      this.cachedRoomDimensionRoomId=null;
+    }
+    if(this.selectedDimensionRoomId){
+      const room=this.plan.rooms.find(item=>item.id===this.selectedDimensionRoomId), roomVisual=model.roomVisuals.get(this.selectedDimensionRoomId), data=this.roomMeasurements.get(this.selectedDimensionRoomId), visual=model.roomDimensionVisuals?.get(this.selectedDimensionRoomId);
+      if(room&&roomVisual&&data&&visual&&!visual.detailed){Object.assign(visual,buildRoomDimensionVisual(room,data,this.settings.appearance,roomVisual.label));if(visual.detailed)model.root.add(visual.detailed);if(visual.outline)model.root.add(visual.outline);this.cachedRoomDimensionRoomId=this.selectedDimensionRoomId;}
+    }
+    this.applyVisibility();this.render();
+  }
   private pointerDown = (event: PointerEvent) => {
-    if (this.workspace === "floor") { this.walkingRoutes.setPointer(null,this.camera,this.renderer.domElement,this.model ? [this.model.walls] : []); return; }
+    if (this.workspace === "floor") {
+      this.walkingRoutes.setPointer(null,this.camera,this.renderer.domElement,this.model ? [this.model.walls] : []);
+      if(event.button===0&&this.model&&!this.provisional&&!this.planTransition&&this.settings.dimensions)this.roomPointer={id:event.pointerId,x:event.clientX,y:event.clientY,moved:false};
+      return;
+    }
     if (this.workspace!=="land" || !this.landView?.editing || this.locked || event.button!==0) return;
     if (this.roadPicking) { const edge=this.hitEdge(event); if(edge!==null) { event.stopImmediatePropagation(); this.callbacks?.edge(edge,true); } return; }
     const p=this.pointerPosition(event); let best=13, index:number|null=null;
@@ -482,6 +588,7 @@ export class PlanViewport {
   };
   private pointerMove = (event: PointerEvent) => {
     if (this.workspace === "floor") {
+      if(this.roomPointer?.id===event.pointerId&&Math.hypot(event.clientX-this.roomPointer.x,event.clientY-this.roomPointer.y)>5)this.roomPointer.moved=true;
       const active=!!this.model&&!this.provisional&&!this.planTransition&&!!this.analyticalPresentation?.walkingRoutes;
       this.walkingRoutes.setPointer(event.buttons===0&&active?this.pointerPosition(event):null,this.camera,this.renderer.domElement,this.model?[this.model.walls]:[]);
       return;
@@ -491,6 +598,10 @@ export class PlanViewport {
     else if(this.roadPicking && this.landView?.editing) this.callbacks?.edge(this.hitEdge(event),false);
   };
   private pointerUp = (event: PointerEvent) => {
+    if(this.workspace==="floor"&&this.roomPointer?.id===event.pointerId){
+      const click=this.roomPointer;this.roomPointer=null;
+      if(event.type!=="pointercancel"&&!click.moved&&this.settings.dimensions)this.selectRoomAt(event);
+    }
     if(this.dragging===null) return; event.stopImmediatePropagation(); this.dragging=null; this.controls.enabled=true;
     if(this.renderer.domElement.hasPointerCapture(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
   };
@@ -520,7 +631,7 @@ export class PlanViewport {
       if(transition.old){this.scene.remove(transition.old.root);disposeTree(transition.old.root);}
       this.restoreModelOpacity(transition.model);this.model=transition.model;this.plan=transition.plan;this.presentation=this.settings.mode==="3d"?1:0;
     }else {this.restoreModelOpacity(transition.model);this.model=transition.model;this.plan=transition.plan;}
-    this.applyVisibility();this.syncAnalyticalOverlays();this.render();
+    this.applyVisibility();this.syncAnalyticalOverlays();if(transition.kind==="final")this.frameContent();else this.render();
   }
   private interruptPlanTransition(){
     const transition=this.planTransition;if(!transition)return;
@@ -557,24 +668,26 @@ export class PlanViewport {
   setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null, provisional=false, generation?:GenerationPlanContext) {
     const key=plan?geometryKey(plan):null, sameIdentity=!!generation&&this.modelJobId===generation.jobId&&this.modelRun===generation.run;
     if(key===this.planKey&&sameIdentity){if(generation?.final&&this.modelFinal)return;if(!generation?.final){if(generation?.selected&&this.model){this.model.outlines.visible=false;this.render();}return;}}
+    if(key!==this.planKey){this.clearRoomDimensionSelection();this.cachedRoomDimensionRoomId=null;}
     this.analyticalPresentation=null;this.walkingRoutes.setVisible(false);this.walkingRoutes.clearRoutes();this.walkingRoutesData=null;this.walkingRoutesPlan=null;this.trafficHeatmap.setVisible(false);this.trafficHeatmap.clear();this.trafficHeatmapData=null;this.trafficHeatmapPlan=null;
     this.interruptPlanTransition();
     if(!generation){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=null;this.modelRun=null;this.modelFinal=false;this.provisional=!!plan&&provisional;
-      if(plan){this.plan=plan;this.model=buildPlan(plan,this.provisional,this.settings.appearance);this.setPlanTransform(this.model,placement??null);this.scene.add(this.model.root);}
-      this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();this.render();return;
+      if(plan){this.plan=plan;this.roomMeasurements=this.provisional?new Map():roomMeasurements(plan);this.model=buildPlan(plan,this.provisional,this.settings.appearance,this.provisional?undefined:this.roomMeasurements);this.setPlanTransform(this.model,placement??null);if(!this.provisional)prepareExteriorDimensions(this.model,plan,this.settings.appearance);this.scene.add(this.model.root);}
+      this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();if(plan&&!this.provisional)this.frameContent();else this.render();return;
     }
     if(window.matchMedia("(prefers-reduced-motion: reduce)").matches){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=generation.jobId;this.modelRun=generation.run;this.modelFinal=!!plan&&generation.final;this.provisional=!!plan&&provisional;
-      if(plan){this.plan=plan;this.model=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(this.model,placement??null);this.scene.add(this.model.root);}
-      this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();this.render();return;
+      if(plan){this.plan=plan;this.roomMeasurements=generation.final&&!provisional?roomMeasurements(plan):new Map();this.model=buildPlan(plan,provisional,this.settings.appearance,this.roomMeasurements.size?this.roomMeasurements:undefined);this.setPlanTransform(this.model,placement??null);if(generation.final&&!provisional)prepareExteriorDimensions(this.model,plan,this.settings.appearance);this.scene.add(this.model.root);}
+      this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();if(generation.final&&!provisional)this.frameContent();else this.render();return;
     }
     if(!plan){
       this.planKey=null;this.modelFinal=false;
       if(this.model){const old=this.model,opacity=this.currentModelOpacity(old);this.model=null;this.animatePlan({kind:"crossfade",old,next:null,plan:null,oldOpacity:opacity,start:performance.now(),duration:280});}
       this.applyVisibility();this.syncAnalyticalOverlays();this.render();return;
     }
-    const next=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(next,placement??null);
+    this.roomMeasurements=generation.final&&!provisional?roomMeasurements(plan):new Map();
+    const next=buildPlan(plan,provisional,this.settings.appearance,this.roomMeasurements.size?this.roomMeasurements:undefined);this.setPlanTransform(next,placement??null);if(generation.final&&!provisional)prepareExteriorDimensions(next,plan,this.settings.appearance);
     if(generation.selected&&!generation.final)next.outlines.visible=false;
     const sameRun=!!this.model&&sameIdentity&&!generation.selected&&this.provisional===provisional;
     const openingsMatch=!!this.plan&&JSON.stringify(this.plan.openings)===JSON.stringify(plan.openings);
@@ -606,6 +719,7 @@ export class PlanViewport {
     if(this.search){this.search.group.userData.active=value.active;this.search.setAppearance(this.settings.appearance);this.search.set(value);this.applyVisibility();this.render();}
   }
   setSettings(next: ViewSettings, animate = true) {
+    if(!next.dimensions)this.clearRoomDimensionSelection();
     const cameraChanged = next.mode !== this.settings.mode || (next.mode === "3d" && next.projection !== this.settings.projection);
     if (animate && next.mode !== this.settings.mode && this.workspace === "floor" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       this.startTransition(next);
@@ -798,6 +912,7 @@ export class PlanViewport {
     this.renderer.domElement.removeEventListener("pointerup", this.pointerUp, true);
     this.renderer.domElement.removeEventListener("pointercancel", this.pointerUp, true);
     this.renderer.domElement.removeEventListener("pointerleave", this.pointerLeave);
+    window.removeEventListener("keydown", this.keyDown);
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
     if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();this.trafficHeatmap.dispose();this.ventilationHeatmap.dispose();this.ventilationAirflow.dispose();this.ventilationWind.dispose();disposeTree(this.roomSelection);

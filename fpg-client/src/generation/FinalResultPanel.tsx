@@ -3,13 +3,15 @@ import type { ViewSettings } from "../visualization/plan-viewport";
 import type { GenerationResult } from "./job-types";
 import { EvaluationPanel, ScoreSummary, type AnalyticsChange, type VentilationControls } from "./EvaluationPanel";
 import type { VentilationMetric } from "./ventilation-evaluation";
+import { calculatePlanDimensions } from "../visualization/plan-dimensions";
 
 export function FinalResultPanel({ result, settings, update, feedback, save, savePending, onReturn, walkingRoutes, trafficHeatmap, ventilationHeatmap, ventilationMetric, ventilationOpacity, ventilationControls, updateAnalytics }: {
   result: GenerationResult; settings: ViewSettings; update: (value: Partial<ViewSettings>) => void; feedback?: string | null; save?: () => void; savePending?: boolean; onReturn: () => void;
   walkingRoutes: boolean; trafficHeatmap: boolean; ventilationHeatmap: boolean; ventilationMetric: VentilationMetric; ventilationOpacity: number; ventilationControls: VentilationControls; updateAnalytics: (value: AnalyticsChange) => void;
 }) {
+  const dimensions = calculatePlanDimensions(result.floor_plan);
   const properties = [
-    ["Dimensions", `${(result.floor_plan.width / 10).toFixed(1)} × ${(result.floor_plan.length / 10).toFixed(1)} m`],
+    ["Dimensions", `${((dimensions[0]?.length ?? 0) / 10).toFixed(1)} × ${((dimensions[1]?.length ?? 0) / 10).toFixed(1)} m`],
     ["Floor area", `${(area(result.floor_plan.boundary) / 100).toFixed(1)} m²`],
     ["Rooms", String(result.floor_plan.rooms.length)],
     ...(Number.isFinite(result.duration_seconds) && result.duration_seconds > 0 ? [["Duration", `${result.duration_seconds.toFixed(1)} s`]] : []),

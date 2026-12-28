@@ -45,8 +45,14 @@ export function drawRoomLabel(canvas: HTMLCanvasElement, lines: string[], dimens
   }
 }
 
+export function drawRoomDimensionLabel(canvas:HTMLCanvasElement,text:string,appearance:CanvasAppearance){
+  const context=canvas.getContext("2d");if(!context)return;
+  context.resetTransform();context.clearRect(0,0,canvas.width,canvas.height);context.font="400 60px system-ui, sans-serif";context.textAlign="center";context.textBaseline="middle";context.fillStyle=visualizationColor("dimension",appearance);context.fillText(text,canvas.width/2,canvas.height/2);
+}
+
 export function applyVisualizationAppearance(root: THREE.Object3D, appearance: CanvasAppearance) {
   root.traverse(object => {
+    if(object instanceof THREE.Mesh&&typeof object.userData.roomDimensionText==="string"&&object.material instanceof THREE.MeshBasicMaterial&&object.material.map?.image instanceof HTMLCanvasElement){drawRoomDimensionLabel(object.material.map.image,object.userData.roomDimensionText,appearance);object.material.map.needsUpdate=true;}
     if (object instanceof THREE.Mesh && object.userData.roomLabel && object.material instanceof THREE.MeshBasicMaterial && object.material.map?.image instanceof HTMLCanvasElement) {
       const { lines, dimensions, rasterScale, compact } = object.userData.roomLabel as { lines: string[]; dimensions: string; rasterScale: number; compact?: boolean };
       drawRoomLabel(object.material.map.image, lines, dimensions, appearance, rasterScale, compact);

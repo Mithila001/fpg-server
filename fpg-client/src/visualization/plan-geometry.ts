@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { FloorPlan, Point, Wall } from "./floor-plan";
+import type { FloorPlan, Point, Room, Wall } from "./floor-plan";
 import { openingsOnWall, WALL_THICKNESS } from "./wall-openings";
-import { drawRoomLabel, ROOM_LABEL_TEXT, roomDisplayName, visualizationColor, type CanvasAppearance } from "./colors";
+import { drawRoomDimensionLabel, drawRoomLabel, ROOM_LABEL_TEXT, roomDisplayName, visualizationColor, type CanvasAppearance } from "./colors";
 import { addWallContact, buildContactShading, groundContact } from "./contact-shading";
 import { buildFloorFinishes } from "./floor-finishes";
+import type { PlanDimension, RoomDimensionData } from "./plan-dimensions";
 
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, -p.y);
 const APRON = { width: 6, top: -.5, bottom: -1.5 };
@@ -90,7 +91,9 @@ function roomLabel(id: string, name: string, dimensions: string, points: Point[]
   if (best.rotated) mesh.rotation.z = Math.PI / 2;
   mesh.position.set(best.x, .04, -best.y);
   mesh.scale.set(best.width * best.scale, best.height * best.scale, 1);
-  mesh.userData.roomLabel = { id, name, lines:best.lines, dimensions:best.dimensions, width:best.width * best.scale, height:best.height * best.scale, rasterScale };
+  const glyphHeight=(best.lines.length?100:77)*best.scale;
+  mesh.userData.dimensionGlyphHeight=glyphHeight;
+  mesh.userData.roomLabel = { id, name, lines:best.lines, dimensions:best.dimensions, width:best.width * best.scale, height:best.height * best.scale, glyphHeight, rasterScale };
   return mesh;
 }
 function boxBetween(group: THREE.Group, wall: Wall, start: number, end: number, bottom: number, top: number, thickness: number, material: THREE.Material | THREE.Material[]) {
@@ -281,13 +284,151 @@ export function buildDimensions(extents: DimensionExtents, appearance: CanvasApp
   return group;
 }
 
+export interface PlanDimensionPlacement {
+  boundary?: Point[];
+  innerOffset?: number;
+  outerOffset?: number;
+  tickLength?: number;
+  labelGap?: number;
+  extensionGap?: number;
+  extensionOvershoot?: number;
+}
+
+function measuredDimensionLabel(text: string, size: number, appearance: CanvasAppearance) {
+  const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
+  const fontSize = 72;
+  context.font = `600 ${fontSize}px system-ui, sans-serif`;
+  const textWidth = Math.ceil(context.measureText(text).width);
+  canvas.width = textWidth + 32;
+  canvas.height = 96;
+  const draw = canvas.getContext("2d")!;
+  draw.font = `600 ${fontSize}px system-ui, sans-serif`;
+  draw.textAlign = "center"; draw.textBaseline = "middle";
+  draw.fillStyle = visualizationColor("dimension", appearance);
+  draw.fillText(text, canvas.width / 2, canvas.height / 2);
+  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+  const worldPerPixel = 4.125 / 96 * size;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(canvas.width * worldPerPixel, canvas.height * worldPerPixel), new THREE.MeshBasicMaterial({ map:texture, transparent:true, depthTest:true, depthWrite:false, side:THREE.DoubleSide }));
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.renderOrder = 2;
+  mesh.userData.vizLabel = "dimension";
+  mesh.userData.vizText = text;
+  return mesh;
+}
+
+/** Render pure plan measurements into independently toggleable overall and detailed groups. */
+export function buildPlanDimensions(measurements: PlanDimension[], appearance: CanvasAppearance = "light", placement: PlanDimensionPlacement = {}) {
+  const overall = new THREE.Group(), detailed = new THREE.Group();
+  overall.userData.planDimensionGroup = "overall";
+  detailed.userData.planDimensionGroup = "detailed";
+  const innerOffset = placement.innerOffset ?? 13, outerOffset = placement.outerOffset ?? 22;
+  const tickLength = placement.tickLength ?? 3, labelGap = placement.labelGap ?? 2.5;
+  const extensionGap = placement.extensionGap ?? 1, extensionOvershoot = placement.extensionOvershoot ?? 1;
+  const points = placement.boundary?.length ? placement.boundary : measurements.flatMap(item => [...item.references]);
+  const xs = points.map(point => point.x), ys = points.map(point => point.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const centerX = xs.length ? (Math.min(...xs)+Math.max(...xs))/2 : 0;
+  const centerY = ys.length ? (Math.min(...ys)+Math.max(...ys))/2 : 0;
+  const hasDetailed = measurements.some(item => item.category === "exterior");
+  const overallOffset = hasDetailed ? outerOffset : innerOffset;
+  const inside = (point: Point) => {
+    const polygon = placement.boundary;
+    if (!polygon || polygon.length < 3) return false;
+    let contained = false;
+    for (let i=0,j=polygon.length-1;i<polygon.length;j=i++) {
+      const a=polygon[i], b=polygon[j];
+      if ((a.y>point.y)!==(b.y>point.y) && point.x < (b.x-a.x)*(point.y-a.y)/(b.y-a.y)+a.x) contained=!contained;
+    }
+    return contained;
+  };
+  const addSegment = (group: THREE.Group, a: Point, b: Point, token: string, opacity: number) => {
+    const segment = line([world(a,.3),world(b,.3)],token,appearance);
+    const material = segment.material as THREE.LineBasicMaterial;
+    material.transparent = opacity < 1;
+    material.opacity = opacity;
+    group.add(segment);
+  };
+  for (const measurement of measurements) {
+    const isOverall = measurement.category === "overall";
+    const group = isOverall ? overall : detailed;
+    const opacity = isOverall ? .9 : .7;
+    const token = "dimension";
+    const offset = isOverall ? overallOffset : innerOffset;
+    const axis = measurement.axis;
+    let side = 1;
+    if (!isOverall) {
+      const refMid = {x:(measurement.references[0].x+measurement.references[1].x)/2,y:(measurement.references[0].y+measurement.references[1].y)/2};
+      const probe = .01;
+      const positive = axis === "x" ? {x:refMid.x,y:refMid.y+probe} : {x:refMid.x+probe,y:refMid.y};
+      const negative = axis === "x" ? {x:refMid.x,y:refMid.y-probe} : {x:refMid.x-probe,y:refMid.y};
+      if (placement.boundary?.length) side = inside(positive) ? -1 : inside(negative) ? 1 : (axis === "x" ? refMid.y >= centerY : refMid.x >= centerX) ? 1 : -1;
+      else side = (axis === "x" ? refMid.y >= centerY : refMid.x >= centerX) ? 1 : -1;
+    }
+    const start = measurement.start, end = measurement.end;
+    const a = axis === "x"
+      ? {x:start.x,y:(side > 0 ? maxY : minY)+side*offset}
+      : {x:(side > 0 ? maxX : minX)+side*offset,y:start.y};
+    const b = axis === "x" ? {x:end.x,y:a.y} : {x:a.x,y:end.y};
+    addSegment(group,a,b,token,opacity);
+    for (const [index, endpoint] of [a,b].entries()) {
+      const reference = measurement.references[index];
+      const tickA = axis === "x" ? {x:endpoint.x,y:endpoint.y-tickLength/2} : {x:endpoint.x-tickLength/2,y:endpoint.y};
+      const tickB = axis === "x" ? {x:endpoint.x,y:endpoint.y+tickLength/2} : {x:endpoint.x+tickLength/2,y:endpoint.y};
+      addSegment(group,tickA,tickB,token,opacity);
+      const near = axis === "x" ? {x:reference.x,y:reference.y+side*extensionGap} : {x:reference.x+side*extensionGap,y:reference.y};
+      const far = axis === "x" ? {x:endpoint.x,y:endpoint.y+side*extensionOvershoot} : {x:endpoint.x+side*extensionOvershoot,y:endpoint.y};
+      addSegment(group,near,far,"dimension",.45);
+    }
+    const text = `${(measurement.length/10).toFixed(1)} m`;
+    const label = measuredDimensionLabel(text,isOverall ? .85 : .75,appearance);
+    if (axis === "x") label.position.set((start.x+end.x)/2,.31,-(a.y+side*labelGap));
+    else { label.rotation.z = Math.PI/2; label.position.set(a.x+side*labelGap,.31,-(start.y+end.y)/2); }
+    group.add(label);
+  }
+  return {overall,detailed};
+}
+
 export interface RoomVisual { id:string; type:string; boundary:Point[]; mesh:THREE.Mesh; outline:THREE.Line|null; label:THREE.Mesh|null }
-export function buildPlan(plan: FloorPlan, provisional=false, appearance: CanvasAppearance = "light") {
+export interface RoomDimensionVisual { roomId:string; defaultLabel:THREE.Mesh|null; detailed:THREE.Group|null; outline:THREE.Line|null }
+export function buildRoomDimensionVisual(room:Room, data:RoomDimensionData, appearance:CanvasAppearance = "light", roomLabelMesh:THREE.Mesh|null = null) {
+  const detailed=new THREE.Group(), occupied:{x:number;y:number;width:number;height:number}[]=[];
+  const inside=(p:Point)=>{let hit=false;for(let i=0,j=room.boundary.length-1;i<room.boundary.length;j=i++){const a=room.boundary[i],b=room.boundary[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit;}return hit;};
+  if(roomLabelMesh){const info=roomLabelMesh.userData.roomLabel as {width:number;height:number};occupied.push({x:roomLabelMesh.position.x,y:-roomLabelMesh.position.z,width:info.width,height:info.height});}
+  const textLabel=(text:string,x:number,y:number)=>{
+    const canvas=document.createElement("canvas"),context=canvas.getContext("2d")!;
+    context.font="400 60px system-ui, sans-serif";context.textAlign="center";context.textBaseline="middle";
+    const width=Math.max(96,Math.ceil(context.measureText(text).width+24)),height=84;canvas.width=width;canvas.height=height;
+    drawRoomDimensionLabel(canvas,text,appearance);
+    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+    const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width/60,height/60),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
+    mesh.rotation.x=-Math.PI/2;mesh.position.set(x,.24,-y);mesh.renderOrder=2;mesh.userData.vizColor="dimension";mesh.userData.roomDimensionText=text;mesh.userData.dimensionGlyphHeight=1;return mesh;
+  };
+  for(const measurement of data.measurements){
+    const a=measurement.start,b=measurement.end,length=measurement.length;if(!Number.isFinite(length)||length<=0)continue;
+    const axis=measurement.axis,dx=b.x-a.x,dy=b.y-a.y,span=Math.hypot(dx,dy);if(span<=0)continue;
+    const measurementGroup=new THREE.Group();measurementGroup.userData.priority=measurement.priority;measurementGroup.userData.measurementId=measurement.id;measurementGroup.userData.axis=axis;
+    measurementGroup.userData.dimensionEndpoints=[world(a,.22).toArray(),world(b,.22).toArray()];
+    const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2},normal=axis==="x"?{x:0,y:1}:{x:1,y:0};
+    const tick=Math.min(2,Math.max(.75,length*.16));
+    measurementGroup.add(line([world(a,.22),world(b,.22)],"dimension",appearance));
+    for(const endpoint of [a,b]){const sign=inside({x:endpoint.x+normal.x*tick/2,y:endpoint.y+normal.y*tick/2})?1:-1,p1={x:endpoint.x,y:endpoint.y},p2={x:endpoint.x+normal.x*sign*tick,y:endpoint.y+normal.y*sign*tick};if(inside(p2))measurementGroup.add(line([world(p1,.22),world(p2,.22)],"dimension",appearance));}
+    const displayLength=length/10,formatted=(displayLength<.05?displayLength.toFixed(2):displayLength.toFixed(1))+" m",labelHeight=1.4;
+    const measureCanvas=document.createElement("canvas"),measureContext=measureCanvas.getContext("2d")!;measureContext.font="400 60px system-ui, sans-serif";const labelWidth=(measureContext.measureText(formatted).width+24)/60;
+    const candidates=[1,-1].map(side=>({x:mid.x+normal.x*side*.8,y:mid.y+normal.y*side*.8}));
+    const labelPoint=candidates.find(p=>inside(p)&&!occupied.some(box=>Math.abs(p.x-box.x)<(box.width+labelWidth)/2+1&&Math.abs(p.y-box.y)<(box.height+labelHeight)/2+.5));
+    if(labelPoint){const glyph=textLabel(formatted,labelPoint.x,labelPoint.y);glyph.userData.priority=measurement.priority;glyph.userData.dimensionMeasurementId=measurement.id;measurementGroup.userData.glyphHeight=glyph.userData.dimensionGlyphHeight;measurementGroup.add(glyph);occupied.push({x:labelPoint.x,y:labelPoint.y,width:glyph.geometry.parameters.width,height:labelHeight});}
+    detailed.add(measurementGroup);
+  }
+  const outlinePoints=[...room.boundary.map(point=>world(point,.26)),world(room.boundary[0],.26)];
+  const outline=line(outlinePoints,"generation-strong",appearance);outline.userData.roomId=room.id;
+  return {detailed,outline};
+}
+export function buildPlan(plan: FloorPlan, provisional=false, appearance: CanvasAppearance = "light", roomMeasurements?:ReadonlyMap<string,RoomDimensionData>) {
   const constructionHeight = 40;
   const roomTokens = ["room-1","room-2","room-3","room-4","room-5"];
   const colors = roomTokens.map(token => visualizationColor(token, appearance));
   const root = new THREE.Group(), foundation = new THREE.Group(), walls = new THREE.Group(), details = new THREE.Group(), symbols = new THREE.Group(), outlines = new THREE.Group(), labels = new THREE.Group(), dimensions = new THREE.Group();
-  const roomVisuals = new Map<string,RoomVisual>();
+  const roomVisuals = new Map<string,RoomVisual>(), roomDimensionVisuals=new Map<string,RoomDimensionVisual>();
   const matteMaterial = (token: string) => {
     const material = new THREE.MeshStandardMaterial({ color: visualizationColor(token, appearance), roughness: 1 });
     material.userData.vizColor = token;
@@ -334,14 +475,22 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     }
     const xs = room.boundary.map(p => p.x), ys = room.boundary.map(p => p.y);
     const rectangular = room.boundary.length === 4 && new Set(xs).size === 2 && new Set(ys).size === 2;
-    const dimensions = rectangular ? `${((Math.max(...xs)-Math.min(...xs)) / 10).toFixed(1)} × ${((Math.max(...ys)-Math.min(...ys)) / 10).toFixed(1)} m` : "";
+    const roomMeasurement=roomMeasurements?.get(room.id);
+    const roomAxes=roomMeasurement?.measurements.filter(item=>item.category==="room").sort((a,b)=>a.axis.localeCompare(b.axis))??[];
+    const dimensions = roomMeasurement
+      ? roomMeasurement.shape==="rectangular"&&roomAxes.length>=2
+        ? `${(roomAxes.find(item=>item.axis==="x")!.length/10).toFixed(1)} × ${(roomAxes.find(item=>item.axis==="y")!.length/10).toFixed(1)} m`
+        : Number.isFinite(roomMeasurement.area)&&roomMeasurement.area>0?`${(roomMeasurement.area/100).toFixed(1)} m²`:""
+      : rectangular ? `${((Math.max(...xs)-Math.min(...xs)) / 10).toFixed(1)} × ${((Math.max(...ys)-Math.min(...ys)) / 10).toFixed(1)} m` : "";
     const displayName = roomDisplayName(room.name, room.room_type);
     const annotation = roomLabel(room.id, displayName, "", room.boundary, appearance);
+    let defaultMeasurementLabel:THREE.Mesh|null=null;
     if (annotation) {
       const measurement = dimensions ? roomLabel(`${room.id}:dimension`, "", dimensions, room.boundary, appearance, true) : null;
-      if (measurement) { measurement.userData.roomMeasurement = true; measurement.visible = false; measurement.position.z += Math.max(1, annotation.scale.y * .42); labels.add(measurement); }
+      if (measurement) { measurement.userData.roomMeasurement = true; measurement.visible = false; measurement.position.z += Math.max(1, annotation.scale.y * .42); labels.add(measurement);defaultMeasurementLabel=measurement; }
       labels.add(annotation);
     }
+    if(roomMeasurement)roomDimensionVisuals.set(room.id,{roomId:room.id,defaultLabel:defaultMeasurementLabel,detailed:null,outline:null});
     roomVisuals.set(room.id,{id:room.id,type:room.room_type,boundary:room.boundary.map(point=>({...point})),mesh,outline:roomOutline,label:annotation});
   });
   if (!plan.walls.length) for(const opening of plan.openings) {
@@ -655,7 +804,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     floorShadow.renderOrder = -3;
     root.add(floorShadow);
   }
-  return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, constructionHeight,
+  return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, roomDimensionVisuals, constructionHeight,
     wallContact, groundShadow, floorShadow, wallTop, presentationMaterials, openingTrim, floorFinishes, provisionalSymbols: !plan.walls.length };
 }
 
