@@ -4,13 +4,13 @@ import { visualizationColor, type CanvasAppearance } from "../visualization/colo
 export interface SearchPresentation { active:boolean; animated:boolean; disconnected:boolean; hasPreview:boolean; selected:boolean; preparingFinal:boolean; queued:boolean; cancelling:boolean; submitting:boolean; run:number|null; stage:string|null; elapsed:number|null; budget:number; candidate:{score:number|null;run:number|null;kind:"first"|"better"|"target"}|null }
 const stages:Record<string,[string,string]>={run_started:["Initial search","Looking for layouts that fit your needs"],requirements_preprocessing:["Preparing layout","Preparing your requirements"],solver_attempt:["Initial search","Looking for layouts that fit your needs"],initial_geometry:["Developing layout","Arranging the rooms"],refinement:["Refining geometry","Improving the floor plan"],refined_geometry:["Refining geometry","Improving the floor plan"],post_processed_geometry:["Post-processing layout","Fine-tuning the layout"],openings_geometry:["Generating openings","Placing doors and windows"],architectural_evaluation:["Evaluating candidate","Checking floor plan quality"],quality_assessment:["Evaluating candidate","Checking floor plan quality"],run_outcome:["Reviewing candidate","Comparing floor plans"],additional_run:["Exploring another layout","Trying a different arrangement"],finished:["Preparing final model","Finalizing your floor plan"],selected_floor_plan:["Preparing final model","Finalizing your floor plan"]};
 function drawText(canvas:HTMLCanvasElement,text:string,size:number,color:string,align:CanvasTextAlign="left") {
-  const context=canvas.getContext("2d")!;context.clearRect(0,0,canvas.width,canvas.height);context.fillStyle=color;context.font=`650 ${size}px system-ui, sans-serif`;context.textAlign=align;context.textBaseline="middle";context.fillText(text,align==="left"?8:canvas.width-8,canvas.height/2,canvas.width-24);
+  const context=canvas.getContext("2d")!;context.clearRect(0,0,canvas.width,canvas.height);context.fillStyle=color;const inset=Math.min(18,canvas.width*.035),available=canvas.width-inset*2;let fontSize=size;context.font=`650 ${fontSize}px system-ui, sans-serif`;const measured=context.measureText(text).width;if(measured>available)fontSize*=available/measured;context.font=`650 ${fontSize}px system-ui, sans-serif`;context.textAlign=align;context.textBaseline="middle";const x=align==="left"?inset:align==="center"?canvas.width/2:canvas.width-inset;context.fillText(text,x,canvas.height/2);
 }
 function textPlane(text:string,width:number,height:number,size:number,token:string,appearance:CanvasAppearance,anisotropy:number,align:CanvasTextAlign="left") {
-  const canvas=document.createElement("canvas");canvas.width=1024;canvas.height=192;drawText(canvas,text,size,visualizationColor(token,appearance),align);
+  const canvas=document.createElement("canvas"),resolution=256;canvas.width=Math.max(128,Math.round(width*resolution));canvas.height=Math.max(64,Math.round(height*resolution));const context=canvas.getContext("2d")!,inset=Math.min(18,canvas.width*.035);let fontSize=size*resolution/.72;context.font=`650 ${fontSize}px system-ui, sans-serif`;const available=canvas.width-inset*2,measured=context.measureText(text).width;if(measured>available)fontSize*=available/measured;drawText(canvas,text,fontSize,visualizationColor(token,appearance),align);
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=anisotropy;
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
-  mesh.rotation.x=-Math.PI/2;mesh.userData.generationText={text,size,token,align};return mesh;
+  mesh.rotation.x=-Math.PI/2;mesh.userData.generationText={text,size:fontSize,token,align};return mesh;
 }
 function line(points:THREE.Vector3[],token:string,appearance:CanvasAppearance,opacity=1) {
   const material=new THREE.LineBasicMaterial({color:visualizationColor(token,appearance),transparent:opacity<1,opacity,depthWrite:false});
@@ -41,7 +41,6 @@ export class SearchVisualization {
   private readonly activityX:number;
   private readonly activityWidth:number;
   private readonly activityZ:number;
-  private readonly timelineZ:number;
   private readonly anisotropy:number;
   private readonly scanner:THREE.Line;
   private readonly trail:THREE.Mesh;
@@ -53,13 +52,13 @@ export class SearchVisualization {
   private coreFaded=false;
   private reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
   private readonly motionQuery=matchMedia("(prefers-reduced-motion: reduce)");
-  private readonly onMotionChange=(event:MediaQueryListEvent)=>{this.reduced=event.matches;if(this.reduced){this.stop();this.finishActivityTransition();if(this.runFrame!==null)cancelAnimationFrame(this.runFrame);this.runFrame=null;this.runText.position.z=this.activityZ;this.setOpacity(this.runText,1);for(const frame of [this.timelineFrame,this.candidateFrame])if(frame!==null)cancelAnimationFrame(frame);this.timelineFrame=this.candidateFrame=null;this.timelineGroup.position.z=this.timelineZ+(this.presentation.candidate?this.group.userData.short as number*.14:0);if(this.candidateGroup){this.candidateGroup.scale.setScalar(1);this.setOpacity(this.candidateGroup,1);}if(this.presentation.hasPreview){this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;this.restoreCoreOpacity();}}else if(this.presentation.active&&this.presentation.animated&&!document.hidden)this.start();};
+  private readonly onMotionChange=(event:MediaQueryListEvent)=>{this.reduced=event.matches;if(this.reduced){this.stop();this.finishActivityTransition();if(this.runFrame!==null)cancelAnimationFrame(this.runFrame);this.runFrame=null;this.runText.position.z=this.activityZ;this.setOpacity(this.runText,1);for(const frame of [this.timelineFrame,this.candidateFrame])if(frame!==null)cancelAnimationFrame(frame);this.timelineFrame=this.candidateFrame=null;this.timelineGroup.position.z=this.activityZ+(this.group.userData.short as number)*(.215+(this.presentation.candidate ? .115 : 0));if(this.candidateGroup){this.candidateGroup.scale.setScalar(1);this.setOpacity(this.candidateGroup,1);}if(this.presentation.hasPreview){this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;this.restoreCoreOpacity();}}else if(this.presentation.active&&this.presentation.animated&&!document.hidden)this.start();};
   private readonly onVisibility=()=>{if(document.hidden)this.stop();else if(this.presentation.active&&this.presentation.animated&&!this.reduced)this.start();};
   private appearance:CanvasAppearance;
   constructor(width:number,length:number,appearance:CanvasAppearance,render:()=>void,anisotropy:number) {
     this.appearance=appearance;this.anisotropy=anisotropy;this.group.userData.span=width;
     const short=Math.min(width,length),centerX=width/2,centerZ=-length/2,radius=short*.36;
-    this.group.userData.short=short;this.activityX=-short*.52;this.activityWidth=short*.42;this.activityZ=centerZ-short*.16;this.timelineZ=this.activityZ+short*.21;
+    this.group.userData.short=short;this.activityX=-short*.52;this.activityWidth=short*.42;this.activityZ=centerZ-short*.16;
     this.motionQuery.addEventListener("change",this.onMotionChange);document.addEventListener("visibilitychange",this.onVisibility);
     this.group.position.y=1.15;
     const corner=short*.065;
@@ -79,27 +78,28 @@ export class SearchVisualization {
     }
     const arcPoints=Array.from({length:34},(_,i)=>{const a=i/33*Math.PI*1.15;return new THREE.Vector3(Math.cos(a)*short*.115,0,Math.sin(a)*short*.115);});
     this.arc=line(arcPoints,"generation-strong",appearance,.85);this.arc.position.set(centerX,.2,centerZ);this.arc.userData.searchCore=true;this.group.add(this.arc);
-    this.timer=textPlane("Waiting",short*.85,short*.16,96,"generation-primary",appearance,anisotropy);this.timer.position.set(centerX,.3,centerZ);this.group.add(this.timer);
-    this.description=textPlane("Searching for a layout",short*.75,short*.07,66,"generation-secondary",appearance,anisotropy);this.description.position.set(centerX,.3,centerZ+short*.19);this.group.add(this.description);
+    this.timer=textPlane("Waiting",short*.85,short*.16,short*.061,"generation-primary",appearance,anisotropy,"center");this.timer.position.set(centerX,.3,centerZ);this.timer.userData.searchCore=true;this.group.add(this.timer);
+    this.description=textPlane("Searching for a layout",short*.75,short*.07,short*.035,"generation-secondary",appearance,anisotropy,"center");this.description.position.set(centerX,.3,centerZ+short*.19);this.description.userData.searchCore=true;this.group.add(this.description);
     const ax=this.activityX,aw=this.activityWidth,sz=short;
-    this.runText=textPlane("RUN 01",aw,sz*.055,56,"generation-secondary",appearance,anisotropy);this.runText.position.set(ax+aw/2,.3,this.activityZ);this.group.add(this.runText);
+    this.runText=textPlane("RUN 01",aw,sz*.045,sz*.023,"generation-secondary",appearance,anisotropy,"left");this.runText.position.set(ax+aw/2,.3,this.activityZ);this.group.add(this.runText);
     this.group.add(line([new THREE.Vector3(ax,.26,this.activityZ+sz*.045),new THREE.Vector3(ax+aw,.26,this.activityZ+sz*.045)],"generation-secondary",appearance,.48));
-    this.activityGroup.position.set(ax+aw/2,.3,this.activityZ+sz*.075);this.activityGroup.userData.generationActivity=true;this.group.add(this.activityGroup);
-    this.elapsedText=textPlane("Waiting",aw*.56,sz*.06,58,"generation-primary",appearance,anisotropy);
+    this.activityGroup.position.set(ax+aw/2,.3,this.activityZ+sz*.095);this.activityGroup.userData.generationActivity=true;this.group.add(this.activityGroup);
+    this.elapsedText=textPlane("Waiting",aw*.56,sz*.07,sz*.043,"generation-primary",appearance,anisotropy,"left");
     this.elapsedText.position.set(aw*.28,.3,0);this.timelineGroup.add(this.elapsedText);
-    this.budgetText=textPlane("120 s",aw*.4,sz*.055,48,"generation-secondary",appearance,anisotropy,"right");
+    this.budgetText=textPlane("120 s",aw*.4,sz*.06,sz*.025,"generation-secondary",appearance,anisotropy,"right");
     this.budgetText.position.set(aw*.8,.3,0);this.timelineGroup.add(this.budgetText);
     const barHeight=Math.max(.7,sz*.006),track=new THREE.Mesh(new THREE.PlaneGeometry(aw,barHeight),new THREE.MeshBasicMaterial({color:visualizationColor("generation-secondary",appearance),transparent:true,opacity:.28,depthWrite:false}));
     track.rotation.x=-Math.PI/2;track.position.set(aw/2,.26,sz*.045);this.timelineGroup.add(track);
     this.budgetFill=new THREE.Mesh(new THREE.PlaneGeometry(aw,barHeight),new THREE.MeshBasicMaterial({color:visualizationColor("generation-strong",appearance),transparent:true,opacity:.9,depthWrite:false}));
-    this.budgetFill.rotation.x=-Math.PI/2;this.budgetFill.geometry.translate(aw/2,0,0);this.budgetFill.position.set(0,.28,sz*.045);this.budgetFill.scale.x=0;this.timelineGroup.add(this.budgetFill);
+    this.budgetFill.rotation.x=-Math.PI/2;this.budgetFill.geometry.translate(aw/2,0,0);this.budgetFill.position.set(0,.28,sz*.05);this.budgetFill.scale.x=0;this.timelineGroup.add(this.budgetFill);
     (track.material as THREE.MeshBasicMaterial).userData.vizColor="generation-secondary";(this.budgetFill.material as THREE.MeshBasicMaterial).userData.vizColor="generation-strong";
-    this.timelineGroup.position.set(ax,.3,this.timelineZ);this.group.add(this.timelineGroup);
+    this.timelineGroup.position.set(ax,.3,this.activityZ+sz*.215);this.timelineGroup.userData.generationTimeline=true;this.group.add(this.timelineGroup);
     this.rings.forEach(object=>object.userData.searchCore=true);this.scanner.userData.searchCore=true;
     this.group.userData.render=render;this.group.traverse(object=>{if(object instanceof THREE.Mesh)object.renderOrder=8;});
   }
   set(value:SearchPresentation) {
     this.presentation=value;this.group.visible=value.active;
+    let indicator:THREE.Line|undefined;this.activityGroup.traverse(child=>{if(child.userData.activityIndicator&&child instanceof THREE.Line)indicator=child;});if(indicator){const pulse=.86+Math.sin(performance.now()/520)*.14;indicator.scale.setScalar(pulse);(indicator.material as THREE.LineBasicMaterial).opacity=value.active&&!value.preparingFinal ? .8*pulse : .8;}
     if(!value.active){this.stop();this.stopFade();}
     else if(value.preparingFinal){this.stop();this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;}
     else if(value.hasPreview){this.stop();this.fadeForPreview();}
@@ -131,9 +131,12 @@ export class SearchVisualization {
   }
   private updateActivity(heading:string,detail:string) {
     const next=new THREE.Group(),size=this.group.userData.short as number,width=this.activityWidth;
-    const title=textPlane(heading,width,size*.07,64,"generation-primary",this.appearance,this.anisotropy);
-    const desc=textPlane(detail,width,size*.055,48,"generation-secondary",this.appearance,this.anisotropy);
-    title.position.set(0,0,0);desc.position.set(0,0,size*.062);next.add(title,desc);
+    const iconSize=size*.008,reserved=iconSize*3.2,textWidth=width-reserved;
+    const points=Array.from({length:25},(_,i)=>new THREE.Vector3(Math.cos(i/24*Math.PI*2)*iconSize,0,Math.sin(i/24*Math.PI*2)*iconSize));
+    const indicator=line(points,"generation-accent",this.appearance,.8);indicator.userData.activityIndicator=true;indicator.position.set(-width/2+iconSize*1.35,0,0);next.add(indicator);
+    const title=textPlane(heading,textWidth,size*.06,size*.038,"generation-primary",this.appearance,this.anisotropy,"left");
+    const desc=textPlane(detail,textWidth,size*.045,size*.025,"generation-secondary",this.appearance,this.anisotropy,"left");
+    title.position.set(-width/2+reserved+textWidth/2,0,0);desc.position.set(-width/2+reserved+textWidth/2,0,size*.05);next.add(title,desc);
     if(this.activityFrame!==null)cancelAnimationFrame(this.activityFrame);this.activityFrame=null;
     if(this.activityExit){this.activityGroup.remove(this.activityExit);this.disposeGroup(this.activityExit);}this.activityExit=null;
     const previous=this.activityCurrent;this.activityCurrent=next;this.activityGroup.add(next);
@@ -153,17 +156,17 @@ export class SearchVisualization {
     if(key===this.candidateKey)return;this.candidateKey=key;if(this.candidateFrame!==null)cancelAnimationFrame(this.candidateFrame);this.candidateFrame=null;
     if(this.candidateGroup){this.group.remove(this.candidateGroup);this.disposeGroup(this.candidateGroup);this.candidateGroup=null;}
     if(!candidate)return;
-    const size=this.group.userData.short as number,iconSize=size*.035,title=candidate.kind==="target"?"Target quality reached":candidate.kind==="better"?"Better layout found":"Suitable layout found",detail=candidate.kind==="better"?"Exploring further options":candidate.kind==="first"?"Looking for better options":null;
+    const size=this.group.userData.short as number,iconSize=size*.018,title=candidate.kind==="target"?"Target quality reached":candidate.kind==="better"?"Better layout found":"Suitable layout found",detail=candidate.kind==="better"?"Exploring further options":candidate.kind==="first"?"Looking for better options":null;
     const group=new THREE.Group(),circle=Array.from({length:49},(_,i)=>new THREE.Vector3(Math.cos(i/48*Math.PI*2)*iconSize,0,Math.sin(i/48*Math.PI*2)*iconSize));
-    const mark=line(circle,"generation-success",this.appearance,1),check=line([new THREE.Vector3(-iconSize*.48,0,0),new THREE.Vector3(-iconSize*.08,0,iconSize*.38),new THREE.Vector3(iconSize*.56,0,-iconSize*.4)],"generation-success",this.appearance,1);
-    group.add(mark,check);const x=iconSize*1.8,width=this.activityWidth-x;
-    const titleMesh=textPlane(title,width,size*.06,55,"generation-success",this.appearance,this.anisotropy);titleMesh.position.set(x+width/2,.01,0);group.add(titleMesh);
-    if(detail){const detailMesh=textPlane(detail,width,size*.05,44,"generation-success",this.appearance,this.anisotropy);detailMesh.position.set(x+width/2,.01,size*.055);group.add(detailMesh);}
-    group.position.set(this.activityX,.3,this.timelineZ);this.group.add(group);this.candidateGroup=group;
-    if(!this.reduced){if(this.candidateFrame!==null)cancelAnimationFrame(this.candidateFrame);const start=performance.now();group.scale.setScalar(.94);this.setOpacity(group,0);const tick=(now:number)=>{this.candidateFrame=null;const t=Math.min(1,(now-start)/220),ease=1-(1-t)**3;group.scale.setScalar(.94+.06*ease);this.setOpacity(group,ease);(this.group.userData.render as ()=>void)();if(t<1)this.candidateFrame=requestAnimationFrame(tick);};this.candidateFrame=requestAnimationFrame(tick);}
+    const mark=line(circle,"generation-success",this.appearance,1),check=line([new THREE.Vector3(-iconSize*.48,0,0),new THREE.Vector3(-iconSize*.08,0,iconSize*.38),new THREE.Vector3(iconSize*.56,0,-iconSize*.4)],"generation-success",this.appearance,1);mark.position.x=check.position.x=iconSize*1.35;
+    group.add(mark,check);const x=iconSize*2.7,width=this.activityWidth-x;
+    const titleMesh=textPlane(title,width,size*.045,size*.027,"generation-success",this.appearance,this.anisotropy,"left");titleMesh.position.set(x+width/2,.01,0);group.add(titleMesh);
+    if(detail){const detailMesh=textPlane(detail,width,size*.04,size*.023,"generation-success",this.appearance,this.anisotropy,"left");detailMesh.position.set(x+width/2,.01,size*.04);group.add(detailMesh);}
+    group.position.set(this.activityX,.3,this.activityZ+size*.215);group.userData.generationCandidate=true;this.group.add(group);this.candidateGroup=group;
+    if(!this.reduced){if(this.candidateFrame!==null)cancelAnimationFrame(this.candidateFrame);const start=performance.now();group.scale.setScalar(.98);this.setOpacity(group,0);const tick=(now:number)=>{this.candidateFrame=null;const t=Math.min(1,(now-start-300)/200),ease=1-(1-t)**3;group.scale.setScalar(.98+.02*ease);this.setOpacity(group,ease);(this.group.userData.render as ()=>void)();if(t<1)this.candidateFrame=requestAnimationFrame(tick);};this.candidateFrame=requestAnimationFrame(tick);}
   }
   private animateTimeline(hasCandidate:boolean){
-    const size=this.group.userData.short as number,target=this.timelineZ+(hasCandidate?size*.14:0);
+    const size=this.group.userData.short as number,target=this.activityZ+size*(.215+(hasCandidate ? .115 : 0));
     if(this.reduced){if(this.timelineFrame!==null)cancelAnimationFrame(this.timelineFrame);this.timelineFrame=null;this.timelineGroup.position.z=target;return;}
     if(this.timelineTarget===target)return;this.timelineTarget=target;
     if(Math.abs(this.timelineGroup.position.z-target)<.01)return;

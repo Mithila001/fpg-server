@@ -32,27 +32,33 @@ export class GenerationController {
   private disposed=false;
   private clockBase:number|null=null;
   private clockAt:number|null=null;
-  private clockTarget=0;
+  private clockCorrection=0;
+  private lastServerElapsed=-1;
+  private clockStarted=false;
   private clockTimer:ReturnType<typeof setInterval>|null=null;
   private emit:(state:GenerationState)=>void;
   private onRestore:(snapshot:SubmittedSnapshot)=>void;
   constructor(emit:(state:GenerationState)=>void, onRestore:(snapshot:SubmittedSnapshot)=>void) {this.emit=emit;this.onRestore=onRestore;}
   private set(patch:Partial<GenerationState>) { if(this.disposed)return; this.state={...this.state,...patch}; this.emit(this.state); }
   private clockValue(now=performance.now()) {
-    if(this.clockBase===null||this.clockAt===null)return this.state.elapsed;
-    const elapsed=now-this.clockAt, linear=this.clockBase+elapsed/1000;
-    return Math.max(this.clockBase,linear+Math.min(Math.max(0,this.clockTarget-linear),elapsed/4000));
+    if(this.clockBase===null||this.clockAt===null)return this.state.displayElapsed;
+    const elapsed=Math.max(0,(now-this.clockAt)/1000),adjustment=Math.max(-elapsed*.25,Math.min(elapsed*.25,this.clockCorrection));
+    this.clockCorrection-=adjustment;this.clockBase+=elapsed+adjustment;this.clockAt=now;
+    return this.clockBase;
   }
-  private syncClock(serverElapsed:number,stop=false) {
-    const now=performance.now(),current=this.clockValue(now);
-    this.clockBase=current??serverElapsed;this.clockTarget=Math.max(this.clockBase,serverElapsed);this.clockAt=now;
-    if(stop) {if(this.clockTimer!==null)clearInterval(this.clockTimer);this.clockTimer=null;this.clockAt=null;this.set({elapsed:Math.max(this.clockBase,serverElapsed)});return;}
-    if(this.clockTimer===null)this.clockTimer=setInterval(()=>this.set({elapsed:this.clockValue()}),100);
+  private syncClock(serverElapsed:number) {
+    if(!Number.isFinite(serverElapsed)||serverElapsed<0||serverElapsed<this.lastServerElapsed)return;
+    this.clockStarted=true;
+    const now=performance.now(),current=this.clockValue(now);this.lastServerElapsed=serverElapsed;
+    if(current===null){this.clockBase=serverElapsed;this.clockCorrection=0;}else this.clockCorrection+=serverElapsed-current;
+    this.clockAt=now;
+    if(this.clockTimer===null)this.clockTimer=setInterval(()=>this.set({displayElapsed:this.clockValue()}),100);
   }
   private stopClock(finalElapsed?:number) {
     if(this.clockTimer!==null)clearInterval(this.clockTimer);this.clockTimer=null;
-    if(finalElapsed!==undefined)this.set({elapsed:finalElapsed});
-    this.clockAt=null;
+    if(finalElapsed!==undefined)this.set({elapsed:finalElapsed,displayElapsed:finalElapsed});
+    else if(this.clockAt!==null)this.set({displayElapsed:this.clockValue()});
+    this.clockAt=null;this.clockCorrection=0;this.lastServerElapsed=-1;this.clockBase=null;this.clockStarted=false;
   }
   private persist(id:string,snapshot:SubmittedSnapshot) { try { sessionStorage.setItem(storageKey,JSON.stringify({id,snapshot,server:apiBase})); } catch { /* Recovery is optional when storage is unavailable. */ } }
   private clearStored() { try {sessionStorage.removeItem(storageKey);} catch { /* Storage can be disabled. */ } }
@@ -64,7 +70,7 @@ export class GenerationController {
     this.set({...initialGeneration,phase:"queued",jobId:saved.id,snapshot:saved.snapshot,connection:"connecting",message:"Checking your previous generation…"});
     this.onRestore(saved.snapshot);
     try {const job=await getJob(saved.id,this.abort.signal);if(this.disposed||token!==this.sequence)return;
-      if(isTerminal(job.state)) this.finishJob(job); else {this.state=applyStatus(this.state,job);this.emit(this.state);this.connect(saved.id,token);}
+      if(isTerminal(job.state)) this.finishJob(job); else {this.state=applyStatus(this.state,job);this.emit(this.state);if(job.state==="running")this.syncClock(job.started_at===null?0:Math.max(0,Date.now()/1000-job.started_at));this.connect(saved.id,token);}
     } catch(error) { if(this.disposed||token!==this.sequence)return; if(error instanceof ApiError && error.status===404) this.expired(); else {this.set({connection:"disconnected",error:"Could not check the previous job. Retry the connection."}); this.connect(saved.id,token);} }
   }
   async start(snapshot:SubmittedSnapshot) {
@@ -74,7 +80,7 @@ export class GenerationController {
     this.set({...initialGeneration,phase:"submitting",snapshot:captured,message:"Submitting generation…"});
     try {
       const job=await submitJob(captured.request,this.abort.signal); if(this.disposed||token!==this.sequence)return;
-      this.persist(job.id,captured);this.set({jobId:job.id,phase:job.state==="running"?"running":"queued",connection:"connecting",message:null});
+      this.persist(job.id,captured);this.set({jobId:job.id,phase:job.state==="running"?"running":"queued",connection:"connecting",message:null});if(job.state==="running")this.syncClock(job.started_at===null?0:Math.max(0,Date.now()/1000-job.started_at));
       if(isTerminal(job.state)) this.finishJob(job); else this.connect(job.id,token);
     } catch(error) {
       if(this.disposed||token!==this.sequence)return;
@@ -93,16 +99,16 @@ export class GenerationController {
       if(this.stream!==source||token!==this.sequence||this.terminal)return;
       let event; try {event=parseEvent(JSON.parse((raw as MessageEvent).data),id);} catch {return;}
       if(!event || event.type!==type)return;
-      if(event.payload.kind==="terminal")this.syncClock(event.elapsed_seconds,true);else this.syncClock(event.elapsed_seconds);
       this.state=applyEvent(this.state,event);this.emit(this.state);
       if(event.payload.kind==="terminal") this.finish(event.payload.state,event.payload.termination,event.payload.result_available,event.elapsed_seconds);
+      else if((event.payload.kind==="progress"&&event.payload.state==="running")||this.clockStarted) this.syncClock(event.elapsed_seconds);
     });
   }
   async reconcile() {
     const id=this.state.jobId,token=this.sequence; if(!id||this.reconciling||this.terminal)return;
     this.reconciling=true;
     try {const job=await getJob(id,this.abort.signal);if(this.disposed||token!==this.sequence||this.terminal)return;
-      if(isTerminal(job.state)) this.finishJob(job); else {this.state=applyStatus(this.state,job);this.emit(this.state);if(!this.stream)this.connect(id,token);}
+      if(isTerminal(job.state)) this.finishJob(job); else {this.state=applyStatus(this.state,job);this.emit(this.state);if(job.state==="running")this.syncClock(job.started_at===null?0:Math.max(0,Date.now()/1000-job.started_at));if(!this.stream)this.connect(id,token);}
     } catch(error) {if(this.disposed||token!==this.sequence)return;if(error instanceof ApiError&&error.status===404)this.expired();else this.set({connection:"disconnected",error:"Unable to check the job. Live updates will reconnect when available."});}
     finally {this.reconciling=false;}
   }
@@ -118,7 +124,7 @@ export class GenerationController {
   async fetchResult() {
     const id=this.state.jobId,token=this.sequence;if(!id||this.fetching)return;
     this.fetching=true;this.set({phase:"retrieving",error:null});
-    try {const result=await getResult(id,this.abort.signal);if(this.disposed||token!==this.sequence)return;this.set({phase:"completed",result,termination:result.termination,elapsed:result.duration_seconds,error:null});this.clearStored();}
+    try {const result=await getResult(id,this.abort.signal);if(this.disposed||token!==this.sequence)return;this.set({phase:"completed",result,termination:result.termination,elapsed:result.duration_seconds,displayElapsed:result.duration_seconds,error:null});this.clearStored();}
     catch(error) {if(this.disposed||token!==this.sequence)return;this.set({phase:"result_error",error:`The job succeeded, but its result could not be retrieved: ${message(error)}`});}
     finally {this.fetching=false;}
   }
@@ -130,7 +136,7 @@ export class GenerationController {
     catch(error) {if(this.disposed||token!==this.sequence||this.terminal)return;if(error instanceof ApiError&&error.status===409) await this.reconcile(); else if(error instanceof ApiError&&error.status===404)this.expired();else {this.set({cancelPending:false,phase:previousPhase,error:"Cancellation could not be confirmed. Check the connection and try again."}); void this.reconcile();}}
     finally {this.cancelBusy=false;}
   }
-  reset() {if(["submitting","queued","running","cancelling","retrieving"].includes(this.state.phase))return;this.sequence++;this.abort.abort();this.abort=new AbortController();this.closeStream();this.stopClock();this.clockBase=null;this.clockTarget=0;this.clearStored();this.terminal=false;this.set(initialGeneration);}
+  reset() {if(["submitting","queued","running","cancelling","retrieving"].includes(this.state.phase))return;this.sequence++;this.abort.abort();this.abort=new AbortController();this.closeStream();this.stopClock();this.clearStored();this.terminal=false;this.set(initialGeneration);}
   dispose() {this.stopClock();this.disposed=true;this.sequence++;this.closeStream();this.abort.abort();}
 }
 export function useGeneration(onRestore:(snapshot:SubmittedSnapshot)=>void) {

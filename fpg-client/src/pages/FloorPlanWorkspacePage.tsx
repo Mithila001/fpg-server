@@ -162,7 +162,7 @@ export default function FloorPlanWorkspacePage() {
   useEffect(()=>{
     const active=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
     const executionStarted=job.phase==="running"||job.phase==="cancelling"||job.phase==="retrieving";
-    viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,selected:!!job.result||!!job.preview?.selected,preparingFinal:job.phase==="retrieving",queued:job.phase==="queued",cancelling:job.phase==="cancelling",submitting:job.phase==="submitting",run:job.preview?.selected?job.previewRun:job.run,stage:job.stage,elapsed:executionStarted?job.elapsed:null,budget:job.snapshot?.request.budget_seconds??120,candidate:job.candidate});
+    viewport.current?.setGenerationPresentation({active,animated:active&&job.phase==="running"&&job.connection==="connected",disconnected:active&&job.connection==="disconnected",hasPreview:!!job.preview,selected:!!job.result||!!job.preview?.selected,preparingFinal:job.phase==="retrieving",queued:job.phase==="queued",cancelling:job.phase==="cancelling",submitting:job.phase==="submitting",run:job.preview?.selected?job.previewRun:job.run,stage:job.stage,elapsed:executionStarted?job.displayElapsed:null,budget:job.snapshot?.request.budget_seconds??120,candidate:job.candidate});
   },[job]);
   const fixtureName=import.meta.env.DEV?new URLSearchParams(location.search).get("fixture"):null;
   useEffect(()=>{
