@@ -25,6 +25,12 @@ const prepared = evaluationModule.ventilationEvaluation(saved);
 assert.equal(prepared.score, 75);
 assert.equal(prepared.regions.length, 2, "eligible room and hallway section should produce field regions");
 assert.equal(prepared.transitions.length, 1, "only opening-associated links between evaluated regions should blend");
+const hallwayLink = { ...saved, evaluations: [{ ...saved.evaluations[0], visualization: { ...ventilation, analysis: { ...ventilation.analysis,
+  nodes: [...ventilation.analysis.nodes, { ...ventilation.analysis.nodes[2], id: "hallway:second", geometry: rectangle(20,0,30,10) }],
+  hallway_sections: [...ventilation.analysis.hallway_sections, { ...ventilation.analysis.hallway_sections[0], node_id: "hallway:second" }],
+  connections: [...ventilation.analysis.connections, { start_node_id: "room:hallway:0", end_node_id: "hallway:second", opening_id: null, is_synthetic: false, is_virtual: true, geometry: [{x:20,y:0},{x:20,y:10}] }],
+} } }] };
+assert.equal(evaluationModule.ventilationEvaluation(hallwayLink).transitions.at(-1).kind, "hallway", "adjacent sections of one hallway blend at all heights");
 assert.ok(prepared.availableMetrics.includes("age_based_ach"));
 assert.ok(!prepared.regions.some(region => region.id.includes("garage")), "garage geometry must not enter the evaluated field");
 assert.equal(prepared.visualization.analysis.connections.length, 1, "network and opening association data should remain available");
@@ -49,3 +55,55 @@ assert.ok(typeof leftTransition === "number" && typeof rightTransition === "numb
 assert.equal(fieldModule.sampleVentilationField(regions, transitions, "quality", {x:35,y:5}), null);
 assert.equal(fieldModule.sampleVentilationField(regions, transitions, "quality", {x:25,y:5}), undefined);
 console.log("ventilation payload, missing-data, geometry-mask, and opening-transition checks passed");
+
+// Presentation changes must update uniforms without replacing GPU resources.
+globalThis.document = { documentElement: {} };
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#66aa55" });
+const THREE = await import("three");
+const overlay = new fieldModule.VentilationHeatmapOverlay(() => {});
+const plan = { project_units_per_meter: 10, boundary: rectangle(0, 0, 20, 10).points, rooms: [], walls: [], openings: [] };
+overlay.setField(regions.slice(0, 2), transitions, "quality", plan, "light", .7);
+const mesh = overlay.group.children[0], geometry = mesh.geometry, texture = mesh.material.uniforms.field.value;
+const camera = new THREE.OrthographicCamera();
+camera.updateMatrixWorld();
+overlay.setPresentation(.5, 14, camera);
+assert.equal(mesh.material.uniforms.height.value, 14 - .17);
+assert.equal(mesh.material.uniforms.progress.value, .5);
+overlay.setPresentation(1, 30, camera);
+assert.equal(mesh.geometry, geometry);
+assert.equal(mesh.material.uniforms.field.value, texture);
+assert.equal(geometry.drawRange.start, 6);
+overlay.setPresentation(0, .22, camera);
+assert.equal(geometry.drawRange.count, 6);
+// A thicker rendered wall is bridged only inside its actual clipped doorway.
+const separated = [
+  { ...regions[0], points: rectangle(0, 0, 9.1, 10).points },
+  { ...regions[1], points: rectangle(10.9, 0, 20, 10).points },
+];
+const door = { id: "passage", opening_type: "door", purpose: "room_connection", start: {x:10,y:4}, end: {x:10,y:6}, connected_room_ids: ["a", "b"] };
+const wall = { id: "wall", start: {x:10,y:0}, end: {x:10,y:10}, kind: "exterior", room_ids: ["a", "b"] };
+const passagePlan = { ...plan, rooms: [{id:"a",room_type:"bedroom"},{id:"b",room_type:"hallway"}], walls: [wall], openings: [door] };
+overlay.setField(separated, [{ ...transitions[0], openingId: "passage" }], "quality", passagePlan, "light", .7);
+assert.equal(overlay.group.children[0].geometry, geometry, "field changes within the same bounds reuse slice geometry");
+const field = overlay.group.children[0].material.uniforms.blendedField.value.image;
+const alphaAt = (x,y) => field.data[(Math.floor((10-y)/10*field.height)*field.width + Math.floor(x/20*field.width))*4+3];
+assert.equal(alphaAt(10.875, 5), 255, "passage reaches the edge of the actual 1.8-unit wall");
+assert.equal(alphaAt(10.875, 3), 0, "solid wall remains outside the field");
+assert.equal(alphaAt(10.875, 6.5), 0, "passage does not extend past the opening endpoint");
+const oldTexture = overlay.group.children[0].material.uniforms.field.value;
+let disposed = false;
+oldTexture.addEventListener("dispose", () => { disposed = true; });
+overlay.setField(separated, [{ ...transitions[0], openingId: "passage", kind: "arch" }], "quality", { ...passagePlan, openings: [{ ...door, purpose: "cased_opening" }] }, "dark", .5);
+assert.equal(overlay.group.children[0].geometry, geometry, "appearance changes reuse geometry");
+assert.ok(disposed, "replaced spatial textures are disposed");
+const headImage = overlay.group.children[0].material.uniforms.openingHeads.value.image;
+const headAt = (x,y) => headImage.data[Math.floor((10-y)/10*headImage.height)*headImage.width + Math.floor(x/20*headImage.width)];
+assert.ok(headAt(10.125, 5) > headAt(10.125, 4.125), "arched passage head follows its curved opening");
+const perspective = new THREE.PerspectiveCamera(); perspective.position.set(5, 20, 5); perspective.updateMatrixWorld();
+overlay.setPresentation(1, 40, perspective);
+assert.equal(overlay.group.children[0].material.uniforms.height.value, 40 - .17);
+overlay.setVisible(false); assert.equal(overlay.group.visible, false);
+overlay.setVisible(true); assert.equal(overlay.group.visible, true);
+overlay.dispose();
+assert.equal(overlay.group.children.length, 0);
+console.log("ventilation presentation and resource reuse checks passed");

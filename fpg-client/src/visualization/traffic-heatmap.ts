@@ -3,6 +3,7 @@ import type { TrafficVisualization } from "../generation/analytics-types";
 import type { CanvasAppearance } from "./colors";
 import { visualizationColor } from "./colors.ts";
 import type { FloorPlan, Opening, Point, Wall } from "./floor-plan";
+import { WALL_THICKNESS } from "./wall-openings.ts";
 
 export const HEATMAP_PRESENTATION = {
   smoothingRadiusUnits: 3,
@@ -18,8 +19,8 @@ export const HEATMAP_PRESENTATION = {
   volumeVerticalFalloff: 3,
   volumeGrazingCosine: 0.35,
   wallClearance: 0.3,
-  wallExteriorThickness: 1.8,
-  wallInteriorThickness: 1.05,
+  wallExteriorThickness: WALL_THICKNESS.exterior,
+  wallInteriorThickness: WALL_THICKNESS.interior,
   ramp: ["heatmap-low", "heatmap-teal", "heatmap-green", "heatmap-amber", "heatmap-high"],
 } as const;
 const HEATMAP = HEATMAP_PRESENTATION;

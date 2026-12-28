@@ -4,7 +4,7 @@ import type { Point } from "../visualization/floor-plan";
 
 export type VentilationMetric = "quality" | "age_based_ach" | "total_ach" | "direct_outdoor_ach" | "reliability";
 export interface VentilationFieldRegion { id: string; points: Point[]; values: Partial<Record<VentilationMetric, number | null>> }
-export interface VentilationTransition { start: string; end: string; points: [Point, Point] }
+export interface VentilationTransition { start: string; end: string; points: [Point, Point]; kind?: "hallway" | "arch"; openingId?: string }
 export interface VentilationEvaluationData {
   score: number | null;
   visualization: VentilationVisualization | null;
@@ -76,9 +76,17 @@ export function ventilationEvaluation(result: GenerationResult): VentilationEval
     }
     const regionIds = new Set(regions.map(region => region.id));
     for (const connection of analysis.connections) {
-      if (!connection.opening_id || connection.is_synthetic || connection.is_virtual || !connection.geometry || !regionIds.has(connection.start_node_id) || !regionIds.has(connection.end_node_id)) continue;
-      if (!result.floor_plan.openings.some(opening => opening.id === connection.opening_id)) continue;
-      transitions.push({ start: connection.start_node_id, end: connection.end_node_id, points: connection.geometry });
+      if (!connection.geometry || !regionIds.has(connection.start_node_id) || !regionIds.has(connection.end_node_id)) continue;
+      const startHall = analysis.hallway_sections.find(section => section.node_id === connection.start_node_id);
+      const endHall = analysis.hallway_sections.find(section => section.node_id === connection.end_node_id);
+      if (connection.is_virtual && startHall && endHall && startHall.room_id === endHall.room_id) {
+        transitions.push({ start: connection.start_node_id, end: connection.end_node_id, points: connection.geometry, kind: "hallway" });
+        continue;
+      }
+      if (!connection.opening_id || connection.is_synthetic || connection.is_virtual) continue;
+      const opening = result.floor_plan.openings.find(item => item.id === connection.opening_id);
+      if (!opening || (opening.opening_type && opening.opening_type !== "door")) continue;
+      transitions.push({ start: connection.start_node_id, end: connection.end_node_id, points: opening.start && opening.end ? [opening.start, opening.end] : connection.geometry, openingId: connection.opening_id, ...(opening.purpose === "cased_opening" ? { kind: "arch" as const } : {}) });
     }
   }
   const candidates: VentilationMetric[] = ["quality", "age_based_ach", "total_ach", "direct_outdoor_ach", "reliability"];

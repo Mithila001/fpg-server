@@ -1,5 +1,7 @@
 import type { Opening, Point, Wall } from "./floor-plan";
 
+export const WALL_THICKNESS = { exterior: 1.8, interior: 1.05 } as const;
+
 // Return the opening intervals on a wall, clipped to its centerline.
 export function openingsOnWall(wall: Wall, openings: Opening[]) {
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;

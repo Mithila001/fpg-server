@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { FloorPlan, Point, Wall } from "./floor-plan";
-import { openingsOnWall } from "./wall-openings";
+import { openingsOnWall, WALL_THICKNESS } from "./wall-openings";
 import { drawRoomLabel, visualizationColor, type CanvasAppearance } from "./colors";
 
 const world = (p: Point, height = 0) => new THREE.Vector3(p.x, height, -p.y);
@@ -283,7 +283,7 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     return {...wall, presentationKind: exposed ? "exterior" : "shared"} as Wall & {presentationKind:"exterior"|"shared"};
   });
   const joins = retainedWalls.map(() => ({ cuts: [] as [number, number][], before: 0, after: 0, hiddenBefore:false, hiddenAfter:false }));
-  const thicknessOf = (wall: Wall & {presentationKind?:string}) => wall.presentationKind === "exterior" ? 1.8 : 1.05;
+  const thicknessOf = (wall: Wall & {presentationKind?:string}) => wall.presentationKind === "exterior" ? WALL_THICKNESS.exterior : WALL_THICKNESS.interior;
   // ponytail: quadratic perpendicular-junction scan; use polygon union if larger or non-orthogonal plans require it.
   for (let i = 0; i < retainedWalls.length; i++) for (let j = i + 1; j < retainedWalls.length; j++) {
     const a = retainedWalls[i], b = retainedWalls[j], al = distance(a.start, a.end), bl = distance(b.start, b.end);

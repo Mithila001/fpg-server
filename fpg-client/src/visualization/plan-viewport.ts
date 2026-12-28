@@ -161,6 +161,7 @@ export class PlanViewport {
   private renderScene() {
     this.updateCameraDepthRange();
     this.trafficHeatmap.updatePresentation(this.camera, this.presentation);
+    this.ventilationHeatmap.setPresentation(this.presentation, Math.max(.22, this.settings.wallHeight * this.planPresentationProgress()), this.camera);
     this.walkingRoutes.updatePresentation(this.presentation);
     this.renderer.render(this.scene, this.camera);
   }
@@ -191,7 +192,7 @@ export class PlanViewport {
     if (this.land) this.land.visible = this.workspace === "land";
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
     this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap && !this.analyticalPresentation?.ventilation?.visible);
-    this.ventilationHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && this.settings.mode === "2d" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.visible);
+    this.ventilationHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.visible);
     this.grid.visible = this.settings.grid;
   }
   private planPresentationProgress(){
@@ -236,7 +237,7 @@ export class PlanViewport {
       this.ventilationHeatmap.group.position.copy(this.model.root.position);this.ventilationHeatmap.group.rotation.copy(this.model.root.rotation);
       this.ventilationData=ventilation.regions;
     }else if(this.ventilationData){this.ventilationHeatmap.clear();this.ventilationData=null;}
-    const ventilationVisible=!!ventilation?.visible&&!!this.model&&!this.provisional&&this.workspace==="floor"&&this.settings.mode==="2d"&&!this.planTransition;
+    const ventilationVisible=!!ventilation?.visible&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition;
     this.ventilationHeatmap.setVisible(ventilationVisible);
     this.trafficHeatmap.setVisible(!!heatmap&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition&&!!this.analyticalPresentation?.heatmap&&!ventilationVisible);
     this.setAnalyticalRoomStyle(this.workspace==="floor"&&!this.planTransition&&(!!this.analyticalPresentation?.walkingRoutes || (!!this.analyticalPresentation?.heatmap&&!ventilationVisible) || ventilationVisible));
