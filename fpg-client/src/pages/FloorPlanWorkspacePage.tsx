@@ -195,8 +195,8 @@ export default function FloorPlanWorkspacePage() {
       selectVertex:index=>dispatch({type:"select",index}),
       moveVertex:(index,point)=>{if(config)dispatch({type:"move",index,point,limits:config});},
       edge:(index,commit)=>{if(commit && index!==null) dispatch({type:"road",road:{boundary_edge_index:index,role:"main_entry",road_type:roadType}}); else dispatch({type:"preview",index});},
-    });
-  },[land,config,busy,roadType,generationActive]);
+    },settings.appearance);
+  },[land,config,busy,roadType,generationActive,settings.appearance]);
   useEffect(()=>{
     if(!land.pickingRoad)return;
     const cancel=(event:KeyboardEvent)=>{if(event.key==="Escape"){event.preventDefault();dispatch({type:"pick",active:false});}};
@@ -225,7 +225,10 @@ export default function FloorPlanWorkspacePage() {
   const invalid=config?validateBoundary(land.doc.boundary,config):"Load spatial configuration to edit the land.";
   const road=land.doc.roads[0];
   const prepare=async()=>{
-    if(request.current || !config || invalid || land.doc.roads.length!==1) return;
+    if(request.current || !config || invalid || land.doc.roads.length!==1 || road?.role!=="main_entry" || !config.road_types.includes(road.road_type)) {
+      if(!road || road.role!=="main_entry")dispatch({type:"feedback",message:"Place an entry road to determine the building front."});
+      return;
+    }
     const controller=new AbortController(), input=JSON.stringify(land.doc); request.current=controller; setBusy(true); dispatch({type:"feedback",message:null});
     try { const result=await prepareSpatial(land.doc,controller.signal); if(!controller.signal.aborted) dispatch({type:"result",result,input}); }
     catch(error) { if(!controller.signal.aborted) dispatch({type:"feedback",message:error instanceof Error?error.message:"Spatial preparation failed."}); }
@@ -235,6 +238,23 @@ export default function FloorPlanWorkspacePage() {
     if(!generationRequest || generationActive)return;
     setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);setVentilationHeatmap(false);
     generation.start({request:generationRequest,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})});
+  };
+  const usePreparedSpace=()=>{
+    if(generationActive)return;
+    if(!land.review || !land.result || land.doc.roads.length!==1 || land.doc.roads[0].role!=="main_entry" || !config?.road_types.includes(land.doc.roads[0].road_type)) {
+      dispatch({type:"feedback",message:"Place an entry road to determine the building front."});
+      return;
+    }
+    const next={doc:land.doc,result:land.result};
+    generation.reset();
+    setPrepared(next);
+    setPreparedDimensions({width:String(next.result.floor_width/10),length:String(next.result.floor_length/10)});
+    setApproach("prepared");
+    setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);setVentilationHeatmap(false);
+    setSaveFeedback(null);
+    setVentilationControls({direction:null,airflow:true,wind:true,room:null});
+    setSettings(current=>({...current,mode:"2d"}));
+    setMode("floor");
   };
   const saveCurrentPlan=async()=>{
     if(!job.result||savePendingRef.current)return;
@@ -262,6 +282,7 @@ export default function FloorPlanWorkspacePage() {
         <button type="button" title="Zoom in" aria-label="Zoom in" onClick={()=>viewport.current?.zoom(1.25)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         <button type="button" title="Zoom out" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       </div>
+      {mode==="land"&&<div className="north-indicator" aria-hidden="true"><span>N</span><svg viewBox="0 0 24 32"><path d="M12 2 3 21l9-4 9 4L12 2Z"/><path d="M12 30V9"/></svg></div>}
       {mode==="floor"&&trafficHeatmap&&!ventilationHeatmap&&heatmapAvailable&&<div className="heatmap-legend" role="img" aria-label="Traffic heatmap scale: low traffic to high traffic"><span>Low traffic</span><span className="heatmap-gradient"/><span>High traffic</span></div>}
       {mode==="floor"&&displayedResult&&((settings.mode==="2d"&&ventilationHeatmap)||(!!ventilationControls.direction&&ventilationControls.airflow))&&<VentilationLegend result={displayedResult} metric={ventilationMetric} direction={ventilationControls.direction} showHeatmap={settings.mode==="2d"&&ventilationHeatmap} showAirflow={!!ventilationControls.direction&&ventilationControls.airflow}/>}
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result||savedResult?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
@@ -299,9 +320,9 @@ export default function FloorPlanWorkspacePage() {
         </div>
         <footer className="land-footer">
           {land.review && land.result ? <div className="review-actions">
-            <button type="button" className="primary-button" disabled={generationActive} onClick={()=>{if(land.result){setPrepared({doc:land.doc,result:land.result});setPreparedDimensions({width:String(land.result.floor_width/10),length:String(land.result.floor_length/10)});setApproach("prepared");setMode("floor");}}}>Use prepared space</button>
+            <button type="button" className="primary-button" disabled={generationActive} onClick={usePreparedSpace}>Use prepared space</button>
             <button type="button" className="secondary-button review-back" disabled={generationActive} onClick={()=>dispatch({type:"edit"})}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M7 12h12"/></svg>Return to land editing</button>
-          </div> : <button type="button" className="primary-button" disabled={!!invalid || land.doc.roads.length!==1 || road?.role!=="main_entry" || busy || generationActive} onClick={()=>void prepare()}>{busy?"Finding buildable space?":"Find buildable space"}</button>}
+          </div> : <>{(!road || road.role!=="main_entry")&&<p className="land-message land-message-info">Place an entry road to determine the building front.</p>}<button type="button" className="primary-button" disabled={!!invalid || land.doc.roads.length!==1 || road?.role!=="main_entry" || busy || generationActive} onClick={()=>void prepare()}>{busy?"Finding buildable space…":"Find buildable space"}</button></>}
         </footer>
       </div>}
     </aside>

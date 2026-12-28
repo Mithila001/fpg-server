@@ -32,6 +32,7 @@ type PlanModel=ReturnType<typeof buildPlan> & {overallDimensions?:THREE.Group;de
 interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];labelFrom:THREE.Vector3|null;labelTo:THREE.Vector3|null;labelTarget:THREE.Mesh|null;accent:THREE.Color;normal:THREE.Color;changed:boolean}
 type PlanTransition={kind:"reveal";model:PlanModel;plan:FloorPlan;start:number;duration:number}|{kind:"morph";old:PlanModel;next:PlanModel;plan:FloorPlan;rooms:RoomMorph[];start:number;duration:number}|{kind:"crossfade";old:PlanModel|null;next:PlanModel|null;plan:FloorPlan|null;oldOpacity:number;start:number;duration:number}|{kind:"final";old:PlanModel|null;model:PlanModel;plan:FloorPlan;oldOpacity:number;start:number|null;duration:number};
 function geometryKey(plan:FloorPlan){return JSON.stringify(plan);}
+export function floorWorkspacePlacement(workspace:"land"|"floor",placement:{origin:Point;x_axis:[number,number];y_axis:[number,number]}|null|undefined){return workspace==="floor"?null:placement??null;}
 function materialList(object:THREE.Object3D){return object instanceof THREE.Mesh||object instanceof THREE.Line||object instanceof THREE.Sprite?(Array.isArray(object.material)?object.material:[object.material]):[];}
 function finalFoundationOpacity(elapsed: number) {
   return 1 - (1 - THREE.MathUtils.clamp((elapsed - 100)/300, 0, 1))**3;
@@ -83,6 +84,7 @@ export class PlanViewport {
   private envelopeBoundary: Point[] | null = null;
   private search: SearchVisualization | null = null;
   private landView: LandView | null = null;
+  private hoveredLandVertex: number | null = null;
   private workspace: "land" | "floor" = "floor";
   private views: Partial<Record<"land" | "floor", {position: THREE.Vector3; target: THREE.Vector3; zoom: number; center: THREE.Vector3; span: number}>> = {};
   private roadPicking = false;
@@ -195,7 +197,7 @@ export class PlanViewport {
     this.frame = requestAnimationFrame(() => { this.frame = null;
       if (this.land && this.camera instanceof THREE.OrthographicCamera) {
         const radius = (this.camera.top - this.camera.bottom) / this.camera.zoom / this.height * 6;
-        this.land.traverse(object => { if (object.userData.handle) object.scale.setScalar(radius); });
+        this.land.traverse(object => { if (object.userData.handle) {const selected=this.landView?.selectedVertex===object.userData.vertexIndex,hovered=this.hoveredLandVertex===object.userData.vertexIndex;object.scale.setScalar(radius*(selected?7/6:hovered?1:object.userData.handleScale??5/6));} else if(object.userData.landVertexLabel)object.scale.set(radius*5.76,radius*2.4,1); else if(typeof object.userData.landAnnotationPixels==="number"){const pixels=object.userData.landAnnotationPixels;object.scale.set(radius*(object.userData.landAnnotationAspect as number)*pixels/6,radius*pixels/6,1);} });
       }
       this.renderScene();
     });
@@ -498,12 +500,13 @@ export class PlanViewport {
     if(this.workspace!=="land" || this.locked) return;
     if(this.dragging!==null) { event.stopImmediatePropagation(); const point=this.pointOnGround(event); if(point) this.callbacks?.moveVertex(this.dragging,point); }
     else if(this.roadPicking && this.landView?.editing) this.callbacks?.edge(this.hitEdge(event),false);
+    else if(this.landView?.editing){const p=this.pointerPosition(event);let best=13,index:number|null=null;this.landView.doc.boundary.forEach((vertex,i)=>{const q=this.screenPoint(vertex),distance=Math.hypot(p.x-q.x,p.y-q.y);if(distance<best){best=distance;index=i;}});if(index!==this.hoveredLandVertex){this.hoveredLandVertex=index;this.render();}}
   };
   private pointerUp = (event: PointerEvent) => {
     if(this.dragging===null) return; event.stopImmediatePropagation(); this.dragging=null; this.controls.enabled=true;
     if(this.renderer.domElement.hasPointerCapture(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
   };
-  private pointerLeave = () => { this.walkingRoutes.setPointer(null,this.camera,this.renderer.domElement,this.model?[this.model.walls]:[]);if(this.dragging===null && this.roadPicking) this.callbacks?.edge(null,false); };
+  private pointerLeave = () => { this.walkingRoutes.setPointer(null,this.camera,this.renderer.domElement,this.model?[this.model.walls]:[]);if(this.hoveredLandVertex!==null){this.hoveredLandVertex=null;this.render();}if(this.dragging===null && this.roadPicking) this.callbacks?.edge(null,false); };
   private setObjectOpacity(object:THREE.Object3D,opacity:number){for(const material of materialList(object)){if(material.userData.planBaseOpacity===undefined){material.userData.planBaseOpacity=material.opacity;material.userData.planBaseTransparent=material.transparent;}if(!material.transparent){material.transparent=true;material.needsUpdate=true;}material.opacity=(material.userData.planBaseOpacity as number)*opacity;}}
   private setModelOpacity(model:PlanModel,opacity:number){model.root.traverse(object=>this.setObjectOpacity(object,opacity));this.modelOpacity.set(model.root,opacity);}
   private currentModelOpacity(model:PlanModel){return this.modelOpacity.get(model.root)??1;}
@@ -564,18 +567,20 @@ export class PlanViewport {
     this.planFrame=requestAnimationFrame(tick);
   }
   setPlan(plan: FloorPlan | null, placement?: {origin:Point; x_axis:[number,number]; y_axis:[number,number]} | null, provisional=false, generation?:GenerationPlanContext) {
+    // Floor-workspace geometry is already in the building-local frame; placement belongs to its saved site context.
+    const displayPlacement=floorWorkspacePlacement(this.workspace,placement);
     const key=plan?geometryKey(plan):null, sameIdentity=!!generation&&this.modelJobId===generation.jobId&&this.modelRun===generation.run;
     if(key===this.planKey&&sameIdentity){if(generation?.final&&this.modelFinal)return;if(!generation?.final){if(generation?.selected&&this.model){this.model.outlines.visible=false;this.render();}return;}}
     this.analyticalPresentation=null;this.walkingRoutes.setVisible(false);this.walkingRoutes.clearRoutes();this.walkingRoutesData=null;this.walkingRoutesPlan=null;this.trafficHeatmap.setVisible(false);this.trafficHeatmap.clear();this.trafficHeatmapData=null;this.trafficHeatmapPlan=null;
     this.interruptPlanTransition();
     if(!generation){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=null;this.modelRun=null;this.modelFinal=false;this.provisional=!!plan&&provisional;
-      if(plan){this.plan=plan;this.model=buildPlan(plan,this.provisional,this.settings.appearance);this.setPlanTransform(this.model,placement??null);this.scene.add(this.model.root);}
+      if(plan){this.plan=plan;this.model=buildPlan(plan,this.provisional,this.settings.appearance);this.setPlanTransform(this.model,displayPlacement);this.scene.add(this.model.root);}
       this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();if(plan&&!this.provisional)this.frameContent();else this.render();return;
     }
     if(window.matchMedia("(prefers-reduced-motion: reduce)").matches){
       if(this.model){this.scene.remove(this.model.root);disposeTree(this.model.root);}this.model=null;this.planKey=key;this.modelJobId=generation.jobId;this.modelRun=generation.run;this.modelFinal=!!plan&&generation.final;this.provisional=!!plan&&provisional;
-      if(plan){this.plan=plan;this.model=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(this.model,placement??null);this.scene.add(this.model.root);}
+      if(plan){this.plan=plan;this.model=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(this.model,displayPlacement);this.scene.add(this.model.root);}
       this.applyVisibility();this.syncAnalyticalOverlays();this.updateGrid();if(generation.final&&!provisional)this.frameContent();else this.render();return;
     }
     if(!plan){
@@ -583,7 +588,7 @@ export class PlanViewport {
       if(this.model){const old=this.model,opacity=this.currentModelOpacity(old);this.model=null;this.animatePlan({kind:"crossfade",old,next:null,plan:null,oldOpacity:opacity,start:performance.now(),duration:280});}
       this.applyVisibility();this.syncAnalyticalOverlays();this.render();return;
     }
-    const next=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(next,placement??null);
+    const next=buildPlan(plan,provisional,this.settings.appearance);this.setPlanTransform(next,displayPlacement);
     if(generation.selected&&!generation.final)next.outlines.visible=false;
     const sameRun=!!this.model&&sameIdentity&&!generation.selected&&this.provisional===provisional;
     const openingsMatch=!!this.plan&&JSON.stringify(this.plan.openings)===JSON.stringify(plan.openings);

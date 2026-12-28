@@ -75,11 +75,11 @@ export function applyVisualizationAppearance(root: THREE.Object3D, appearance: C
     const context = canvas.getContext("2d");
     if (!context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
-    context.font = object instanceof THREE.Mesh ? "600 72px system-ui, sans-serif" : "600 34px system-ui, sans-serif";
+    context.font = object instanceof THREE.Mesh || object.userData.landAnnotationPixels ? "600 72px system-ui, sans-serif" : "600 34px system-ui, sans-serif";
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillStyle = visualizationColor(object.userData.vizLabel as string, appearance);
-    context.fillText(object.userData.vizText as string, 256, 48);
+    context.fillText(object.userData.vizText as string, canvas.width / 2, 48);
     material.map.needsUpdate = true;
   });
 }

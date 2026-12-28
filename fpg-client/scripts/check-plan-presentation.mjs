@@ -4,17 +4,31 @@ import { build } from "esbuild";
 import { Box3, DirectionalLight, Raycaster, Vector3 } from "three";
 
 const bundle = await build({
-  stdin: { contents: 'export { buildPlan, buildDimensions, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { PlanViewport } from "./src/visualization/plan-viewport.ts"; export { buildEnvelope } from "./src/generation/envelope-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
+  stdin: { contents: 'export { buildPlan, buildDimensions, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { PlanViewport, floorWorkspacePlacement } from "./src/visualization/plan-viewport.ts"; export { buildEnvelope } from "./src/generation/envelope-geometry.ts"; export { buildLand } from "./src/land/land-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
 });
 globalThis.HTMLCanvasElement = class {
   getContext() {
-    return { fillText() {}, clearRect() {}, resetTransform() {}, scale() {}, measureText(text) { return { width: text.length * 55 }; } };
+    return { fillText() {}, clearRect() {}, resetTransform() {}, scale() {}, beginPath() {}, roundRect() {}, fill() {}, stroke() {}, measureText(text) { return { width: text.length * 55 }; } };
   }
 };
 globalThis.document = { documentElement: {}, createElement: () => new HTMLCanvasElement() };
 globalThis.getComputedStyle = () => ({ getPropertyValue: name => name.startsWith("--viz-dark-") ? "#303030" : "#808080" });
-const { buildPlan, buildDimensions, buildEnvelope, PlanViewport, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+const { buildPlan, buildDimensions, buildEnvelope, buildLand, PlanViewport, floorWorkspacePlacement, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+const sitePlacement={origin:{x:25,y:40},x_axis:[0,1],y_axis:[-1,0]};
+assert.equal(floorWorkspacePlacement("floor",sitePlacement),null,"floor workspace keeps result geometry in the same local frame as its envelope");
+assert.equal(floorWorkspacePlacement("land",sitePlacement),sitePlacement,"site placement remains available outside floor-workspace presentation");
+const landDoc={boundary:[{x:0,y:0},{x:100,y:0},{x:100,y:80},{x:0,y:80}],roads:[{boundary_edge_index:0,role:"main_entry",road_type:"main_road"}]};
+const landView=buildLand({doc:landDoc,selectedVertex:1,selectedEdge:0,previewEdge:null,result:null,editing:true},"dark");
+assert.equal(landView.children.filter(child=>child.userData.handle).length,5,"editing land has four screen-scaled handles plus a selected halo");
+assert.equal(landView.children.filter(child=>child.userData.landVertexLabel).length,4,"each editing vertex has a visible index label");
+assert.ok(landView.children.some(child=>child.material?.isLineDashedMaterial),"a wide road strip has a dashed center marking");
+assert.ok(landView.children.find(child=>child.userData.vizText==="main road").position.z>0,"road label sits beyond the road strip instead of covering its centerline");
+disposeTree(landView);
+const reviewLand=buildLand({doc:landDoc,selectedVertex:null,selectedEdge:0,previewEdge:null,result:{project_units_per_meter:10,buildable_boundary:landDoc.boundary,usable_boundary:landDoc.boundary,floor_width:118,floor_length:90,floor_width_alignment:"parallel_to_entry_road",placement:{origin:{x:0,y:0},x_axis:[1,0],y_axis:[0,1]},duration_seconds:1},editing:false},"light");
+const usableCaption=reviewLand.children.find(child=>child.userData.vizText?.startsWith("Usable space"));
+assert.ok(usableCaption.userData.landAnnotationAspect>5.33,"long usable-space text gets a wide enough canvas to avoid clipping");
+disposeTree(reviewLand);
 const sharedDimensions=buildDimensions({minX:0,maxX:100,minY:0,maxY:150});
 assert.equal(sharedDimensions.children.length,8,"shared dimensions contain two measurement lines, four endpoint ticks and two labels");
 assert.deepEqual(sharedDimensions.children.filter(child=>child.userData.vizLabel==="dimension").map(child=>child.userData.vizText),["10.0 m","15.0 m"]);
