@@ -12,9 +12,11 @@ import type { TrafficVisualization } from "../generation/analytics-types";
 import { WalkingRouteOverlay } from "./walking-routes";
 import { TrafficHeatmapOverlay } from "./traffic-heatmap";
 import { preparePresentationHeatmap } from "./traffic-heatmap-density";
+import { VentilationHeatmapOverlay } from "./ventilation-heatmap";
+import type { VentilationFieldRegion, VentilationMetric, VentilationTransition } from "../generation/ventilation-evaluation";
 
 export interface ViewSettings { mode: "2d" | "3d"; projection: "orthographic" | "perspective"; labels: boolean; dimensions: boolean; grid: boolean; wallHeight: number; appearance: CanvasAppearance }
-export interface AnalyticalPresentation { traffic: TrafficVisualization; walkingRoutes: boolean; heatmap: boolean }
+export interface AnalyticalPresentation { traffic: TrafficVisualization | null; walkingRoutes: boolean; heatmap: boolean; ventilation: { regions: VentilationFieldRegion[]; transitions: VentilationTransition[]; metric: VentilationMetric; opacity: number; visible: boolean } | null }
 interface GenerationPlanContext {jobId:string;run:number|null;stage:string|null;selected:boolean;final:boolean}
 type PlanModel=ReturnType<typeof buildPlan>;
 interface RoomMorph {visual:RoomVisual;from:Point[];current:Point[];to:Point[];labelFrom:THREE.Vector3|null;labelTo:THREE.Vector3|null;labelTarget:THREE.Mesh|null;accent:THREE.Color;normal:THREE.Color;changed:boolean}
@@ -63,6 +65,8 @@ export class PlanViewport {
   private analyticalPresentation: AnalyticalPresentation | null = null;
   private walkingRoutes!: WalkingRouteOverlay;
   private trafficHeatmap!: TrafficHeatmapOverlay;
+  private ventilationHeatmap!: VentilationHeatmapOverlay;
+  private ventilationData: VentilationFieldRegion[] | null = null;
   private reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   private motionPreferenceChanged = (event: MediaQueryListEvent) => this.walkingRoutes.setMotionEnabled(!event.matches);
 
@@ -88,6 +92,8 @@ export class PlanViewport {
     this.trafficHeatmap = new TrafficHeatmapOverlay();
     this.trafficHeatmap.setAppearance(settings.appearance);
     this.scene.add(this.trafficHeatmap.group);
+    this.ventilationHeatmap = new VentilationHeatmapOverlay(this.render);
+    this.scene.add(this.ventilationHeatmap.group);
     this.camera = this.makeCamera(); this.controls = this.makeControls();
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(container);
     this.renderer.domElement.addEventListener("pointerdown", this.pointerDown, true);
@@ -184,7 +190,8 @@ export class PlanViewport {
     if(this.planTransition?.kind==="final"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if (this.land) this.land.visible = this.workspace === "land";
     this.walkingRoutes.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.walkingRoutes);
-    this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap);
+    this.trafficHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && !this.planTransition && !!this.analyticalPresentation?.heatmap && !this.analyticalPresentation?.ventilation?.visible);
+    this.ventilationHeatmap.setVisible(!!this.model && !this.provisional && this.workspace === "floor" && this.settings.mode === "2d" && !this.planTransition && !!this.analyticalPresentation?.ventilation?.visible);
     this.grid.visible = this.settings.grid;
   }
   private planPresentationProgress(){
@@ -223,8 +230,16 @@ export class PlanViewport {
     } else if (!heatmap && this.trafficHeatmapData) {
       this.trafficHeatmap.clear();this.trafficHeatmapData=null;this.trafficHeatmapPlan=null;
     }
-    this.trafficHeatmap.setVisible(!!heatmap&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition&&!!this.analyticalPresentation?.heatmap);
-    this.setAnalyticalRoomStyle(this.workspace==="floor"&&!this.planTransition&&(!!this.analyticalPresentation?.walkingRoutes || !!this.analyticalPresentation?.heatmap));
+    const ventilation=this.analyticalPresentation?.ventilation;
+    if(ventilation&&this.model&&!this.provisional){
+      this.ventilationHeatmap.setField(ventilation.regions,ventilation.transitions,ventilation.metric,this.plan,this.settings.appearance,ventilation.opacity);
+      this.ventilationHeatmap.group.position.copy(this.model.root.position);this.ventilationHeatmap.group.rotation.copy(this.model.root.rotation);
+      this.ventilationData=ventilation.regions;
+    }else if(this.ventilationData){this.ventilationHeatmap.clear();this.ventilationData=null;}
+    const ventilationVisible=!!ventilation?.visible&&!!this.model&&!this.provisional&&this.workspace==="floor"&&this.settings.mode==="2d"&&!this.planTransition;
+    this.ventilationHeatmap.setVisible(ventilationVisible);
+    this.trafficHeatmap.setVisible(!!heatmap&&!!this.model&&!this.provisional&&this.workspace==="floor"&&!this.planTransition&&!!this.analyticalPresentation?.heatmap&&!ventilationVisible);
+    this.setAnalyticalRoomStyle(this.workspace==="floor"&&!this.planTransition&&(!!this.analyticalPresentation?.walkingRoutes || (!!this.analyticalPresentation?.heatmap&&!ventilationVisible) || ventilationVisible));
     this.render();
   }
   private syncWalkingRoutes() {
@@ -617,7 +632,7 @@ export class PlanViewport {
     this.renderer.domElement.removeEventListener("pointerleave", this.pointerLeave);
     if(this.land) disposeTree(this.land);
     if(this.envelope) disposeTree(this.envelope);
-    if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();this.trafficHeatmap.dispose();
+    if(this.search)this.search.dispose();this.reducedMotionQuery.removeEventListener("change",this.motionPreferenceChanged);this.walkingRoutes.dispose();this.trafficHeatmap.dispose();this.ventilationHeatmap.dispose();
     this.controls.removeEventListener("change", this.updateGrid); this.controls.removeEventListener("change", this.render); this.controls.dispose();
     if(this.model) disposeTree(this.model.root); disposeTree(this.grid);
     this.renderer.dispose(); this.renderer.domElement.remove();

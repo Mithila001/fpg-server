@@ -107,6 +107,12 @@
   --viz-heatmap-green: #67BA6B;
   --viz-heatmap-amber: #E6A93B;
   --viz-heatmap-high: #D7443D;
+  --viz-ventilation-poor: #d83b3b;
+  --viz-ventilation-low: #ef8b35;
+  --viz-ventilation-mid: #e6cf48;
+  --viz-ventilation-good: #8acb42;
+  --viz-ventilation-high: #26b957;
+  --viz-ventilation-unavailable: #9aa2aa;
   --viz-dark-canvas: #222E40;
   --viz-dark-grid-major: var(--foundation-slate-border);
   --viz-dark-grid-minor: #344258;
@@ -276,6 +282,12 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .viewport-caption span { padding: 0 4px; }
 .heatmap-legend { position: absolute; right: 24px; bottom: 16px; display: grid; grid-template-columns: auto minmax(90px, 120px) auto; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 5px; background: var(--surface-panel); color: var(--text-secondary); font-size: 10px; font-weight: 600; box-shadow: 0 3px 10px color-mix(in srgb, var(--foundation-navy-deep) 22%, transparent); }
 .heatmap-gradient { height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--viz-heatmap-low), var(--viz-heatmap-teal), var(--viz-heatmap-green), var(--viz-heatmap-amber), var(--viz-heatmap-high)); }
+.ventilation-legend { position: absolute; right: 24px; bottom: 16px; display: grid; gap: 5px; min-width: 205px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: 5px; background: var(--surface-panel); color: var(--text-secondary); font-size: 10px; font-weight: 600; box-shadow: 0 3px 10px color-mix(in srgb, var(--foundation-navy-deep) 22%, transparent); }
+.ventilation-legend > strong { color: var(--text-primary); font-size: 11px; }
+.ventilation-legend > span { display: grid; grid-template-columns: auto minmax(90px, 1fr) auto; align-items: center; gap: 7px; }
+.ventilation-gradient { height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--viz-ventilation-poor), var(--viz-ventilation-low), var(--viz-ventilation-mid), var(--viz-ventilation-good), var(--viz-ventilation-high)); }
+.ventilation-unavailable { display: flex; align-items: center; gap: 5px; font-size: 9px; font-weight: 500; }
+.ventilation-unavailable i { width: 8px; height: 8px; border-radius: 2px; background: var(--viz-ventilation-unavailable); }
 .workspace-viewport[data-canvas-appearance="dark"] .heatmap-gradient { background: linear-gradient(90deg, var(--viz-dark-heatmap-low), var(--viz-dark-heatmap-teal), var(--viz-dark-heatmap-green), var(--viz-dark-heatmap-amber), var(--viz-dark-heatmap-high)); }
 .viewport-error { position: absolute; inset: 45% 20px auto; text-align: center; color: var(--state-error); font-size: 13px; }
 .panel-heading > p:last-child { color: var(--text-muted); font-size: 12px; line-height: 1.5; margin: 9px 0 0; }
@@ -285,6 +297,7 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .evaluation-score { padding: 10px 0 4px; color: var(--text-secondary); font-size: 12px; }
 .evaluation-score > div:first-child { display: flex; justify-content: space-between; gap: 12px; }
 .evaluation-score strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.ventilation-score { border-top: 1px solid var(--border-subtle); margin-top: 10px; }
 .evaluation-track { height: 5px; margin-top: 9px; overflow: hidden; border-radius: 3px; background: var(--surface-subtle); }
 .evaluation-track span { display: block; height: 100%; border-radius: inherit; background: var(--action-primary); }
 .evaluation-hint { margin: -5px 0 6px; font-size: 11px; }
@@ -360,7 +373,7 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .review-back { display: flex; width: 100%; min-height: 38px; align-items: center; justify-content: center; gap: 7px; margin: 0; border-color: transparent; background: transparent; color: var(--text-muted); }
 .review-back svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .review-back:not(:disabled):hover { background: var(--surface-selected); color: var(--text-primary); }
-@media (max-width: 700px) { .workspace-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls { top: 8px; right: 8px; left: auto; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } .heatmap-legend { right: 8px; bottom: 8px; gap: 5px; padding: 7px; font-size: 9px; } }
+@media (max-width: 700px) { .workspace-controls { top: 8px; left: 8px; gap: 1px; } .viewport-controls { top: 8px; right: 8px; left: auto; gap: 1px; } .viewport-controls button { padding: 7px; } .viewport-caption { left: 12px; bottom: 8px; } .heatmap-legend, .ventilation-legend { right: 8px; bottom: 8px; gap: 5px; padding: 7px; font-size: 9px; } }
 .room-dialog { position: fixed; inset: 0; width: min(640px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); margin: auto; overflow: hidden; padding: 0; border: 1px solid var(--border-default); border-radius: 10px; color: var(--text-primary); background: var(--surface-panel); box-shadow: 0 20px 70px color-mix(in srgb, var(--foundation-navy-deep) 45%, transparent); }
 .room-dialog[open] { display: flex; flex-direction: column; }
 .room-dialog::backdrop { background: color-mix(in srgb, var(--foundation-navy-deep) 62%, transparent); }

@@ -17,8 +17,16 @@ import { loadFixture } from "../saved-plans/fixtures";
 import { getSavedPlan, savePlan, validSavedResult } from "../saved-plans/storage";
 import type { GenerationResult } from "../generation/job-types";
 import { trafficEvaluation } from "../generation/traffic-evaluation";
+import { ventilationEvaluation, type VentilationMetric } from "../generation/ventilation-evaluation";
 
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28, appearance:"light" };
+const ventilationMetricNames: Record<VentilationMetric, string> = { quality:"Ventilation quality", age_based_ach:"Age-based ACH", total_ach:"Total ACH", direct_outdoor_ach:"Direct outdoor ACH", reliability:"Reliability" };
+function VentilationLegend({result,metric}:{result:GenerationResult;metric:VentilationMetric}) {
+  const {availableMetrics}=ventilationEvaluation(result);
+  if(!availableMetrics.includes(metric)) return null;
+  const ach=metric.endsWith("ach"), max=ach?10:100;
+  return <div className="ventilation-legend" role="img" aria-label={`${ventilationMetricNames[metric]} scale from 0 to ${max}${ach?" ACH":""}; gray marks unavailable data`}><strong>{ventilationMetricNames[metric]}</strong><span><span>0</span><span className="ventilation-gradient"/><span>{max}{ach?" ACH":""}</span></span><span className="ventilation-unavailable"><i aria-hidden="true"/>Unavailable</span></div>;
+}
 const setupKey="fpg:generation-setup:v1";
 const readCanvasAppearance = (): ViewSettings["appearance"] => {
   try {
@@ -43,7 +51,7 @@ export default function FloorPlanWorkspacePage() {
   const [config,setConfig]=useState<Configuration|null>(null), [configError,setConfigError]=useState<string|null>(null), [configAttempt,setConfigAttempt]=useState(0);
   const [busy,setBusy]=useState(false), [viewError,setViewError]=useState(false);
   const [savedResult,setSavedResult]=useState<GenerationResult|null>(null), [savePending,setSavePending]=useState(false), [saveFeedback,setSaveFeedback]=useState<string|null>(null);
-  const [walkingRoutes,setWalkingRoutes]=useState(false), [trafficHeatmap,setTrafficHeatmap]=useState(false);
+  const [walkingRoutes,setWalkingRoutes]=useState(false), [trafficHeatmap,setTrafficHeatmap]=useState(false), [ventilationHeatmap,setVentilationHeatmap]=useState(false), [ventilationMetric,setVentilationMetric]=useState<VentilationMetric>("quality"), [ventilationOpacity,setVentilationOpacity]=useState(.7);
   const [fixtureLoaded,setFixtureLoaded]=useState(false);
   const savePendingRef=useRef(false), loadedPlanId=useRef<string|null>(null);
   const [roadType,setRoadType]=useState("");
@@ -136,12 +144,14 @@ export default function FloorPlanWorkspacePage() {
     const result=savedResult ?? job.result;
     if(!result){viewport.current?.setAnalyticalPresentation(null);return;}
     const traffic=trafficEvaluation(result);
-    viewport.current?.setAnalyticalPresentation(traffic.visualization ? {
+    const ventilation=ventilationEvaluation(result);
+    viewport.current?.setAnalyticalPresentation({
       traffic:traffic.visualization,
       walkingRoutes:traffic.hasRoutes && walkingRoutes,
-      heatmap:traffic.hasHeatmap && trafficHeatmap,
-    } : null);
-  },[job.result,savedResult,walkingRoutes,trafficHeatmap]);
+      heatmap:traffic.hasHeatmap && trafficHeatmap && !ventilationHeatmap,
+      ventilation:ventilation.visualization ? {regions:ventilation.regions,transitions:ventilation.transitions,metric:ventilation.availableMetrics.includes(ventilationMetric)?ventilationMetric:ventilation.availableMetrics[0]??"quality",opacity:ventilationOpacity,visible:ventilationHeatmap&&ventilation.regions.length>0} : null,
+    });
+  },[job.result,savedResult,walkingRoutes,trafficHeatmap,ventilationHeatmap,ventilationMetric,ventilationOpacity]);
   useEffect(()=>{
     const active=["submitting","queued","running","cancelling","retrieving"].includes(job.phase);
     const workerStarted=job.phase==="running"||(job.phase==="cancelling"&&job.stage!==null);
@@ -156,7 +166,7 @@ export default function FloorPlanWorkspacePage() {
     void loadFixture(fixtureName,controller.signal).then(result=>{
       if(controller.signal.aborted)return;
       if(generationActiveRef.current)throw new Error("Finish the active generation before loading a fixture.");
-      setSavedResult(result);setFixtureLoaded(true);setWalkingRoutes(false);setTrafficHeatmap(false);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
+      setSavedResult(result);setFixtureLoaded(true);setWalkingRoutes(false);setTrafficHeatmap(false);setVentilationHeatmap(false);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
     }).catch(error=>{if(!controller.signal.aborted)setSaveFeedback(error instanceof Error?error.message:"Fixture could not be loaded.");});
     return ()=>controller.abort();
   },[fixtureName]);
@@ -170,7 +180,7 @@ export default function FloorPlanWorkspacePage() {
     void getSavedPlan(id).then(record=>{
       const result=record&&validSavedResult(record);
       if(!result)throw new Error("This saved floor plan is incompatible or unavailable.");
-      setSavedResult(result);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
+      setSavedResult(result);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);setVentilationHeatmap(false);setSettings(current=>({...current,mode:"2d"}));setMode("floor");setSaveFeedback(null);
     }).catch(error=>setSaveFeedback(error instanceof Error?error.message:"Saved floor plan could not be loaded."));
   },[location.key,location.pathname,location.state,navigate,generationActive]);
   useEffect(()=>{
@@ -197,6 +207,13 @@ export default function FloorPlanWorkspacePage() {
     if(envelopeValid && (!previous || previous.approach!==approach || previous.result!==result)) { viewport.current?.frameContent(); framedFloor.current={approach,result}; }
   },[mode,approach,prepared,preparedValid,envelopeValid]);
   const update=(change:Partial<ViewSettings>)=>setSettings(current=>({...current,...change}));
+  const updateAnalytics=(value:{walkingRoutes?:boolean;heatmap?:boolean;ventilationHeatmap?:boolean;ventilationMetric?:VentilationMetric;ventilationOpacity?:number})=>{
+    if(value.walkingRoutes!==undefined)setWalkingRoutes(value.walkingRoutes);
+    if(value.heatmap!==undefined){setTrafficHeatmap(value.heatmap);if(value.heatmap)setVentilationHeatmap(false);}
+    if(value.ventilationHeatmap!==undefined){setVentilationHeatmap(value.ventilationHeatmap);if(value.ventilationHeatmap)setTrafficHeatmap(false);}
+    if(value.ventilationMetric!==undefined)setVentilationMetric(value.ventilationMetric);
+    if(value.ventilationOpacity!==undefined)setVentilationOpacity(value.ventilationOpacity);
+  };
   const invalid=config?validateBoundary(land.doc.boundary,config):"Load spatial configuration to edit the land.";
   const road=land.doc.roads[0];
   const prepare=async()=>{
@@ -208,7 +225,7 @@ export default function FloorPlanWorkspacePage() {
   };
   const startGeneration=()=>{
     if(!generationRequest || generationActive)return;
-    setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);
+    setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);setVentilationHeatmap(false);
     generation.start({request:generationRequest,...(approach==="prepared" && preparedValid && prepared?{context:prepared}:{})});
   };
   const saveCurrentPlan=async()=>{
@@ -237,11 +254,12 @@ export default function FloorPlanWorkspacePage() {
         <button type="button" title="Zoom in" aria-label="Zoom in" onClick={()=>viewport.current?.zoom(1.25)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         <button type="button" title="Zoom out" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       </div>
-      {mode==="floor"&&trafficHeatmap&&heatmapAvailable&&<div className="heatmap-legend" role="img" aria-label="Traffic heatmap scale: low traffic to high traffic"><span>Low traffic</span><span className="heatmap-gradient"/><span>High traffic</span></div>}
+      {mode==="floor"&&trafficHeatmap&&!ventilationHeatmap&&heatmapAvailable&&<div className="heatmap-legend" role="img" aria-label="Traffic heatmap scale: low traffic to high traffic"><span>Low traffic</span><span className="heatmap-gradient"/><span>High traffic</span></div>}
+      {mode==="floor"&&settings.mode==="2d"&&ventilationHeatmap&&displayedResult&&<VentilationLegend result={displayedResult} metric={ventilationMetric}/>}
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result||savedResult?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className={mode==="land"||job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">
-      {mode==="floor" ? job.phase!=="idle" && !savedResult ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={()=>{setWalkingRoutes(false);setTrafficHeatmap(false);generation.reset();}} onSave={()=>void saveCurrentPlan()} savePending={savePending} saveFeedback={saveFeedback} walkingRoutes={walkingRoutes} trafficHeatmap={trafficHeatmap} updateAnalytics={value=>{if(value.walkingRoutes!==undefined)setWalkingRoutes(value.walkingRoutes);if(value.heatmap!==undefined)setTrafficHeatmap(value.heatmap);}}/> : savedResult ? <SavedResultPanel result={savedResult} settings={settings} update={update} feedback={saveFeedback} fixture={fixtureLoaded} walkingRoutes={walkingRoutes} trafficHeatmap={trafficHeatmap} updateAnalytics={value=>{if(value.walkingRoutes!==undefined)setWalkingRoutes(value.walkingRoutes);if(value.heatmap!==undefined)setTrafficHeatmap(value.heatmap);}} onReturn={()=>{setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);generation.reset();if(fixtureName!==null)navigate(location.pathname,{replace:true});}}/> : <GenerationPanel start={startGeneration} submissionError={saveFeedback ?? job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
+      {mode==="floor" ? job.phase!=="idle" && !savedResult ? <JobPanel state={job} settings={settings} update={update} cancel={generation.cancel} reconcile={generation.reconcile} retryResult={generation.retryResult} reset={()=>{setWalkingRoutes(false);setTrafficHeatmap(false);setVentilationHeatmap(false);generation.reset();}} onSave={()=>void saveCurrentPlan()} savePending={savePending} saveFeedback={saveFeedback} walkingRoutes={walkingRoutes} trafficHeatmap={trafficHeatmap} ventilationHeatmap={ventilationHeatmap} ventilationMetric={ventilationMetric} ventilationOpacity={ventilationOpacity} updateAnalytics={updateAnalytics}/> : savedResult ? <SavedResultPanel result={savedResult} settings={settings} update={update} feedback={saveFeedback} fixture={fixtureLoaded} walkingRoutes={walkingRoutes} trafficHeatmap={trafficHeatmap} ventilationHeatmap={ventilationHeatmap} ventilationMetric={ventilationMetric} ventilationOpacity={ventilationOpacity} updateAnalytics={updateAnalytics} onReturn={()=>{setSavedResult(null);setFixtureLoaded(false);setWalkingRoutes(false);setTrafficHeatmap(false);setVentilationHeatmap(false);generation.reset();if(fixtureName!==null)navigate(location.pathname,{replace:true});}}/> : <GenerationPanel start={startGeneration} submissionError={saveFeedback ?? job.error} config={config} configError={configError} retry={()=>setConfigAttempt(n=>n+1)} approach={approach} setApproach={setApproach} dimensions={dimensions} setDimensions={approach==="direct"?setDirectDimensions:setPreparedDimensions} preparedAvailable={!!prepared} preparedValid={preparedValid} maximum={maximum} openLand={()=>setMode("land")} rooms={rooms ?? []} setRooms={setRooms} ratio={ratio} setRatio={setRatio} numericRatio={numericRatio} setNumericRatio={setNumericRatio} budget={budget} setBudget={setBudget} error={generationError} result={generationRequest} grid={settings.grid} setGrid={grid=>update({grid})} projection={settings.projection} setProjection={projection=>update({projection})} is3d={settings.mode==="3d"}/>
       : <div className="land-panel">
         <div className="panel-heading"><h2 id="properties-title">{land.review?"Spatial review":"Land properties"}</h2></div>
         <div className="land-scroll">
