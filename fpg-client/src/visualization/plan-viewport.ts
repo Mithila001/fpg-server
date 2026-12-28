@@ -55,6 +55,7 @@ export class PlanViewport {
   private provisional = false;
   private land: THREE.Group | null = null;
   private envelope: THREE.Group | null = null;
+  private envelopeDimensions: THREE.Group | null = null;
   private envelopeBoundary: Point[] | null = null;
   private search: SearchVisualization | null = null;
   private landView: LandView | null = null;
@@ -193,11 +194,17 @@ export class PlanViewport {
     this.updateCameraDepthRange(); this.updateGrid(); this.render();
   }
   private applyVisibility() {
+    const showFloorDimensions = this.workspace === "floor" && !!this.model && !this.provisional && this.settings.dimensions;
     if(this.model) {
       this.model.root.visible = this.workspace === "floor";
-      presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, this.settings.dimensions, this.planPresentationProgress());
+      presentPlan(this.model, this.settings.mode, this.settings.wallHeight, this.settings.labels, showFloorDimensions, this.planPresentationProgress());
     }
-    if (this.envelope) { this.envelope.visible = this.workspace === "floor" && (!this.model || this.provisional); this.envelope.traverse(object=>{ if(object.userData.envelopeLabel) object.visible=!this.model || this.provisional; if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.search?.group.visible ? .08 : this.model ? .12 : .32; }); }
+    const showEnvelope = this.workspace === "floor" && (!this.model || this.provisional);
+    if (this.envelope) { this.envelope.visible = showEnvelope; if(this.envelopeDimensions)this.envelopeDimensions.visible=showEnvelope&&this.settings.dimensions; this.envelope.traverse(object=>{ if(object.userData.envelopeFill && object instanceof THREE.Mesh && object.material instanceof THREE.MeshBasicMaterial) object.material.opacity=this.search?.group.visible ? .08 : this.model ? .12 : .32; }); }
+    const transition=this.planTransition;
+    if(transition?.kind==="crossfade"&&transition.old)transition.old.dimensions.visible=false;
+    if(transition?.kind==="final"&&transition.old)transition.old.dimensions.visible=false;
+    if(transition?.kind==="morph")transition.old.dimensions.visible=false;
     if(this.search) this.search.group.visible=this.workspace==="floor"&&this.search.group.userData.active===true;
     if(this.planTransition?.kind==="crossfade"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
     if(this.planTransition?.kind==="final"&&this.planTransition.old)this.planTransition.old.root.visible=this.workspace==="floor";
@@ -222,7 +229,7 @@ export class PlanViewport {
   setEnvelope(view: EnvelopeView | null) {
     if (this.envelope) { this.scene.remove(this.envelope); disposeTree(this.envelope); }
     const built = view ? buildEnvelope(view,this.settings.appearance) : null;
-    this.envelope = built?.group ?? null; this.envelopeBoundary = built?.boundary ?? null;
+    this.envelope = built?.group ?? null; this.envelopeDimensions=built?.dimensions ?? null; this.envelopeBoundary = built?.boundary ?? null;
     if (this.envelope) this.scene.add(this.envelope);
     if(this.search){this.scene.remove(this.search.group);this.search.dispose();this.search=null;}
     this.applyVisibility(); this.syncAnalyticalOverlays(); this.render();

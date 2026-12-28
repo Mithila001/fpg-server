@@ -74,6 +74,10 @@
   --viz-generation-primary: #344A6A;
   --viz-generation-secondary: #52647D;
   --viz-generation-success: #397456;
+  --viz-activity-neutral: #64748B;
+  --viz-activity-blue: #547DA5;
+  --viz-activity-green: #27815B;
+  --viz-activity-amber: #B7791F;
   --viz-plan-provisional: var(--foundation-tangerine);
   --viz-land-parcel: #D3DDE9;
   --viz-buildable: #D4DFEC;
@@ -142,6 +146,10 @@
   --viz-dark-generation-primary: #C6D2E3;
   --viz-dark-generation-secondary: #91A2BA;
   --viz-dark-generation-success: #91D0A8;
+  --viz-dark-activity-neutral: #94A3B8;
+  --viz-dark-activity-blue: #7DA6D0;
+  --viz-dark-activity-green: #4ADE80;
+  --viz-dark-activity-amber: #FBBF24;
   --viz-dark-land-parcel: #2D3B50;
   --viz-dark-buildable: #344760;
   --viz-dark-usable: #304A46;

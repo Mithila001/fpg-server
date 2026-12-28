@@ -217,7 +217,26 @@ function dimensionLabel(text: string, x: number, z: number, appearance: CanvasAp
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(22, 4.125), new THREE.MeshBasicMaterial({map:texture, transparent:true, depthWrite:false, side:THREE.DoubleSide}));
   mesh.rotation.x = -Math.PI/2; if (rotated) mesh.rotation.z = Math.PI/2;
-  mesh.position.set(x,.3,z); mesh.userData.vizLabel = "dimension"; mesh.userData.vizText = text; return mesh;
+  mesh.position.set(x,.3,z); mesh.renderOrder = 2; mesh.userData.vizLabel = "dimension"; mesh.userData.vizText = text; return mesh;
+}
+
+export interface DimensionExtents { minX:number; maxX:number; minY:number; maxY:number }
+export interface DimensionPlacement { offset:number; tickLength:number; labelGap:number; horizontalSide:"positiveY"|"negativeY"; verticalSide:"positiveX"|"negativeX" }
+export function buildDimensions(extents: DimensionExtents, appearance: CanvasAppearance = "light", placement: DimensionPlacement = {offset:13,tickLength:4,labelGap:3,horizontalSide:"positiveY",verticalSide:"positiveX"}) {
+  const {minX,maxX,minY,maxY}=extents, {offset,tickLength,labelGap,horizontalSide,verticalSide}=placement;
+  const group=new THREE.Group(), halfTick=tickLength/2;
+  const horizontalY=horizontalSide==="positiveY"?maxY+offset:minY-offset;
+  const verticalX=verticalSide==="positiveX"?maxX+offset:minX-offset;
+  const segment=(a:Point,b:Point)=>group.add(line([world(a,.3),world(b,.3)],"dimension",appearance));
+  segment({x:minX,y:horizontalY},{x:maxX,y:horizontalY});
+  segment({x:verticalX,y:minY},{x:verticalX,y:maxY});
+  for(const x of [minX,maxX]) segment({x,y:horizontalY-halfTick},{x,y:horizontalY+halfTick});
+  for(const y of [minY,maxY]) segment({x:verticalX-halfTick,y},{x:verticalX+halfTick,y});
+  const horizontalLabelY=horizontalY+(horizontalSide==="positiveY"?labelGap:-labelGap);
+  const verticalLabelX=verticalX+(verticalSide==="positiveX"?labelGap:-labelGap);
+  group.add(dimensionLabel(`${((maxX-minX)/10).toFixed(1)} m`,(minX+maxX)/2,-horizontalLabelY,appearance));
+  group.add(dimensionLabel(`${((maxY-minY)/10).toFixed(1)} m`,verticalLabelX,-(minY+maxY)/2,appearance,true));
+  return group;
 }
 
 export interface RoomVisual { id:string; type:string; boundary:Point[]; mesh:THREE.Mesh; outline:THREE.Line|null; label:THREE.Mesh|null }
@@ -475,13 +494,8 @@ export function buildPlan(plan: FloorPlan, provisional=false, appearance: Canvas
     addSolid(cursor, length);
   }
   const extent = plan.rooms.length ? plan.rooms.flatMap(room => room.boundary) : plan.boundary;
-  const xs = extent.map(p => p.x), ys = extent.map(p => p.y), minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  dimensions.add(line([world({x:minX,y:maxY+13}, .3), world({x:maxX,y:maxY+13}, .3)], "dimension", appearance));
-  dimensions.add(line([world({x:maxX+13,y:minY}, .3), world({x:maxX+13,y:maxY}, .3)], "dimension", appearance));
-  for (const x of [minX, maxX]) dimensions.add(line([world({x,y:maxY+11}, .3), world({x,y:maxY+15}, .3)], "dimension", appearance));
-  for (const y of [minY, maxY]) dimensions.add(line([world({x:maxX+11,y}, .3), world({x:maxX+15,y}, .3)], "dimension", appearance));
-  dimensions.add(dimensionLabel(`${((maxX-minX)/10).toFixed(1)} m`, (minX+maxX)/2, -maxY-16, appearance));
-  dimensions.add(dimensionLabel(`${((maxY-minY)/10).toFixed(1)} m`, maxX+16, -(minY+maxY)/2, appearance, true));
+  const xs = extent.map(p => p.x), ys = extent.map(p => p.y);
+  dimensions.add(buildDimensions({minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)},appearance));
 
   root.add(apron, foundation, walls, details, symbols, outlines, labels, dimensions);
   return { root, apron, foundation, walls, details, symbols, outlines, labels, dimensions, roomVisuals, constructionHeight, provisionalSymbols: !plan.walls.length };

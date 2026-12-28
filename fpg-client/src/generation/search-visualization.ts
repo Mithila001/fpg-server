@@ -19,7 +19,6 @@ function line(points:THREE.Vector3[],token:string,appearance:CanvasAppearance,op
 }
 export class SearchVisualization {
   readonly group=new THREE.Group();
-  private readonly timer:THREE.Mesh;
   private readonly description:THREE.Mesh;
   private readonly runText:THREE.Mesh;
   private readonly elapsedText:THREE.Mesh;
@@ -45,14 +44,16 @@ export class SearchVisualization {
   private readonly scanner:THREE.Line;
   private readonly trail:THREE.Mesh;
   private readonly rings:THREE.Line[]=[];
-  private readonly arc:THREE.Line;
+  private activityDot:THREE.Mesh|null=null;
+  private activityHalo:THREE.Mesh|null=null;
+  private activityColor="activity-neutral";
   private presentation:SearchPresentation={active:false,animated:false,disconnected:false,hasPreview:false,selected:false,preparingFinal:false,queued:false,cancelling:false,submitting:false,run:null,stage:null,elapsed:null,budget:1,candidate:null};
   private raf:number|null=null;
   private fadeFrame:number|null=null;
   private coreFaded=false;
   private reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
   private readonly motionQuery=matchMedia("(prefers-reduced-motion: reduce)");
-  private readonly onMotionChange=(event:MediaQueryListEvent)=>{this.reduced=event.matches;if(this.reduced){this.stop();this.finishActivityTransition();if(this.runFrame!==null)cancelAnimationFrame(this.runFrame);this.runFrame=null;this.runText.position.z=this.activityZ;this.setOpacity(this.runText,1);for(const frame of [this.timelineFrame,this.candidateFrame])if(frame!==null)cancelAnimationFrame(frame);this.timelineFrame=this.candidateFrame=null;this.timelineGroup.position.z=this.activityZ+(this.group.userData.short as number)*(.215+(this.presentation.candidate ? .115 : 0));if(this.candidateGroup){this.candidateGroup.scale.setScalar(1);this.setOpacity(this.candidateGroup,1);}if(this.presentation.hasPreview){this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;this.restoreCoreOpacity();}}else if(this.presentation.active&&this.presentation.animated&&!document.hidden)this.start();};
+  private readonly onMotionChange=(event:MediaQueryListEvent)=>{this.reduced=event.matches;if(this.reduced){this.stop();this.setHaloPhase(0,false);this.finishActivityTransition();if(this.runFrame!==null)cancelAnimationFrame(this.runFrame);this.runFrame=null;this.runText.position.z=this.activityZ;this.setOpacity(this.runText,1);for(const frame of [this.timelineFrame,this.candidateFrame])if(frame!==null)cancelAnimationFrame(frame);this.timelineFrame=this.candidateFrame=null;this.timelineGroup.position.z=this.activityZ+(this.group.userData.short as number)*(.215+(this.presentation.candidate ? .115 : 0));if(this.candidateGroup){this.candidateGroup.scale.setScalar(1);this.setOpacity(this.candidateGroup,1);}if(this.presentation.hasPreview){this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;this.restoreCoreOpacity();}}else if(this.presentation.active&&this.presentation.animated&&!document.hidden)this.start();};
   private readonly onVisibility=()=>{if(document.hidden)this.stop();else if(this.presentation.active&&this.presentation.animated&&!this.reduced)this.start();};
   private appearance:CanvasAppearance;
   constructor(width:number,length:number,appearance:CanvasAppearance,render:()=>void,anisotropy:number) {
@@ -76,10 +77,7 @@ export class SearchVisualization {
       const points=Array.from({length:97},(_,n)=>new THREE.Vector3(Math.cos(n/96*Math.PI*2)*radius,0,Math.sin(n/96*Math.PI*2)*radius));
       const ring=line(points,"generation-accent",appearance,.32);ring.position.set(centerX,.1,centerZ);this.rings.push(ring);this.group.add(ring);
     }
-    const arcPoints=Array.from({length:34},(_,i)=>{const a=i/33*Math.PI*1.15;return new THREE.Vector3(Math.cos(a)*short*.115,0,Math.sin(a)*short*.115);});
-    this.arc=line(arcPoints,"generation-strong",appearance,.85);this.arc.position.set(centerX,.2,centerZ);this.arc.userData.searchCore=true;this.group.add(this.arc);
-    this.timer=textPlane("Waiting",short*.85,short*.16,short*.061,"generation-primary",appearance,anisotropy,"center");this.timer.position.set(centerX,.3,centerZ);this.timer.userData.searchCore=true;this.group.add(this.timer);
-    this.description=textPlane("Searching for a layout",short*.75,short*.07,short*.035,"generation-secondary",appearance,anisotropy,"center");this.description.position.set(centerX,.3,centerZ+short*.19);this.description.userData.searchCore=true;this.group.add(this.description);
+    this.description=textPlane("Searching for a layout",short*.75,short*.07,short*.035,"generation-secondary",appearance,anisotropy,"center");this.description.position.set(centerX,.3,centerZ);this.description.renderOrder=10;this.description.userData.searchCore=true;this.group.add(this.description);
     const ax=this.activityX,aw=this.activityWidth,sz=short;
     this.runText=textPlane("RUN 01",aw,sz*.045,sz*.023,"generation-secondary",appearance,anisotropy,"left");this.runText.position.set(ax+aw/2,.3,this.activityZ);this.group.add(this.runText);
     this.group.add(line([new THREE.Vector3(ax,.26,this.activityZ+sz*.045),new THREE.Vector3(ax+aw,.26,this.activityZ+sz*.045)],"generation-secondary",appearance,.48));
@@ -99,15 +97,13 @@ export class SearchVisualization {
   }
   set(value:SearchPresentation) {
     this.presentation=value;this.group.visible=value.active;
-    let indicator:THREE.Line|undefined;this.activityGroup.traverse(child=>{if(child.userData.activityIndicator&&child instanceof THREE.Line)indicator=child;});if(indicator){const pulse=.86+Math.sin(performance.now()/520)*.14;indicator.scale.setScalar(pulse);(indicator.material as THREE.LineBasicMaterial).opacity=value.active&&!value.preparingFinal ? .8*pulse : .8;}
     if(!value.active){this.stop();this.stopFade();}
     else if(value.preparingFinal){this.stop();this.stopFade();this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;}
     else if(value.hasPreview){this.stop();this.fadeForPreview();}
     else {this.stopFade();this.coreFaded=false;this.group.traverse(object=>{if(object.userData.searchCore)object.visible=!value.disconnected;});this.restoreCoreOpacity();}
-    if(value.active&&this.timer.visible)this.draw(this.timer,value.elapsed===null?"Waiting":`${value.elapsed.toFixed(1)} s`);
     if(value.active&&this.description.visible)this.draw(this.description,value.preparingFinal?"Preparing final model":value.disconnected?"Checking connection":"Searching for a layout");
     this.updateInformation(value);
-    if(value.active&&value.animated&&!value.hasPreview&&!value.preparingFinal&&!this.reduced)this.start();else this.stop();
+    if(value.active&&value.animated&&!this.reduced)this.start();else {this.stop();this.setHaloPhase(0,false);}
   }
   private activity(value:SearchPresentation):[string,string] {
     if(value.preparingFinal)return ["Preparing final model","Finalizing your floor plan"];
@@ -120,6 +116,7 @@ export class SearchVisualization {
   private updateInformation(value:SearchPresentation) {
     const [heading,detail]=this.activity(value),key=`${heading}\u0000${detail}`;
     if(key!==this.activityKey){this.activityKey=key;this.updateActivity(heading,detail);}
+    const color=this.activityColorFor(value);if(color!==this.activityColor){this.activityColor=color;this.setActivityColor(color);}
     const run=`RUN ${(value.run??1).toString().padStart(2,"0")}`;
     if(run!==this.runKey){this.runKey=run;this.draw(this.runText,run);this.animateRun();}
     this.draw(this.elapsedText,value.elapsed===null?"Waiting":`${value.elapsed.toFixed(1)} s`);
@@ -131,9 +128,14 @@ export class SearchVisualization {
   }
   private updateActivity(heading:string,detail:string) {
     const next=new THREE.Group(),size=this.group.userData.short as number,width=this.activityWidth;
-    const iconSize=size*.008,reserved=iconSize*3.2,textWidth=width-reserved;
-    const points=Array.from({length:25},(_,i)=>new THREE.Vector3(Math.cos(i/24*Math.PI*2)*iconSize,0,Math.sin(i/24*Math.PI*2)*iconSize));
-    const indicator=line(points,"generation-accent",this.appearance,.8);indicator.userData.activityIndicator=true;indicator.position.set(-width/2+iconSize*1.35,0,0);next.add(indicator);
+    const dotDiameter=size*.038*.43,dotRadius=dotDiameter/2,reserved=dotDiameter*2.7,textWidth=width-reserved;
+    const halo=new THREE.Mesh(new THREE.CircleGeometry(1,32),new THREE.MeshBasicMaterial({color:visualizationColor(this.activityColor,this.appearance),transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}));
+    (halo.material as THREE.MeshBasicMaterial).userData.vizColor=this.activityColor;
+    halo.rotation.x=-Math.PI/2;halo.position.set(-width/2+reserved*.45,.002,0);halo.scale.setScalar(dotRadius);halo.userData.vizColor=this.activityColor;halo.userData.activityHalo=true;next.add(halo);
+    const dot=new THREE.Mesh(new THREE.CircleGeometry(dotRadius,24),new THREE.MeshBasicMaterial({color:visualizationColor(this.activityColor,this.appearance),depthWrite:false,side:THREE.DoubleSide}));
+    (dot.material as THREE.MeshBasicMaterial).userData.vizColor=this.activityColor;
+    dot.rotation.x=-Math.PI/2;dot.position.set(-width/2+reserved*.45,.004,0);dot.userData.vizColor=this.activityColor;dot.userData.activityDot=true;next.add(dot);
+    this.activityHalo=halo;this.activityDot=dot;
     const title=textPlane(heading,textWidth,size*.06,size*.038,"generation-primary",this.appearance,this.anisotropy,"left");
     const desc=textPlane(detail,textWidth,size*.045,size*.025,"generation-secondary",this.appearance,this.anisotropy,"left");
     title.position.set(-width/2+reserved+textWidth/2,0,0);desc.position.set(-width/2+reserved+textWidth/2,0,size*.05);next.add(title,desc);
@@ -144,6 +146,18 @@ export class SearchVisualization {
     this.activityExit=previous;next.position.z=size*.025;this.setOpacity(next,0);
     const start=performance.now(),tick=(now:number)=>{this.activityFrame=null;const t=Math.min(1,(now-start)/350),ease=1-(1-t)**3;next.position.z=size*.025*(1-ease);this.setOpacity(next,ease);previous.position.z=-size*.02*ease;this.setOpacity(previous,1-ease);(this.group.userData.render as ()=>void)();if(t<1)this.activityFrame=requestAnimationFrame(tick);else{this.activityGroup.remove(previous);this.disposeGroup(previous);this.activityExit=null;this.setOpacity(next,1);}};
     this.activityFrame=requestAnimationFrame(tick);
+  }
+  private activityColorFor(value:SearchPresentation):string {
+    if(value.disconnected||value.cancelling||value.queued)return "activity-amber";
+    if(value.preparingFinal||value.stage==="post_processed_geometry"||value.stage==="openings_geometry"||value.stage==="finished"||value.stage==="selected_floor_plan")return "activity-green";
+    if(value.stage==="initial_geometry"||value.stage==="refinement"||value.stage==="refined_geometry"||value.stage==="architectural_evaluation"||value.stage==="quality_assessment"||value.stage==="run_outcome")return "activity-blue";
+    return "activity-neutral";
+  }
+  private setActivityColor(color:string){
+    for(const object of [this.activityDot,this.activityHalo])if(object?.material instanceof THREE.MeshBasicMaterial){object.material.color.set(visualizationColor(color,this.appearance));object.material.userData.vizColor=color;object.userData.vizColor=color;}
+  }
+  private setHaloPhase(phase:number,enabled=true){
+    if(!this.activityHalo)return;const eased=1-(1-phase)**2;this.activityHalo.scale.setScalar((this.group.userData.short as number)*.038*.43*.5*(1+eased*.8));(this.activityHalo.material as THREE.MeshBasicMaterial).opacity=!enabled||this.reduced?0:.23*(1-phase);
   }
   private animateRun(){
     if(this.runFrame!==null)cancelAnimationFrame(this.runFrame);this.runFrame=null;
@@ -181,8 +195,8 @@ export class SearchVisualization {
   private restoreCoreOpacity(){for(const material of this.coreMaterials())if(material.userData.searchOpacity!==undefined){material.opacity=material.userData.searchOpacity as number;delete material.userData.searchOpacity;}}
   private fadeForPreview(){if(this.coreFaded)return;if(this.reduced){this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;return;}if(this.fadeFrame!==null)return;const materials=this.coreMaterials();for(const material of materials)if(material.userData.searchOpacity===undefined)material.userData.searchOpacity=material.opacity;const start=performance.now(),tick=(now:number)=>{this.fadeFrame=null;const t=Math.min(1,(now-start)/180),opacity=1-t;for(const material of materials)material.opacity=(material.userData.searchOpacity as number)*opacity;(this.group.userData.render as ()=>void)();if(t<1)this.fadeFrame=requestAnimationFrame(tick);else{this.coreObjects().forEach(object=>object.visible=false);this.coreFaded=true;}};this.fadeFrame=requestAnimationFrame(tick);}
   private stopFade(){if(this.fadeFrame!==null)cancelAnimationFrame(this.fadeFrame);this.fadeFrame=null;}
-  setAppearance(appearance:CanvasAppearance){if(appearance===this.appearance)return;this.appearance=appearance;this.group.traverse(object=>{if(object instanceof THREE.Line){const material=object.material as THREE.LineBasicMaterial;material.color.set(visualizationColor(material.userData.vizColor as string,appearance));}else if(object instanceof THREE.Mesh){const material=object.material as THREE.MeshBasicMaterial;if(material.color&&material.userData.vizColor)material.color.set(visualizationColor(material.userData.vizColor as string,appearance));const data=object.userData.generationText as {text:string}|undefined;if(data){const old=data.text;data.text="";this.draw(object,old);}}});const material=this.trail.material,canvas=material instanceof THREE.MeshBasicMaterial?material.map?.image as HTMLCanvasElement|null:null;if(canvas&&material instanceof THREE.MeshBasicMaterial){const context=canvas.getContext("2d")!,gradient=context.createLinearGradient(0,0,256,0),color=visualizationColor("generation-accent",appearance);context.clearRect(0,0,256,2);gradient.addColorStop(0,`${color}00`);gradient.addColorStop(1,`${color}33`);context.fillStyle=gradient;context.fillRect(0,0,256,2);material.map!.needsUpdate=true;}}
-  private start(){if(this.raf!==null||document.hidden)return;const startedAt=performance.now(),tick=(now:number)=>{this.raf=null;if(!this.presentation.active||!this.presentation.animated||this.reduced||document.hidden)return;const elapsed=(now-startedAt)/1000,span=this.group.userData.span as number,trailWidth=span*.2,sweep=(elapsed/3.8)%1,x=sweep*span;this.scanner.position.x=x;const edgeFade=Math.min(1,sweep/.04,(1-sweep)/.04);(this.scanner.material as THREE.LineBasicMaterial).opacity=.8*edgeFade;const shownWidth=Math.min(x,trailWidth);this.trail.scale.x=shownWidth/trailWidth;this.trail.position.x=x-shownWidth/2;(this.trail.material as THREE.MeshBasicMaterial).opacity=edgeFade;this.rings.forEach((ring,i)=>{const phase=(elapsed/2.5+i/3)%1;ring.scale.setScalar(.12+phase*.88);(ring.material as THREE.LineBasicMaterial).opacity=.32*(1-phase);});this.arc.rotation.y=-elapsed/3.7*Math.PI*2;(this.group.userData.render as ()=>void)();this.raf=requestAnimationFrame(tick);};this.raf=requestAnimationFrame(tick);}
+  setAppearance(appearance:CanvasAppearance){if(appearance===this.appearance)return;this.appearance=appearance;this.group.traverse(object=>{if(object instanceof THREE.Line){const material=object.material as THREE.LineBasicMaterial;material.color.set(visualizationColor(material.userData.vizColor as string,appearance));}else if(object instanceof THREE.Mesh){const material=object.material as THREE.MeshBasicMaterial;if(material.color&&material.userData.vizColor)material.color.set(visualizationColor(material.userData.vizColor as string,appearance));const data=object.userData.generationText as {text:string}|undefined;if(data&&(object!==this.description||object.visible)){const old=data.text;data.text="";this.draw(object,old);}}});const material=this.trail.material,canvas=material instanceof THREE.MeshBasicMaterial?material.map?.image as HTMLCanvasElement|null:null;if(canvas&&material instanceof THREE.MeshBasicMaterial){const context=canvas.getContext("2d")!,gradient=context.createLinearGradient(0,0,256,0),color=visualizationColor("generation-accent",appearance);context.clearRect(0,0,256,2);gradient.addColorStop(0,`${color}00`);gradient.addColorStop(1,`${color}33`);context.fillStyle=gradient;context.fillRect(0,0,256,2);material.map!.needsUpdate=true;}}
+  private start(){if(this.raf!==null||document.hidden)return;const startedAt=performance.now(),tick=(now:number)=>{this.raf=null;if(!this.presentation.active||!this.presentation.animated||this.reduced||document.hidden)return;const elapsed=(now-startedAt)/1000;this.setHaloPhase((elapsed/1.6)%1);if(!this.presentation.hasPreview&&!this.presentation.preparingFinal&&!this.presentation.disconnected){const span=this.group.userData.span as number,trailWidth=span*.2,sweep=(elapsed/3.8)%1,x=sweep*span;this.scanner.position.x=x;const edgeFade=Math.min(1,sweep/.04,(1-sweep)/.04);(this.scanner.material as THREE.LineBasicMaterial).opacity=.8*edgeFade;const shownWidth=Math.min(x,trailWidth);this.trail.scale.x=shownWidth/trailWidth;this.trail.position.x=x-shownWidth/2;(this.trail.material as THREE.MeshBasicMaterial).opacity=edgeFade;this.rings.forEach((ring,i)=>{const phase=(elapsed/2.5+i/3)%1;ring.scale.setScalar(.12+phase*.88);(ring.material as THREE.LineBasicMaterial).opacity=.32*(1-phase);});}(this.group.userData.render as ()=>void)();this.raf=requestAnimationFrame(tick);};this.raf=requestAnimationFrame(tick);}
   private stop(){if(this.raf!==null)cancelAnimationFrame(this.raf);this.raf=null;}
   dispose(){this.stop();this.stopFade();this.finishActivityTransition();for(const frame of [this.runFrame,this.timelineFrame,this.candidateFrame])if(frame!==null)cancelAnimationFrame(frame);this.runFrame=this.timelineFrame=this.candidateFrame=null;this.motionQuery.removeEventListener("change",this.onMotionChange);document.removeEventListener("visibilitychange",this.onVisibility);this.group.traverse(object=>{if(object instanceof THREE.Mesh||object instanceof THREE.Line){object.geometry.dispose();for(const material of Array.isArray(object.material)?object.material:[object.material]){if(material instanceof THREE.MeshBasicMaterial&&material.map)material.map.dispose();material.dispose();}}});}
 }

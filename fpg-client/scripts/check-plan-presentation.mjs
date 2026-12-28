@@ -4,13 +4,21 @@ import { build } from "esbuild";
 import { Box3, Raycaster, Vector3 } from "three";
 
 const bundle = await build({
-  stdin: { contents: 'export { buildPlan, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
+  stdin: { contents: 'export { buildPlan, buildDimensions, presentPlan, disposeTree } from "./src/visualization/plan-geometry.ts"; export { buildEnvelope } from "./src/generation/envelope-geometry.ts"; export { sampleFloorPlan } from "./src/visualization/sample-floor-plan.ts"; export { applyVisualizationAppearance } from "./src/visualization/colors.ts"; export { openingsOnWall } from "./src/visualization/wall-openings.ts";', resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
 });
 globalThis.document = { documentElement: {}, createElement: () => ({ getContext: () => ({ fillText() {}, clearRect() {}, measureText(text) { return { width: text.length * 55 }; } }) }) };
 globalThis.HTMLCanvasElement = class {};
 globalThis.getComputedStyle = () => ({ getPropertyValue: name => name.startsWith("--viz-dark-") ? "#303030" : "#808080" });
-const { buildPlan, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+const { buildPlan, buildDimensions, buildEnvelope, presentPlan, disposeTree, sampleFloorPlan, applyVisualizationAppearance, openingsOnWall } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
+const sharedDimensions=buildDimensions({minX:0,maxX:100,minY:0,maxY:150});
+assert.equal(sharedDimensions.children.length,8,"shared dimensions contain two measurement lines, four endpoint ticks and two labels");
+assert.deepEqual(sharedDimensions.children.filter(child=>child.userData.vizLabel==="dimension").map(child=>child.userData.vizText),["10.0 m","15.0 m"]);
+const envelope=buildEnvelope({width:100,length:150});
+assert.equal(envelope.dimensions.children.length,8,"envelope owns one complete dimension group");
+assert.deepEqual(envelope.dimensions.children.filter(child=>child.userData.vizLabel==="dimension").map(child=>child.userData.vizText),["10.0 m","15.0 m"]);
+assert.equal(envelope.dimensions.children[0].geometry.getAttribute("position").getZ(0),5,"envelope width line sits below the boundary in the default front-bottom view");
+assert.ok(envelope.dimensions.children.filter(child=>child.userData.vizLabel==="dimension").every(label=>label.material.map.image.width<=1024&&label.material.map.image.height<=1024),"dimension textures stay within the bounded texture size");
 const model = buildPlan(sampleFloorPlan);
 assert.ok(model.foundation.children.length > 0, "foundation is part of the shared model");
 const arch = model.details.children.find(mesh => mesh.userData.arch);
@@ -83,7 +91,7 @@ for (const height of [5, 15, 22, 40]) {
     assert.equal(cap.position.y, height, "arch cut caps follow the selected height");
     assert.ok(cap.scale.x > 0);
   }
-  assert.ok(model.dimensions.visible && model.dimensions.children.slice(-2).every(label => label.isMesh && label.material.depthTest));
+  assert.ok(model.dimensions.visible && model.dimensions.children[0].children.slice(-2).every(label => label.isMesh && label.material.depthTest));
 }
 presentPlan(model, "2d", 22, true, true);
 assert.equal(model.root, root);
@@ -141,9 +149,9 @@ assert.equal(special.walls.children.length, 2, "remove veranda exterior and gara
 special.root.updateMatrixWorld(true);
 assert.ok(special.apron.children.length, "adjacent rooms get an apron");
 assert.equal(new Raycaster(new Vector3(10,5,-5),new Vector3(0,-1,0)).intersectObjects(special.apron.children).length,0,"no apron on shared room boundaries");
-const dimensionLine = special.dimensions.children[0].geometry.getAttribute("position");
+const dimensionLine = special.dimensions.children[0].children[0].geometry.getAttribute("position");
 assert.equal(dimensionLine.getX(0), 0); assert.equal(dimensionLine.getX(1), 20);
-const lengthLine = special.dimensions.children[1].geometry.getAttribute("position");
+const lengthLine = special.dimensions.children[0].children[1].geometry.getAttribute("position");
 assert.equal(lengthLine.getZ(0), 0); assert.equal(lengthLine.getZ(1), -10);
 special.root.updateMatrixWorld(true);
 const junctionHits = new Raycaster(new Vector3(10, 50, -10), new Vector3(0,-1,0)).intersectObjects(special.walls.children);
