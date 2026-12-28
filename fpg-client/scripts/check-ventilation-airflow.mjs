@@ -17,6 +17,14 @@ assert.equal(streams.length,2); assert.equal(streams[0].category,"internal");
 assert.equal(streams[0].normal.x,-1,"direction follows physical source and target");
 assert.equal(streams[1].normal.x,1); assert.equal(streams[1].category,"inflow");
 assert.equal(streams[1].sill,9); assert.equal(streams[1].head,21);
+const weakFront = {...visualization,analysis:{...visualization.analysis,directions:[
+  {...directions[0],physical_metrics:{airflows:[flow("door-connection","right","left","door",.01)]}},
+  directions[1],
+]}};
+assert.equal(prepareAirflowStreams(weakFront,"front",plan).length,1,"a stronger scenario must not hide the selected direction's valid airflow");
+assert.equal(streams[0].lanes.length,1,"ordinary openings use a single lateral lane");
+const duplicated = {...visualization,analysis:{...visualization.analysis,directions:[{...directions[0],physical_metrics:{airflows:[...directions[0].physical_metrics.airflows,flow("door-connection","right","left","door",.3),flow("window-connection","exterior:west","left","window",.001)]}}]}};
+assert.equal(prepareAirflowStreams(duplicated,"front",plan).length,2,"duplicate connections and insignificant flows do not add visual streams");
 assert.equal(prepareAirflowStreams(visualization,null,plan).length,0);
 assert.equal(prepareAirflowStreams(visualization,"unknown",plan).length,0);
 const failed = {...visualization,analysis:{...visualization.analysis,directions:[{...directions[0],status:"failed"}]}};
@@ -27,6 +35,11 @@ assert.equal(other[0].normal.x,1); assert.ok(other[0].magnitude > streams[0].mag
 globalThis.document={documentElement:{}}; globalThis.getComputedStyle=()=>({getPropertyValue:()=>"#55aabb"});
 const overlay = new VentilationAirflowOverlay(); overlay.setData(visualization,"front",plan,"light");
 assert.equal(overlay.hasStreams,true); const mesh=overlay.group.children[0], geometry=mesh.geometry;
+assert.equal(mesh.scale.x,1,"outlines never scale the distributed mesh");
+const core=overlay.group.children[1];
+assert.equal(mesh.geometry.getAttribute("position").getX(0),core.geometry.getAttribute("position").getX(0),"glyph outline preserves connection position");
+assert.equal(mesh.geometry.getAttribute("motion").getX(0),core.geometry.getAttribute("motion").getX(0),"glyph outline preserves animation phase");
+assert.notEqual(mesh.geometry.getAttribute("glyph").getX(0),core.geometry.getAttribute("glyph").getX(0),"glyph outline expands the local arrow shape");
 overlay.setData(visualization,"front",plan,"light"); assert.equal(overlay.group.children[0].geometry,geometry);
 overlay.update(10,1,5,true); assert.equal(mesh.material.uniforms.time.value,0); assert.equal(mesh.material.uniforms.wallHeight.value,5);
 overlay.setData(visualization,null,plan,"light"); assert.equal(overlay.hasStreams,false);

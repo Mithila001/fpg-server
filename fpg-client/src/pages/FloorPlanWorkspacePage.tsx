@@ -22,12 +22,15 @@ import type { AnalyticsChange, VentilationControls } from "../generation/Evaluat
 
 const initialSettings: ViewSettings = { mode:"2d", projection:"orthographic", labels:true, dimensions:true, grid:true, wallHeight:28, appearance:"light" };
 const ventilationMetricNames: Record<VentilationMetric, string> = { quality:"Ventilation quality", age_based_ach:"Effective ventilation (age-based ACH)", total_ach:"Total ACH", direct_outdoor_ach:"Direct outdoor ACH", reliability:"Reliability" };
-function VentilationLegend({result,metric,direction}:{result:GenerationResult;metric:VentilationMetric;direction:string|null}) {
+function VentilationLegend({result,metric,direction,showHeatmap,showAirflow}:{result:GenerationResult;metric:VentilationMetric;direction:string|null;showHeatmap:boolean;showAirflow:boolean}) {
   const {availableMetrics}=ventilationEvaluation(result,direction);
   const heatmapMetrics: VentilationMetric[] = ["age_based_ach", "direct_outdoor_ach"];
-  const selected = heatmapMetrics.find(candidate => candidate === metric && availableMetrics.includes(candidate)) ?? heatmapMetrics.find(candidate => availableMetrics.includes(candidate));
-  if(!selected) return null;
-  return <div className="ventilation-legend" role="img" aria-label={`${ventilationMetricNames[selected]} scale: 0, 2, 5 and 10 ACH. Stagnation maps to zero; unbounded values cap at 10 ACH; gray marks unavailable data.`}><strong>{ventilationMetricNames[selected]}</strong><span><span>0</span><span className="ventilation-gradient"/><span>10 ACH</span></span><span className="ventilation-reference">2 ACH reference · stagnant at 0</span><span className="ventilation-reference">Unbounded values cap at 10 ACH</span><span className="ventilation-unavailable"><i aria-hidden="true"/>Unavailable</span></div>;
+  const selected = showHeatmap ? heatmapMetrics.find(candidate => candidate === metric && availableMetrics.includes(candidate)) ?? heatmapMetrics.find(candidate => availableMetrics.includes(candidate)) : undefined;
+  if(!selected && !showAirflow) return null;
+  return <div className="ventilation-legend" role="img" aria-label={`${selected ? `${ventilationMetricNames[selected]} scale: 0 to 10 ACH. Stagnation maps to zero; unbounded values cap at 10 ACH; gray marks unavailable data. ` : ""}${showAirflow ? "Blue is outdoor inflow, violet is internal transfer, and orange is outdoor outflow." : ""}`}>
+    {selected && <><strong>{ventilationMetricNames[selected]}</strong><span><span>0</span><span className="ventilation-gradient"/><span>10 ACH</span></span><span className="ventilation-reference">2 ACH reference · stagnant at 0</span><span className="ventilation-reference">Unbounded values cap at 10 ACH</span><span className="ventilation-unavailable"><i aria-hidden="true"/>Unavailable</span></>}
+    {showAirflow && <div className="ventilation-airflow-keys"><span><i className="airflow-inflow-key"/>Outdoor inflow</span><span><i className="airflow-internal-key"/>Internal transfer</span><span><i className="airflow-outflow-key"/>Outdoor outflow</span></div>}
+  </div>;
 }
 const setupKey="fpg:generation-setup:v1";
 const readCanvasAppearance = (): ViewSettings["appearance"] => {
@@ -260,7 +263,7 @@ export default function FloorPlanWorkspacePage() {
         <button type="button" title="Zoom out" aria-label="Zoom out" onClick={()=>viewport.current?.zoom(.8)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       </div>
       {mode==="floor"&&trafficHeatmap&&!ventilationHeatmap&&heatmapAvailable&&<div className="heatmap-legend" role="img" aria-label="Traffic heatmap scale: low traffic to high traffic"><span>Low traffic</span><span className="heatmap-gradient"/><span>High traffic</span></div>}
-      {mode==="floor"&&settings.mode==="2d"&&ventilationHeatmap&&displayedResult&&<VentilationLegend result={displayedResult} metric={ventilationMetric} direction={ventilationControls.direction}/>}
+      {mode==="floor"&&displayedResult&&((settings.mode==="2d"&&ventilationHeatmap)||(!!ventilationControls.direction&&ventilationControls.airflow))&&<VentilationLegend result={displayedResult} metric={ventilationMetric} direction={ventilationControls.direction} showHeatmap={settings.mode==="2d"&&ventilationHeatmap} showAirflow={!!ventilationControls.direction&&ventilationControls.airflow}/>}
       <p className="viewport-caption">{mode==="land"?(land.review?"Spatial review - scroll to zoom":land.pickingRoad?"Click a boundary edge to place the road - Esc to cancel":"Drag a vertex to edit - drag empty space to pan"):job.result||savedResult?"Selected floor plan":job.preview?"Provisional floor plan - may change":settings.mode==="2d"?"Floor envelope - drag to pan":"Floor envelope - drag to orbit"}</p>
     </section>
     <aside className={mode==="land"||job.phase==="idle"?"workspace-panel workspace-panel-fixed":"workspace-panel"} aria-labelledby="properties-title">

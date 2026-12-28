@@ -113,15 +113,21 @@
   --viz-ventilation-good: #8acb42;
   --viz-ventilation-high: #26b957;
   --viz-ventilation-unavailable: #9aa2aa;
-  --viz-airflow-inflow: #008fb9;
-  --viz-airflow-internal: #008e82;
-  --viz-airflow-outflow: #d97720;
+  --viz-airflow-inflow: #38bdf8;
+  --viz-airflow-internal: #c4b5fd;
+  --viz-airflow-outflow: #fb923c;
+  --viz-airflow-inflow-outline: #0369a1;
+  --viz-airflow-internal-outline: #6d28d9;
+  --viz-airflow-outflow-outline: #c2410c;
   --viz-ventilation-wind: #3779b8;
   --viz-ventilation-wind-label: #1b4e80;
   --viz-ventilation-selection: #315ddb;
-  --viz-dark-airflow-inflow: #70dfff;
-  --viz-dark-airflow-internal: #67dfc8;
-  --viz-dark-airflow-outflow: #ffbd66;
+  --viz-dark-airflow-inflow: #38bdf8;
+  --viz-dark-airflow-internal: #c4b5fd;
+  --viz-dark-airflow-outflow: #fb923c;
+  --viz-dark-airflow-inflow-outline: #0369a1;
+  --viz-dark-airflow-internal-outline: #6d28d9;
+  --viz-dark-airflow-outflow-outline: #c2410c;
   --viz-dark-ventilation-wind: #a7d5ff;
   --viz-dark-ventilation-wind-label: #cbe6ff;
   --viz-dark-ventilation-selection: #9cb8ff;
@@ -300,6 +306,12 @@ a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 .ventilation-gradient { height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--viz-ventilation-poor), var(--viz-ventilation-low), var(--viz-ventilation-mid), var(--viz-ventilation-good), var(--viz-ventilation-high)); }
 .ventilation-unavailable { display: flex; align-items: center; gap: 5px; font-size: 9px; font-weight: 500; }
 .ventilation-unavailable i { width: 8px; height: 8px; border-radius: 2px; background: var(--viz-ventilation-unavailable); }
+.ventilation-airflow-keys { display: flex; flex-wrap: wrap; gap: 5px 9px; border-top: 1px solid var(--border-subtle); padding-top: 5px; }
+.ventilation-airflow-keys span { display: inline-flex; align-items: center; gap: 4px; }
+.ventilation-airflow-keys i { width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 2px; }
+.ventilation-airflow-keys .airflow-inflow-key { color: var(--viz-airflow-inflow); }
+.ventilation-airflow-keys .airflow-internal-key { color: var(--viz-airflow-internal); }
+.ventilation-airflow-keys .airflow-outflow-key { color: var(--viz-airflow-outflow); }
 .workspace-viewport[data-canvas-appearance="dark"] .heatmap-gradient { background: linear-gradient(90deg, var(--viz-dark-heatmap-low), var(--viz-dark-heatmap-teal), var(--viz-dark-heatmap-green), var(--viz-dark-heatmap-amber), var(--viz-dark-heatmap-high)); }
 .viewport-error { position: absolute; inset: 45% 20px auto; text-align: center; color: var(--state-error); font-size: 13px; }
 .panel-heading > p:last-child { color: var(--text-muted); font-size: 12px; line-height: 1.5; margin: 9px 0 0; }

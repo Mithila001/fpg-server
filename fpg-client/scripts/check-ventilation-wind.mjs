@@ -17,6 +17,7 @@ const indicator = wind.group.children[0], arrow = indicator.children.find(child 
 const streak = indicator.children.find(child => child.name === "wind-streak");
 assert.ok(arrow && streak);
 assert.ok(indicator.position.z > 0, "wind from the front is outside the front edge");
+assert.ok(indicator.position.z > 8, "wind marker clears the dimension margin beyond the building");
 close(indicator.userData.travel[0], 0); close(indicator.userData.travel[1], -1);
 wind.setData(visualization, "front", plan, "light");
 assert.equal(indicator.children.find(child => child.name === "wind-direction-arrow"), arrow, "unchanged state retains geometry");

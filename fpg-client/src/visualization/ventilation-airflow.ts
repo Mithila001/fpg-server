@@ -60,11 +60,15 @@ export function prepareAirflowStreams(visualization: VentilationVisualization | 
   for (const scenario of analysis.directions) for (const flow of Array.isArray(scenario?.physical_metrics?.airflows) ? scenario.physical_metrics.airflows : []) {
     if (flow && Number.isFinite(flow.airflow_m3_s)) maximum = Math.max(maximum, flow.airflow_m3_s);
   }
+  // A stronger wind direction must not filter out the selected direction's streams.
+  const selectedMaximum = selected.physical_metrics.airflows.reduce((peak, flow) =>
+    flow && Number.isFinite(flow.airflow_m3_s) ? Math.max(peak, flow.airflow_m3_s) : peak, 0);
   const streams: AirflowStream[] = [];
+  const seen = new Set<string>();
   for (const flow of selected.physical_metrics.airflows) {
     if (!flow || typeof flow !== "object") continue;
     const connection: Connection | undefined = connections.get(flow.connection_id);
-    if (!connection || !Number.isFinite(flow.airflow_m3_s) || flow.airflow_m3_s <= 0 ||
+    if (!connection || !Number.isFinite(flow.airflow_m3_s) || flow.airflow_m3_s <= 0 || flow.airflow_m3_s < selectedMaximum * .025 ||
         ![connection.start_node_id, connection.end_node_id].includes(flow.source_node_id) ||
         ![connection.start_node_id, connection.end_node_id].includes(flow.target_node_id) || flow.source_node_id === flow.target_node_id) continue;
     const opening = connection.opening_id ? openings.get(connection.opening_id) : undefined;
@@ -85,13 +89,13 @@ export function prepareAirflowStreams(visualization: VentilationVisualization | 
     const sourceDepth = sourceExterior ? 2.5 : depthIn(source, center, normal, sourceSide);
     const targetDepth = targetExterior ? 2.5 : depthIn(target, center, normal, targetSide);
     if (sourceDepth < .25 || targetDepth < .25) continue;
-    const laneCount = width >= 12 ? 3 : width >= 5 ? 2 : 1;
-    const laneWidth = Math.min(.8, width / (laneCount * 2.5));
+    const laneCount = width >= 14 ? 2 : 1;
+    const laneWidth = Math.min(.8, width / (laneCount * 2.8));
     const lanes: AirflowStream["lanes"] = [];
     for (let lane = 0; lane < laneCount; lane++) {
       const offset = laneCount === 1 ? 0 : (lane / (laneCount-1) - .5) * width * .55;
       let from = sourceDepth, to = targetDepth;
-      for (const edge of [-.7, 0, .7]) {
+      for (const edge of [-1.32, 0, 1.32]) {
         const point = { x:center.x + tangent.x * (offset + edge*laneWidth), y:center.y + tangent.y * (offset + edge*laneWidth) };
         if (!sourceExterior) from = Math.min(from, sideOf(source, point, normal) === sourceSide ? depthIn(source, point, normal, sourceSide) : 0);
         if (!targetExterior) to = Math.min(to, sideOf(target, point, normal) === targetSide ? depthIn(target, point, normal, targetSide) : 0);
@@ -99,6 +103,8 @@ export function prepareAirflowStreams(visualization: VentilationVisualization | 
       if (from >= .25 && to >= .25) lanes.push({ offset, width:laneWidth, sourceDepth:from, targetDepth:to });
     }
     if (!lanes.length) continue;
+    const streamKey = `${connection.id}:${flow.source_node_id}:${flow.target_node_id}`;
+    if (seen.has(streamKey)) continue;
     const window = opening?.opening_type === "window" || (!opening && /window/i.test(connection.category));
     const head = window ? 21 : connection.is_virtual ? 40 : 22;
     streams.push({ connectionId: connection.id, sourceId: flow.source_node_id, targetId: flow.target_node_id,
@@ -106,6 +112,7 @@ export function prepareAirflowStreams(visualization: VentilationVisualization | 
       normal: {x:normal.x * targetSide, y:normal.y * targetSide}, tangent, width,
       sourceDepth, targetDepth, sill: window ? 9 : 0, head,
       magnitude: maximum > 0 ? Math.sqrt(Math.min(1, flow.airflow_m3_s / maximum)) : 0, lanes });
+    seen.add(streamKey);
   }
   return streams;
 }
@@ -160,7 +167,7 @@ export class VentilationAirflowOverlay {
     if (visualization === this.visualization && direction === this.direction && plan === this.plan) {
       if (appearance !== this.appearance) {
         for (const mesh of this.meshes) {
-          mesh.material.uniforms.color.value.set(mesh.userData.outline ? (appearance === "dark" ? "#f8fafc" : "#17212f") : visualizationColor(mesh.name, appearance));
+          mesh.material.uniforms.color.value.set(visualizationColor(mesh.userData.outline ? `${mesh.name}-outline` : mesh.name, appearance));
         }
         this.appearance = appearance;
       }
@@ -172,15 +179,18 @@ export class VentilationAirflowOverlay {
       const positions:number[] = [], directions:number[] = [], tangents:number[] = [], glyphs:number[] = [], motions:number[] = [], extents:number[] = [], heights:number[] = [];
       for (const stream of streams.filter(item => item.category === category)) {
         // Keep strokes and their lateral lanes within the actual opening endpoints.
-        const count = stream.magnitude > .55 ? 3 : stream.magnitude > .2 ? 2 : 1;
-        for (const lane of stream.lanes) for (let particle = 0; particle < count; particle++) {
+        for (const lane of stream.lanes) {
+          const clearance = Math.min(lane.sourceDepth, 4) + Math.min(lane.targetDepth, 4);
+          const count = clearance >= 6.4 && stream.magnitude > .35 ? 3 : clearance >= 4.4 ? 2 : 1;
+          for (let particle = 0; particle < count; particle++) {
           const lateral = lane.offset, laneWidth = lane.width;
           for (let vertex = 0; vertex < arrow.length; vertex += 2) {
             positions.push(stream.center.x, 0, -stream.center.y);
             directions.push(stream.normal.x, -stream.normal.y); tangents.push(stream.tangent.x, -stream.tangent.y);
             glyphs.push(arrow[vertex] * laneWidth, arrow[vertex+1]);
             motions.push((particle + .5) / count, .12 + .12 * stream.magnitude, lateral, laneWidth);
-            extents.push(Math.min(lane.sourceDepth, 3), Math.min(lane.targetDepth, 3)); heights.push(stream.sill, stream.head);
+            extents.push(Math.min(lane.sourceDepth, 4), Math.min(lane.targetDepth, 4)); heights.push(stream.sill, stream.head);
+          }
           }
         }
       }
@@ -190,8 +200,15 @@ export class VentilationAirflowOverlay {
       const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { color: { value: new THREE.Color() }, time: { value: 0 }, presentation: { value: 0 }, wallHeight: { value: 0 } }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
       const outlineMaterial = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { color: { value: new THREE.Color() }, time: { value: 0 }, presentation: { value: 0 }, wallHeight: { value: 0 } }, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 });
       material.uniforms.color.value.set(visualizationColor(`airflow-${category}`, appearance));
-      outlineMaterial.uniforms.color.value.set(appearance === "dark" ? "#f8fafc" : "#17212f");
-      const outline = new THREE.Mesh(geometry.clone(), outlineMaterial); outline.name = `airflow-${category}`; outline.userData.outline = true; outline.scale.set(1.08, 1, 1.22); outline.frustumCulled = false; outline.renderOrder = 4;
+      outlineMaterial.uniforms.color.value.set(visualizationColor(`airflow-${category}-outline`, appearance));
+      const outlineGeometry = geometry.clone();
+      const outlineGlyph = outlineGeometry.getAttribute("glyph"), outlineMotion = outlineGeometry.getAttribute("motion");
+      for (let index = 0; index < outlineGlyph.count; index++) {
+        const center = .13 * outlineMotion.getW(index);
+        outlineGlyph.setXY(index, center + (outlineGlyph.getX(index) - center) * 1.18, outlineGlyph.getY(index) * 1.18);
+      }
+      outlineGlyph.needsUpdate = true;
+      const outline = new THREE.Mesh(outlineGeometry, outlineMaterial); outline.name = `airflow-${category}`; outline.userData.outline = true; outline.frustumCulled = false; outline.renderOrder = 4;
       const mesh = new THREE.Mesh(geometry, material); mesh.name = `airflow-${category}`; mesh.frustumCulled = false; mesh.renderOrder = 5;
       this.meshes.push(outline, mesh); this.group.add(outline, mesh);
     }

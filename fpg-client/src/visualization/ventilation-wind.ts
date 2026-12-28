@@ -50,7 +50,7 @@ export class VentilationWindOverlay {
     const halfX = (maxX - minX) / 2, halfZ = (maxY - minY) / 2;
     const length = THREE.MathUtils.clamp(Math.min(halfX, halfZ) * .28, 7, 14);
     const support = Math.abs(fromX) * halfX + Math.abs(fromZ) * halfZ;
-    const offset = support + length / 2 + 4;
+    const offset = support + length / 2 + 8;
     this.marker.position.set((minX + maxX) / 2 + fromX * offset, .25, -(minY + maxY) / 2 + fromZ * offset);
     this.marker.rotation.y = Math.atan2(-travel[1], travel[0]);
     this.marker.userData.direction = direction;
@@ -92,7 +92,7 @@ export class VentilationWindOverlay {
       context.fillText(`WIND FROM ${direction!.replaceAll("_", " ").toUpperCase()}`, 256, 40);
       const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
       const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: true, depthWrite: false }));
-      label.name = "wind-direction-label"; label.position.set(-length * .2, .05, -4.7); label.scale.set(29, 4.6, 1);
+      label.name = "wind-direction-label"; label.position.set(-length * .08, .05, -4.7); label.scale.set(29, 4.6, 1);
       this.marker.add(label);
     }
     this.update(0, 0, 0, true);
