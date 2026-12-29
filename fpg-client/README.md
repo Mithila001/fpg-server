@@ -4,6 +4,8 @@ React, TypeScript and Vite application for residential floor-plan planning. The 
 
 ## Development
 
+For the full application served by Nginx with the backend on the same origin, see the [application Docker deployment guide](../README.md#option-a--local-docker-deployment).
+
 From this directory, using Node.js 24 LTS recommended:
 
 ```sh

@@ -29,7 +29,7 @@ Call the spatial service directly with `app.services.spatial.service.prepare_spa
 
 Call floor-plan generation directly with `app.services.floor_plan.service.prepare_and_generate(FloorPlanGenerationInput(...))`. It returns the detailed post-processing, openings and architectural evaluation results with the final geometry. The service uses one cooperative deadline across every stage. Core configuration validation, preprocessing, post-processing, solver model preparation/result extraction and architectural evaluation are synchronous and cannot be interrupted; CP-SAT search limits are capped by the remaining deadline where Core supports a limit. Run `python -m scripts.check_generation_service` for controlled solver and completion-stage checks.
 
-Run `docker compose up --build` to build and start the API container. No database or external worker service is required. The FastAPI lifespan initializes the in-memory job manager and validates server configuration.
+From the `fpg-server/` directory, run `docker compose up --build` to build and start the standalone API container. No database or external worker service is required. The FastAPI lifespan initializes the in-memory job manager and validates server configuration. To run the frontend and backend together, follow the [application Docker deployment guide](../README.md#option-a--local-docker-deployment).
 
 See [architecture](docs/ARCHITECTURE.md) and [API](docs/API.md) for the current contracts and execution model.
 
