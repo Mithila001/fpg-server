@@ -172,7 +172,10 @@ export class PlanViewport {
     const extent = this.camera instanceof THREE.OrthographicCamera
       ? Math.max(this.camera.right - this.camera.left, this.camera.top - this.camera.bottom) / this.camera.zoom
       : distance * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.max(1, this.camera.aspect) * 1.25;
-    const size = Math.max(400, Math.ceil((extent + 100) / 100) * 100);
+    // Keep the grid and its central axes anchored in world space. Expand the
+    // geometry to cover the panned view instead of moving it with the camera.
+    const targetOffset = Math.max(Math.abs(this.controls.target.x), Math.abs(this.controls.target.z));
+    const size = Math.max(400, Math.ceil((extent + 2 * targetOffset + 100) / 100) * 100);
     if (size !== this.grid.userData.size) {
       const previous = this.grid.geometry;
       const replacement = new THREE.GridHelper(size, size / 10, visualizationColor("grid-major", this.settings.appearance), visualizationColor("grid-minor", this.settings.appearance));
@@ -190,7 +193,7 @@ export class PlanViewport {
       previous.dispose();
       this.grid.userData.size = size;
     }
-    this.grid.position.set(this.controls.target.x, this.model && this.workspace === "floor" ? -1.55 : -1.25, this.controls.target.z);
+    this.grid.position.set(0, this.model && this.workspace === "floor" ? -1.55 : -1.25, 0);
   };
   private render = () => {
     if (this.frame !== null) return;
