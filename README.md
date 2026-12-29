@@ -30,6 +30,16 @@ The former computational pipeline was removed as part of the backend reset. The 
 
 The client and server are separate projects. The server exposes spatial and generation APIs over HTTP; the client integrates spatial preparation and generation jobs.
 
+## Local Docker deployment
+
+From the repository root on Windows or Ubuntu with Docker Compose available, run:
+
+```sh
+docker compose up -d --build
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Nginx serves the application, API and live generation events through this address. To override the published port, backend resource limits or restart policy, copy [.env.example](.env.example) to `.env` and edit the values.
+
 ## Quick start
 
 ### Prerequisites
