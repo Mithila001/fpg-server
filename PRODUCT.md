@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Homeowners exploring early floor plan ideas for a residential parcel.
+Homeowners, students and developers exploring residential layouts or learning how to integrate FPG Core.
 
 ## Product Purpose
 
@@ -16,7 +16,7 @@ FPG helps homeowners edit a land parcel, prepare usable space, configure residen
 
 ## Positioning
 
-FPG connects parcel editing and spatial preparation with floor plan generation. Homeowners can configure a plan from direct dimensions or prepared parcel space.
+FPG App is a reference application for personal, educational and non-commercial exploration. It demonstrates how FPG Core works with backend services and an interactive planning workspace. Users can configure a plan from direct dimensions or prepared parcel space.
 
 ## Capabilities and Constraints
 

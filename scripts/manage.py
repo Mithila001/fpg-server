@@ -66,11 +66,13 @@ def logs():
 def main():
     if sys.version_info < (3, 11):
         raise RuntimeError("Python 3.11 or newer is required.")
+    deploy.check_memory_override()
     deploy.check_docker()
     print("FPG Application Manager")
     while True:
         containers = deploy.containers()
-        port = deploy.settings()["FPG_APP_PORT"]
+        current = deploy.settings()
+        port = current["FPG_APP_PORT"]
         show_status(containers, port)
         print("\n1. Start application\n2. Stop application\n3. Restart application\n"
               "4. Rebuild application\n5. View application logs\n6. Check application status\n0. Exit\n")
@@ -78,6 +80,10 @@ def main():
         if choice == "0":
             return
         try:
+            memory = deploy.MEMORY_KEY
+            if choice in ("1", "4") and not deploy.valid_setting(memory, current[memory]):
+                raise RuntimeError(f"Invalid or ambiguous {memory} in .env. {deploy.MEMORY_HINT} "
+                                   f"Run {deploy.PYTHON} scripts/setup.py and choose Modify configuration.")
             if choice == "1":
                 missing = deploy.missing_images()
                 if missing:

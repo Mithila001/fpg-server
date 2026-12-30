@@ -4,7 +4,7 @@ The spatial and floor-plan services are independent Python entry points. Neither
 
 ## Spatial preparation
 
-Call `app.services.spatial.service.prepare_spatial(SpatialPreparationInput(...))` with a Core `Polygon` and road attachments. Each Core `RoadAttachment` identifies a boundary edge by index and carries its `RoadRole` and `RoadType`; Core derives its segment and orientation from the polygon.
+Call `app.services.spatial.service.prepare_spatial(SpatialPreparationInput(...))` with a convex Core `Polygon` and one main-entry `RoadAttachment`. The road type can be main or private. The attachment identifies a boundary edge by index, and Core derives its segment and orientation from the polygon.
 
 On success, the shared `ServiceResult` contains `SpatialPreparationOutput`. It retains Core's buildable-land result and diagnostics, usable-land result and local-to-world transform details, project units, duration, floor width and length, a floor-local-to-world placement transform, and floor-width alignment. Dimensions and placement can be copied into `FloorPlanGenerationInput` by the caller.
 
@@ -18,13 +18,13 @@ Successful `GenerationResult` values retain the original request, effective conf
 
 ## Configuration and execution policy
 
-`app/config/server.toml` owns spatial and execution settings. It sets canonical units to 10 project units per meter, server setback values, usable-land search/validation limits, a 120-second total generation budget, up to 5 initial solver attempts, solver-selected hallway counts from 1 through 4, profile B refinement for up to 5 rounds, and random seeding per generation request.
+`app/config/server.toml` owns spatial and execution settings. It sets canonical units to 10 project units per metre, setbacks and usable-land limits, solver-selected hallway counts from 1 through 4, profile B refinement for up to 5 rounds and randomized generation seeds. See the [Performance and Configuration Guide](../../docs/PERFORMANCE.md) for the initial attempt cap and shared deadlines.
 
 These execution values are defaults, not hard-coded upper bounds. Time budget and attempt count must be positive integers, hallway bounds must be ordered positive integers, and refinement rounds must be a non-negative integer. Larger settings remain subject to Core validation and the shared execution deadline.
 
 Spatial preparation loads and validates only the spatial table; invalid execution or computational values do not block it. The aggregate generation loader also validates the buildable policy required by Core. The `[computational]` table contains only explicit server overrides. Omitted preprocessing, solver, post-processing, openings and architectural scoring values come from FPG Core's public generation defaults and are decoded and validated through Core's public configuration API. Natural ventilation must remain enabled in architectural scoring. Candidate search, candidate scoring, candidate circulation and candidate-derived hints are not invoked.
 
-The total budget begins at service invocation and is shared across preprocessing, retries, refinement, post-processing, openings and evaluation. The server supplies CP-SAT seeds and the hallway inventory policy; initial geometry has no seed and refinement uses the existing floor plan with fixed inventory. CP-SAT search limits for solver and opening generation are capped to the remaining budget. Slow synchronous stages or long overrides can exhaust the budget before completion; no time is reserved for later stages. Core configuration validation, preprocessing, post-processing, solver model preparation/result extraction and scoring are synchronous and cannot be interrupted. In particular, the ventilation evaluator has iteration limits but no whole-evaluation time-limit or cancellation API. The service checks the deadline before and after those operations and returns a partial result if time expired; it cannot guarantee process-level timeout enforcement.
+The direct service creates a cooperative deadline at invocation when the caller supplies none. All stages share that deadline. The server supplies CP-SAT seeds and the hallway inventory policy. Initial geometry starts from scratch and refinement uses the existing floor plan with fixed inventory. CP-SAT solving and opening search limits are capped to the remaining budget. Configuration validation, preprocessing, post-processing, solver model preparation and extraction, and scoring run synchronously. The service checks the deadline around these calls and can return partial geometry on timeout. Use the [job manager](ARCHITECTURE.md#generation-job-execution) for worker-process timeout enforcement.
 
 ## Result and error semantics
 
@@ -46,7 +46,3 @@ python -m scripts.smoke_startup
 ```
 
 The `check_` scripts use focused inputs or controlled test doubles. `verify_generation_runtime` performs one representative direct generation run. `verify_combined_services` simulates a caller passing spatial output into a separately invoked generation service. Both runtime verification scripts perform a full Core workflow and are not benchmarks.
-
-## Scope
-
-FastAPI exposes spatial preparation, background generation jobs and configuration discovery through separate HTTP models. See [HTTP API](API.md) and [architecture](ARCHITECTURE.md). The client is not yet integrated, and persistent storage remains future work. Live job progress is available through SSE.

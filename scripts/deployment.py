@@ -22,6 +22,8 @@ WINDOWS = os.name == "nt"
 PYTHON = "python" if WINDOWS else "python3"
 LOG_COMMAND = "docker compose -p fpg-app logs --tail 100"
 JOB_WARNING = "Stopping or recreating the backend may lose active generation jobs and in-memory results."
+MEMORY_KEY = "FPG_MEMORY_LIMIT"
+MEMORY_HINT = "Use an explicit Docker size such as 4g or 512m (minimum 6 MiB)."
 
 
 def docker(*args, capture=False):
@@ -41,8 +43,9 @@ def docker(*args, capture=False):
     return result.stdout
 
 
-def compose(*args, capture=False):
-    env_file = ENV_FILE if ENV_FILE.exists() else EXAMPLE
+def compose(*args, capture=False, env_file=None):
+    if env_file is None:
+        env_file = ENV_FILE if ENV_FILE.exists() else EXAMPLE
     return docker(
         "compose", "-p", PROJECT, "-f", "docker-compose.yml",
         "--env-file", env_file.name, *args, capture=capture,
@@ -76,7 +79,8 @@ def check_docker():
 
 
 def defaults():
-    return dict(line.split("=", 1) for line in EXAMPLE.read_text(encoding="utf-8").splitlines() if line)
+    lines = EXAMPLE.read_text(encoding="utf-8").splitlines()
+    return dict(line.strip().split("=", 1) for line in lines if line.strip() and not line.lstrip().startswith("#"))
 
 
 def settings():
@@ -86,19 +90,35 @@ def settings():
     return {key: resolved.get(key) or default for key, default in values.items()}
 
 
+def normalize_memory(value, *, interactive=False):
+    amount_pattern = r"([0-9]*\.?[0-9]+)"
+    unit_pattern = r"(b|[kmgtp](?:i?b)?)"
+    units = rf"(?:\s*{unit_pattern})?" if interactive else rf" ?{unit_pattern}"
+    match = re.fullmatch(amount_pattern + units, value, re.IGNORECASE | re.ASCII)
+    if not match:
+        return None
+    amount, suffix = match.groups()
+    unit = (suffix or "g")[0].lower()
+    # Docker parses binary sizes as float64 before converting to signed bytes.
+    size = float(amount) * 1024 ** "bkmgtp".index(unit)
+    if 6 * 1024**2 <= size < 2**63:
+        return f"{amount}{unit}"
+    return None
+
+
 def valid_setting(key, value):
     if key == "FPG_APP_PORT":
         return bool(re.fullmatch(r"[0-9]{1,5}", value)) and 1 <= int(value) <= 65535
     if key == "FPG_CPU_LIMIT":
         return bool(re.fullmatch(r"[0-9]*\.?[0-9]+", value)) and Decimal(value) > 0
-    if key == "FPG_MEMORY_LIMIT":
-        match = re.fullmatch(r"([0-9]*\.?[0-9]+)(b|[kmgtp](?:i?b)?)?", value, re.IGNORECASE)
-        if not match:
-            return False
-        amount, suffix = match.groups()
-        power = "bkmgtp".index((suffix or "b")[0].lower())
-        return 1 <= Decimal(amount) * 1024**power < 2**63
+    if key == MEMORY_KEY:
+        return normalize_memory(value) is not None
     return bool(re.fullmatch(r"no|always|unless-stopped|on-failure(?::[0-9]+)?", value))
+
+
+def check_memory_override():
+    if MEMORY_KEY in os.environ and not valid_setting(MEMORY_KEY, os.environ[MEMORY_KEY]):
+        raise RuntimeError(f"Correct or unset the {MEMORY_KEY} shell override. {MEMORY_HINT}")
 
 
 def write_settings(changes):
@@ -111,7 +131,7 @@ def write_settings(changes):
     assignments = block.splitlines()
     keys = defaults()
     if separator and assignments and all(
-        (parts := line.partition("="))[0] in keys and parts[1] and valid_setting(parts[0], parts[2])
+        (parts := line.partition("="))[0] in keys and parts[1]
         for line in assignments
     ):
         original = prefix
@@ -129,7 +149,8 @@ def write_settings(changes):
 
 
 def containers():
-    output = compose("ps", "--all", "--format", "json", capture=True).strip()
+    # The fixed project name identifies existing containers independently of unapplied dotenv settings.
+    output = compose("ps", "--all", "--format", "json", capture=True, env_file=EXAMPLE).strip()
     if output.startswith("["):
         records = json.loads(output)
     else:

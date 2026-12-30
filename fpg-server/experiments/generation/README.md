@@ -1,6 +1,6 @@
 # Generation investigation
 
-Temporary, removable workspace. Keep experiment-specific files and outputs here; do not modify production settings or source during trials.
+This diagnostic runner invokes the synchronous generation job with a recorded request fixture. It keeps experiment-specific files and ignored outputs separate from production settings and source.
 
 From the backend fpg-server directory, with its existing virtual environment active:
 
@@ -15,4 +15,4 @@ Each trial creates a unique ignored results directory containing input.json, con
 
 The runner uses GenerationRequest, generation_request and generate_job unchanged. It retains all runs for diagnostics. It bypasses worker-process isolation, hard deadline enforcement, queueing and SSE; synchronous stages may exceed the cooperative budget. Seeds are randomized without reuse within a job and recorded, not overridden. Results are not a deterministic replay or an HTTP integration test.
 
-Start with one baseline run. Read summary.json first, then inspect relevant events and run details. Record findings in NOTES.md. Do not change solver constraints, budgets, production code or the runner during a trial without agreement.
+Use `summary.json` to compare outcomes and inspect the corresponding events and run details when needed.

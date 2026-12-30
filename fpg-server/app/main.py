@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(app.state.generation_jobs.close)
 
 
-app = FastAPI(title="FPG Server", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="FPG Server", version="1.0.0-beta.1", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=configured_origins(),

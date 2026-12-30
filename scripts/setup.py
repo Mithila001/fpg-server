@@ -50,6 +50,13 @@ def ask_setting(key, default, label, frontend):
             value = {"y": default if enabled else "unless-stopped", "n": "no"}.get(answer, answer or default)
         else:
             value = input(f"{label} [{default}]: ").strip() or default
+        if key == deploy.MEMORY_KEY:
+            normalized = deploy.normalize_memory(value, interactive=True)
+            if normalized is not None:
+                return normalized
+            print("Invalid memory limit. Enter GB, for example 4 or 2.5, or specify a Docker unit. "
+                  + deploy.MEMORY_HINT)
+            continue
         if not deploy.valid_setting(key, value):
             print(f"Invalid value for {label.lower()}.")
             continue
@@ -63,6 +70,8 @@ def ask_setting(key, default, label, frontend):
 
 
 def setup_docker():
+    memory = deploy.MEMORY_KEY
+    deploy.check_memory_override()
     deploy.check_docker()
     default = deploy.defaults()
     existing = deploy.ENV_FILE.exists()
@@ -76,17 +85,25 @@ def setup_docker():
             return
 
     current = deploy.settings()
+    overrides = {key: current[key] for key in default if key in os.environ}
+    if memory not in overrides and not deploy.valid_setting(memory, current[memory]):
+        print(f"The {memory} value in .env is invalid or has no unit. {deploy.MEMORY_HINT}")
+        if action == "1":
+            print("Modify configuration to confirm a valid memory limit.")
+            action = "2"
+        current[memory] = default[memory]
     containers = deploy.containers()
     frontend = containers.get("frontend", {})
-    overrides = {key: current[key] for key in default if key in os.environ}
     changes = {}
     labels = {
         "FPG_APP_PORT": "Application port",
         "FPG_CPU_LIMIT": "Backend CPU limit",
-        "FPG_MEMORY_LIMIT": "Backend memory limit",
+        memory: "Backend memory limit (GB by default)",
         "FPG_RESTART_POLICY": "Automatic restart",
     }
     if action == "2":
+        if memory not in overrides:
+            print("Docker memory units are binary. 1g = 1 GiB and 1m = 1 MiB.")
         for key, label in labels.items():
             if key in overrides:
                 print(f"{label} is set by {key} ({overrides[key]}).")
@@ -110,6 +127,8 @@ def setup_docker():
     print(f"\nApplication: {deploy.application_url(port)}")
     for key, value in effective.items():
         suffix = " (shell override)" if key in overrides else ""
+        if key == memory:
+            value = deploy.normalize_memory(value)
         print(f"  {key}={value}{suffix}")
     print("Images to build: " + (", ".join(build) if build else "none"))
     if containers.get("backend", {}).get("State") in ("running", "restarting"):
